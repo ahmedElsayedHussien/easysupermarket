@@ -48,13 +48,32 @@
         </table>
         {% if order.status == 'PENDING' and can_receive %}
         <div class="frm no-print" style="margin-top:.8rem;">
-            <label>التالف يروح على<select name="damaged_warehouse"><option value="">نفس المخزن ({{ order.to_warehouse.name }})</option>{% for w in warehouses %}{% if w.id != order.to_warehouse_id %}<option value="{{ w.id }}">{{ w.name }}</option>{% endif %}{% endfor %}</select></label>
+            <label id="damagedBox"{% if not has_damaged %} style="display:none;"{% endif %}>مخزن التوالف (إجباري لو فيه تالف)
+                <select name="damaged_warehouse" id="damagedWarehouse"{% if has_damaged %} required{% endif %}>
+                    <option value="">— اختار مخزن التوالف —</option>
+                    {% for w in damaged_warehouses %}<option value="{{ w.id }}"{% if w.id == last_damaged_warehouse_id %} selected{% endif %}>{{ w.name }}</option>{% endfor %}
+                </select></label>
+            <p class="note">التالف مبيرجعش مع السليم على {{ order.to_warehouse.name }} — لازم يتسجّل في مخزن توالف.</p>
         </div>
         <div class="actions no-print">
             <button class="vn-btn green" name="action" value="receive" onclick="return confirm('استلام البضاعة بالكميات دي وترحيلها؟');">📥 استلام وترحيل</button>
             <button class="vn-btn danger" name="action" value="cancel" onclick="return confirm('إلغاء الطلب؟');">✖ إلغاء الطلب</button>
         </div>
         <p class="note">لو عايز تشطب التالف من المخزون نهائي، اعمل بعد الاستلام «تسوية جرد» على مخزن التوالف.</p>
+        <script>
+        (function () {
+            // the damaged warehouse is asked for (and required) as soon as any damaged quantity is typed
+            var inputs = document.querySelectorAll('input[name^="damaged_"]');
+            var box = document.getElementById('damagedBox'), sel = document.getElementById('damagedWarehouse');
+            function refresh() {
+                var any = Array.prototype.some.call(inputs, function (i) { return parseFloat(i.value) > 0; });
+                box.style.display = any ? '' : 'none';
+                sel.required = any;
+            }
+            Array.prototype.forEach.call(inputs, function (i) { i.addEventListener('input', refresh); });
+            refresh();
+        })();
+        </script>
         {% endif %}
     </form>
 </div>

@@ -324,6 +324,12 @@ def receive_unloading(order, actual, user=None, damaged_warehouse=None):
                 needed[line.product] = needed.get(line.product, ZERO) + line.sound_qty + line.damaged_qty
         if not needed:
             raise ValidationError('مفيش كميات اتستلمت — الغي الطلب بدل كده.')
+        # damaged goods never go back with the sound ones: they need their own (damaged) warehouse
+        if any(l.damaged_qty > 0 for l in lines):
+            if damaged_warehouse is None:
+                raise ValidationError('فيه بضاعة تالفة — اختار مخزن التوالف اللي هتتسجّل فيه.')
+            if damaged_warehouse.pk == order.to_warehouse_id:
+                raise ValidationError('مخزن التوالف لازم يكون غير المخزن اللي السليم راجع له.')
         _check_stock(order.from_warehouse, needed, 'رصيد العربية مش كفاية')
         UnloadingOrderLine.objects.bulk_update(lines, ['sound_qty', 'damaged_qty'])
         note = f'طلب تفريغ {order.number} — المندوب {rep_name(order.rep)}'
@@ -331,27 +337,16 @@ def receive_unloading(order, actual, user=None, damaged_warehouse=None):
         def items(field):
             return [{'product': l.product, 'uom': None, 'factor': Decimal('1'), 'qty': getattr(l, field),
                      'base_qty': getattr(l, field)} for l in lines if getattr(l, field) > 0]
-        damaged_to = damaged_warehouse or order.to_warehouse
         try:
-            if damaged_to.pk == order.to_warehouse_id:
-                merged = OrderedDict()
-                for l in lines:
-                    q = l.sound_qty + l.damaged_qty
-                    if q > 0:
-                        merged[l.product] = merged.get(l.product, ZERO) + q
-                order.transfer = post_transfer(order.from_warehouse, order.to_warehouse, [
-                    {'product': p, 'uom': None, 'factor': Decimal('1'), 'qty': q, 'base_qty': q}
-                    for p, q in merged.items()], user=user, notes=note)
-            else:
-                if items('sound_qty'):
-                    order.transfer = post_transfer(order.from_warehouse, order.to_warehouse, items('sound_qty'),
-                                                   user=user, notes=note + ' (سليم)')
-                if items('damaged_qty'):
-                    order.damaged_transfer = post_transfer(order.from_warehouse, damaged_to, items('damaged_qty'),
-                                                           user=user, notes=note + ' (تالف)')
+            if items('sound_qty'):
+                order.transfer = post_transfer(order.from_warehouse, order.to_warehouse, items('sound_qty'),
+                                               user=user, notes=note + ' (سليم)')
+            if items('damaged_qty'):
+                order.damaged_transfer = post_transfer(order.from_warehouse, damaged_warehouse, items('damaged_qty'),
+                                                       user=user, notes=note + ' (تالف)')
         except ValueError as e:
             raise ValidationError(str(e))
-        order.damaged_warehouse = damaged_warehouse
+        order.damaged_warehouse = damaged_warehouse if order.damaged_transfer_id else None
         order.status, order.received_by, order.received_at = UnloadingOrder.RECEIVED, user, timezone.now()
         order.save(update_fields=['status', 'received_by', 'received_at', 'transfer', 'damaged_transfer',
                                   'damaged_warehouse'])

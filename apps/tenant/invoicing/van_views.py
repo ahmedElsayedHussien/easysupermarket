@@ -140,8 +140,15 @@ def unloading_detail(request, pk):
     in_van = van.van_stock(order.from_warehouse, [l.product_id for l in lines])
     for l in lines:
         l.in_van = in_van.get(l.product_id) or 0
+    # damaged goods need their own warehouse: offer the one used last time (never the sound goods' warehouse)
+    last_damaged = (UnloadingOrder.objects.filter(status=UnloadingOrder.RECEIVED, damaged_warehouse__isnull=False)
+                    .exclude(damaged_warehouse=order.to_warehouse_id)
+                    .filter(damaged_warehouse__in=warehouses).order_by('-received_at', '-id')
+                    .values_list('damaged_warehouse_id', flat=True).first())
     return render(request, 'invoicing/unloading_detail.html', {
         'title': f'طلب تفريغ {order.number}', 'order': order, 'lines': lines, 'warehouses': warehouses,
+        'damaged_warehouses': [w for w in warehouses if w.pk != order.to_warehouse_id],
+        'last_damaged_warehouse_id': last_damaged, 'has_damaged': any(l.damaged_qty > 0 for l in lines),
         'can_receive': request.user.has_perm('invoicing.receive_unloadingorder'),
     })
 

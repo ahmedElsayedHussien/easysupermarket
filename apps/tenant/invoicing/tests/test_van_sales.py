@@ -610,7 +610,9 @@ class RepSellScreenTests(TestCase):
         self.assertContains(r, 'سلّم البضاعة لأمين المخزن')
         self.assertContains(self.client.get(reverse('invoicing:rep_app_unloading')), url)       # list links to it
         line = order.lines.get()
-        van.receive_unloading(order, {line.id: ('5', '2')}, self.w.admin)
+        from apps.tenant.core.tests.factories import make_warehouse
+        van.receive_unloading(order, {line.id: ('5', '2')}, self.w.admin,
+                              damaged_warehouse=make_warehouse(self.w.branch, 'توالف'))   # damaged: own warehouse
         line.refresh_from_db()
         self.assertEqual((line.requested_sound, line.sound_qty), (D('6'), D('5')))
         r = self.client.get(url)
