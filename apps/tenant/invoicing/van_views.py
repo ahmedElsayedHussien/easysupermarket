@@ -148,7 +148,7 @@ def unloading_detail(request, pk):
                     .values_list('damaged_warehouse_id', flat=True).first())
     return render(request, 'invoicing/unloading_detail.html', {
         'title': f'طلب تفريغ {order.number}', 'order': order, 'lines': lines, 'warehouses': warehouses,
-        'damaged_warehouses': [w for w in warehouses if w.pk != order.to_warehouse_id],
+        'damaged_warehouses': [w for w in warehouses if w.is_damaged and w.pk != order.to_warehouse_id],
         'last_damaged_warehouse_id': last_damaged, 'has_damaged': any(l.damaged_qty > 0 for l in lines),
         'can_receive': request.user.has_perm('invoicing.receive_unloadingorder'),
     })

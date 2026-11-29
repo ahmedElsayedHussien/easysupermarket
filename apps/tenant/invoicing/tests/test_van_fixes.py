@@ -21,7 +21,7 @@ class VanBase(TestCase):
         cls.rep = SalesRep.objects.create(employee=cls.rep_user.employee_profile, source_warehouse=cls.w.warehouse)
         van.ensure_rep_setup(cls.rep, create_van=True, create_treasury=True)
         cls.rep.refresh_from_db()
-        cls.damaged_wh = make_warehouse(cls.w.branch, 'مخزن التوالف')
+        cls.damaged_wh = make_warehouse(cls.w.branch, 'مخزن التوالف', is_damaged=True)
 
     def load(self, qty, product=None):
         product = product or self.w.product
@@ -218,3 +218,52 @@ class SellableIsTheSmallerOfGoodAndFreeTests(VanBase):
             van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 7}])
         van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 6}])
         assertInventoryMatchesLedger(self)
+
+
+class DamagedWarehouseIsNotStockTests(VanBase):
+    """A damaged-goods warehouse (is_damaged) never counts as available stock, never feeds a purchase
+    suggestion or a shortage alert, and is never offered to sell or transfer from."""
+
+    def test_ten_sound_and_five_damaged_count_as_ten(self):
+        from apps.tenant.invoicing.purchase_orders import reorder_suggestions
+        from apps.tenant.inventory.models import Product
+        Product.objects.filter(pk=self.w.product.pk).update(min_stock_level=D('12'))
+        make_invoice(self.w, invoice_type='PURCHASE', lines=[(self.w.product, 15, 4)], payment_type='CREDIT')
+        from apps.tenant.inventory.transfer_services import post_transfer
+        post_transfer(self.w.warehouse, self.damaged_wh, [{'product': self.w.product, 'uom': None, 'factor': D('1'),
+                                                           'qty': D('5'), 'base_qty': D('5')}], user=self.w.admin)
+        product = Product.objects.get(pk=self.w.product.pk)
+        self.assertEqual(product.get_stock(), D('10'))                                  # not 15
+        self.assertEqual(product.get_stock(self.damaged_wh), D('5'))                   # still on record there
+        suggestion = {s['product'].id: s for s in reorder_suggestions(self.w.warehouse)}[product.id]
+        self.assertEqual(suggestion['stock'], D('10'))
+        with self.assertRaisesMessage(ValidationError, 'مالوش اقتراحات'):
+            reorder_suggestions(self.damaged_wh)
+        assertInventoryMatchesLedger(self)                                               # its value stays in 1140
+
+    def test_never_offered_to_sell_buy_or_transfer_from(self):
+        from apps.tenant.invoicing.models import POSSession
+        POSSession.objects.create(branch=self.w.branch, treasury=self.w.treasury, user=self.w.admin)   # POS needs a shift
+        login(self.client, self.w.admin)
+        self.assertNotIn(self.damaged_wh, list(self.client.get(reverse('invoicing:pos')).context['warehouses']))
+        self.assertNotIn(self.damaged_wh, list(self.client.get(reverse('invoicing:purchase_invoice')).context['warehouses']))
+        r = self.client.get(reverse('inventory:transfer_stock'))
+        self.assertNotIn(self.damaged_wh, list(r.context['sources']))
+        from apps.tenant.invoicing.forms import QuotationForm
+        self.assertNotIn(self.damaged_wh, list(QuotationForm().fields['warehouse'].queryset))
+
+    def test_a_sale_from_a_damaged_warehouse_is_refused(self):
+        make_invoice(self.w, invoice_type='PURCHASE', lines=[(self.w.product, 5, 4)], payment_type='CREDIT',
+                     warehouse=self.damaged_wh)
+        with self.assertRaisesMessage(ValidationError, 'مخزن التوالف'):
+            make_invoice(self.w, lines=[(self.w.product, 1, 10)], warehouse=self.damaged_wh)
+
+    def test_unloading_accepts_only_a_damaged_goods_warehouse(self):
+        other = make_warehouse(self.w.branch, 'مخزن عادي')
+        self.load(3)
+        order = van.create_unloading_request(self.rep, [{'product_id': self.w.product.id, 'damaged': 3}], self.rep_user)
+        with self.assertRaisesMessage(ValidationError, 'مش مخزن توالف'):
+            van.receive_unloading(order, {}, self.w.admin, damaged_warehouse=other)
+        login(self.client, self.w.admin)
+        r = self.client.get(reverse('invoicing:unloading_detail', args=[order.pk]))
+        self.assertEqual(r.context['damaged_warehouses'], [self.damaged_wh])

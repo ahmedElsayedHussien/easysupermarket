@@ -26,7 +26,9 @@ def _orders(request):
 
 
 def _warehouses(request):
-    return filter_by_branch(Warehouse.objects.filter(is_active=True).select_related('branch'), request)
+    # goods are never ordered into (or suggested for) a damaged-goods warehouse
+    return filter_by_branch(Warehouse.objects.filter(is_active=True, is_damaged=False).select_related('branch'),
+                            request)
 
 
 def _suppliers():

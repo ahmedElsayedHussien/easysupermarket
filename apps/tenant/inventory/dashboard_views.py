@@ -58,7 +58,9 @@ def inventory_dashboard(request):
         default_min = Decimal(str(setting('low_stock_threshold', 0) or 0))
     except Exception:
         default_min = ZERO
-    warehouses = filter_by_branch(Warehouse.objects.filter(is_active=True).select_related('branch'), request)
+    # damaged-goods warehouses are not stock on hand (no low / out-of-stock alerts from them)
+    warehouses = filter_by_branch(Warehouse.objects.filter(is_active=True, is_damaged=False).select_related('branch'),
+                                  request)
     batches = InventoryBatch.objects.filter(warehouse__in=warehouses)
     on_hand = batches.filter(quantity_remaining__gt=0)
 

@@ -1412,7 +1412,7 @@ class LowStockReportView(CsvExportMixin, CustomPermissionRequiredMixin, ListView
 
         stock_subquery = filter_by_branch(InventoryBatch.objects.filter(
             product_id=OuterRef('pk')
-        ), self.request, 'warehouse__branch').values('product_id').annotate(
+        ).exclude(warehouse__is_damaged=True), self.request, 'warehouse__branch').values('product_id').annotate(
             total=Sum('quantity_remaining')
         ).values('total')
 

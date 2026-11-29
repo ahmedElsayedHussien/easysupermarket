@@ -29,13 +29,19 @@ class _TransferAbort(Exception):
     pass
 
 
-def _source_warehouses(request):
+def _scope_warehouses(request):
     return filter_by_branch(Warehouse.objects.filter(is_active=True).select_related('branch'), request)
+
+
+def _source_warehouses(request):
+    """Warehouses goods may be transferred FROM on this screen: not a damaged-goods one (damaged stock leaves
+    only through the rep's «رجّعه للسليم» or a write-off)."""
+    return _scope_warehouses(request).filter(is_damaged=False)
 
 
 def _visible_transfers(request):
     """Transfers touching a warehouse of the current branch scope (source OR destination)."""
-    allowed = _source_warehouses(request)
+    allowed = _scope_warehouses(request)
     return StockTransfer.objects.filter(Q(from_warehouse__in=allowed) | Q(to_warehouse__in=allowed)).distinct()
 
 

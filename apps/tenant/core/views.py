@@ -94,7 +94,7 @@ def low_stock_count_for(user):
     batch_stock_subquery = InventoryBatch.objects.filter(
         product=OuterRef('pk'),
         quantity_remaining__gt=0
-    ).values('product').annotate(
+    ).exclude(warehouse__is_damaged=True).values('product').annotate(
         total=Sum('quantity_remaining')
     ).values('total')
 
@@ -275,7 +275,7 @@ def admin_dashboard(request):
     batch_stock_subquery = InventoryBatch.objects.filter(
         product=OuterRef('pk'),
         quantity_remaining__gt=0
-    ).values('product').annotate(
+    ).exclude(warehouse__is_damaged=True).values('product').annotate(
         total=Sum('quantity_remaining')
     ).values('total')
 

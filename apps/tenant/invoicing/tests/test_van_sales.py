@@ -82,7 +82,7 @@ class VanSalesServiceTests(TestCase):
 
     def test_unloading_sound_and_damaged(self):
         self.load(20)
-        damaged_wh = make_warehouse(self.w.branch, 'توالف', code='DMG')
+        damaged_wh = make_warehouse(self.w.branch, 'توالف', code='DMG', is_damaged=True)
         order = van.create_unloading_request(self.rep, [{'product_id': self.w.product.id, 'sound': 6, 'damaged': 2}],
                                              self.rep_user)
         line = order.lines.get()
@@ -612,7 +612,7 @@ class RepSellScreenTests(TestCase):
         line = order.lines.get()
         from apps.tenant.core.tests.factories import make_warehouse
         van.receive_unloading(order, {line.id: ('5', '2')}, self.w.admin,
-                              damaged_warehouse=make_warehouse(self.w.branch, 'توالف'))   # damaged: own warehouse
+                              damaged_warehouse=make_warehouse(self.w.branch, 'توالف', is_damaged=True))   # damaged: own warehouse
         line.refresh_from_db()
         self.assertEqual((line.requested_sound, line.sound_qty), (D('6'), D('5')))
         r = self.client.get(url)

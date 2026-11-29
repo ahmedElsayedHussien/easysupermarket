@@ -51,7 +51,8 @@ def _rep_candidates(request):
 def _source_warehouses():
     """Warehouses a rep can load from: active, not a rep's van."""
     vans = SalesRep.objects.exclude(van_warehouse=None).values('van_warehouse')
-    return Warehouse.objects.filter(is_active=True).exclude(pk__in=vans).order_by('branch__name', 'name')
+    return Warehouse.objects.filter(is_active=True, is_damaged=False).exclude(pk__in=vans).order_by(
+        'branch__name', 'name')
 
 
 def _reps(request):

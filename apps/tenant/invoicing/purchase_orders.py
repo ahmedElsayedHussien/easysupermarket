@@ -21,7 +21,10 @@ QTY = DecimalField(max_digits=18, decimal_places=3)
 
 
 def reorder_suggestions(warehouse):
+    from django.core.exceptions import ValidationError
     from apps.tenant.core.settings_helpers import setting
+    if getattr(warehouse, 'is_damaged', False):
+        raise ValidationError('مخزن التوالف مالوش اقتراحات شراء.')
     from apps.tenant.inventory.models import InventoryBatch, Product
     try:
         default_level = Decimal(str(setting('low_stock_threshold', 0) or 0))

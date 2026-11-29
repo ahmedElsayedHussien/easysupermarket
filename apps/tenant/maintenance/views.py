@@ -146,7 +146,7 @@ def ticket_detail(request, pk):
     parts = ticket.parts.select_related('product', 'warehouse', 'serial_item')
     
     products = Product.objects.filter(is_active=True).exclude(product_type='SERVICE').order_by('name')
-    warehouses = Warehouse.objects.filter(is_active=True)
+    warehouses = Warehouse.objects.filter(is_active=True, is_damaged=False)     # parts never from damaged goods
     treasuries = Treasury.objects.business()
     bank_accounts = BankAccount.objects.all()
     ewallets = EWallet.objects.all()

@@ -41,6 +41,10 @@ class Warehouse(models.Model):
         help_text=_('حدد هذا الخيار إذا كان المستودع مخصصاً للتبريد أو التجميد (مثل الثلاجات)')
     )
     is_active = models.BooleanField(default=True, verbose_name=_('نشط'))
+    # a damaged-goods warehouse (the main one, and each rep's «توالف العربية»): its stock is never sold, never
+    # counted as available, never a reason to buy more — it waits to be written off
+    is_damaged = models.BooleanField(default=False, db_index=True, verbose_name=_('مخزن توالف'),
+                                     help_text=_('بضاعته مش بتتباع ومش بتتحسب في الرصيد المتاح ولا في النواقص.'))
     description = models.TextField(blank=True, verbose_name=_('وصف'))
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -261,6 +265,8 @@ class Product(models.Model):
             qs = self.serials.filter(is_sold=False)
             if warehouse is not None:
                 qs = qs.filter(warehouse=warehouse)
+            else:
+                qs = qs.exclude(warehouse__is_damaged=True)     # all warehouses = the sellable ones
             return Decimal(str(qs.count()))
             
         qs = InventoryBatch.objects.filter(
@@ -268,6 +274,8 @@ class Product(models.Model):
         )
         if warehouse is not None:
             qs = qs.filter(warehouse=warehouse)
+        else:
+            qs = qs.exclude(warehouse__is_damaged=True)         # damaged stock is not available stock
         result = qs.aggregate(total=Sum('quantity_remaining'))['total']
         return result or Decimal('0')
 

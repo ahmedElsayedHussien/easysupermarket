@@ -184,7 +184,7 @@ class WarehouseListView(CustomPermissionRequiredMixin, ListView):
 
 class WarehouseCreateView(CustomPermissionRequiredMixin, CreateView):
     model = Warehouse
-    fields = ['branch', 'name', 'code', 'is_cold_storage', 'is_active', 'description']
+    fields = ['branch', 'name', 'code', 'is_cold_storage', 'is_damaged', 'is_active', 'description']
     template_name = 'core/generic_form.html'
     success_url = reverse_lazy('inventory:warehouse_list')
     permission_required = 'inventory.add_warehouse'
@@ -197,7 +197,7 @@ class WarehouseCreateView(CustomPermissionRequiredMixin, CreateView):
 
 class WarehouseUpdateView(CustomPermissionRequiredMixin, UpdateView):
     model = Warehouse
-    fields = ['branch', 'name', 'code', 'is_cold_storage', 'is_active', 'description']
+    fields = ['branch', 'name', 'code', 'is_cold_storage', 'is_damaged', 'is_active', 'description']
     template_name = 'core/generic_form.html'
     success_url = reverse_lazy('inventory:warehouse_list')
     permission_required = 'inventory.change_warehouse'
@@ -1702,7 +1702,7 @@ def api_products(request):
     if warehouse_id:
         try:
             # Non-admins may only read stock of their own branch's warehouses.
-            wh_qs = Warehouse.objects.filter(id=int(warehouse_id), is_active=True)
+            wh_qs = Warehouse.objects.filter(id=int(warehouse_id), is_active=True, is_damaged=False)
             if is_branch_restricted(request):
                 wh_qs = wh_qs.filter(branch_id__in=get_allowed_branch_ids(request))
             wh = wh_qs.first()

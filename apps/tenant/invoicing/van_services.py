@@ -54,7 +54,7 @@ def default_source_warehouse(rep):
     if rep.source_warehouse_id:
         return rep.source_warehouse
     vans = SalesRep.objects.exclude(van_warehouse=None).values('van_warehouse')
-    qs = Warehouse.objects.filter(is_active=True).exclude(pk__in=vans)
+    qs = Warehouse.objects.filter(is_active=True, is_damaged=False).exclude(pk__in=vans)
     branch_id = rep.van_warehouse.branch_id if rep.van_warehouse_id else rep.employee.branch_id
     return (qs.filter(branch_id=branch_id).order_by('pk').first() if branch_id else None) or qs.order_by('pk').first()
 
@@ -390,6 +390,8 @@ def receive_unloading(order, actual, user=None, damaged_warehouse=None):
                 raise ValidationError('فيه بضاعة تالفة — اختار مخزن التوالف اللي هتتسجّل فيه.')
             if damaged_warehouse.pk == order.to_warehouse_id:
                 raise ValidationError('مخزن التوالف لازم يكون غير المخزن اللي السليم راجع له.')
+            if not damaged_warehouse.is_damaged:
+                raise ValidationError(f'"{damaged_warehouse.name}" مش مخزن توالف — اختار مخزن معلّم «مخزن توالف».')
         _check_stock(order.from_warehouse, needed, 'رصيد العربية مش كفاية')
         UnloadingOrderLine.objects.bulk_update(lines, ['sound_qty', 'damaged_qty', 'shortage_qty'])
         note = f'طلب تفريغ {order.number} — المندوب {rep_name(order.rep)}'

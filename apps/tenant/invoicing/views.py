@@ -75,7 +75,7 @@ def pos_view(request):
         return redirect('invoicing:pos_open_shift')
 
     products = Product.objects.filter(is_active=True).select_related('category').prefetch_related('uoms__uom')
-    warehouses = Warehouse.objects.filter(is_active=True)
+    warehouses = Warehouse.objects.filter(is_active=True, is_damaged=False)    # never sell from damaged goods
     
     customers = Partner.objects.filter(partner_type__in=['CUSTOMER', 'BOTH'], is_active=True)
     
@@ -460,7 +460,7 @@ def purchase_invoice_view(request):
     """Purchase Invoice Form"""
     import json
     suppliers = Partner.objects.filter(partner_type__in=['SUPPLIER', 'BOTH'], is_active=True)
-    warehouses = Warehouse.objects.filter(is_active=True)
+    warehouses = Warehouse.objects.filter(is_active=True, is_damaged=False)   # goods are not bought into damaged
     products = Product.objects.filter(is_active=True).prefetch_related('uoms__uom', 'extra_barcodes')
     
     def normalize_name(name):
@@ -1165,7 +1165,7 @@ def get_product_by_barcode(request):
         current_warehouse = None
         if warehouse_id and str(warehouse_id).isdigit():
             current_warehouse = _scope_by_allowed_branches(
-                Warehouse.objects.filter(id=int(warehouse_id), is_active=True), request
+                Warehouse.objects.filter(id=int(warehouse_id), is_active=True, is_damaged=False), request
             ).first()
 
         # Multi-Tier Pricing (Customer Price List -> Sector Price List -> Default Product Price)
@@ -1422,6 +1422,8 @@ def complete_sale(request):
                 warehouse = Warehouse.objects.filter(id=warehouse_id, is_active=True).first()
                 if not warehouse:
                     raise _SaleAbort('المستودع المحدد غير صالح أو غير نشط', status=200)
+                if warehouse.is_damaged:
+                    raise _SaleAbort('مينفعش البيع من مخزن التوالف.', status=200)
                 if warehouse.branch_id and warehouse.branch_id != branch.id:
                     raise _SaleAbort('المستودع المختار لا يتبع الفرع الحالي', status=200)
 
@@ -2440,7 +2442,7 @@ def quotation_create(request):
         initial_branch = get_branch_scope(request)
         if initial_branch is None and not is_branch_restricted(request):
             initial_branch = Branch.objects.filter(is_active=True).first()
-        initial_warehouse = Warehouse.objects.filter(is_active=True).first()
+        initial_warehouse = Warehouse.objects.filter(is_active=True, is_damaged=False).first()
         form = QuotationForm(initial={
             'branch': initial_branch,
             'warehouse': initial_warehouse,
