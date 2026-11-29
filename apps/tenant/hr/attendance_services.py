@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from .models import Attendance, Payroll
 
-HOURS = Decimal('0.01')
+HOURS = Decimal('0.01')          # hours to 2 places, always half-up (0.125 h -> 0.13), like _hours()
 PRESENT, ABSENT, LEAVE = 'present', 'absent', 'leave'
 
 
@@ -210,8 +210,8 @@ def month_summary(employees, year, month, until=None, weekly_off=None, grace_hou
             'present_days': len(p),
             'leave_days': len(l),
             'absent_days': absent,
-            'delay_hours': (t.get('delay') or Decimal('0')).quantize(HOURS),
-            'overtime_hours': (t.get('overtime') or Decimal('0')).quantize(HOURS),
-            'deductible_delay': (t.get('deductible') or Decimal('0')).quantize(HOURS),
+            'delay_hours': (t.get('delay') or Decimal('0')).quantize(HOURS, rounding=ROUND_HALF_UP),
+            'overtime_hours': (t.get('overtime') or Decimal('0')).quantize(HOURS, rounding=ROUND_HALF_UP),
+            'deductible_delay': (t.get('deductible') or Decimal('0')).quantize(HOURS, rounding=ROUND_HALF_UP),
         }
     return out

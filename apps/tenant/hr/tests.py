@@ -791,3 +791,17 @@ class EmployeeFileTests(TestCase):
         login(self.client, self.worker)
         self.assertEqual(self.client.get(reverse('hr:employee_list')).status_code, 302)
         self.assertEqual(self.client.get(reverse('hr:employee_file', args=[self.emp.id])).status_code, 302)
+
+
+class AttendanceHoursRoundingTests(TestCase):
+    """The month's delay / overtime / deductible hours round half-up (0.125 h -> 0.13), like _hours()."""
+
+    def test_half_rounds_up(self):
+        from apps.tenant.hr.attendance_services import month_summary
+        w = build_world()
+        emp = w.cashier.employee_profile
+        Attendance.objects.create(employee=emp, date=datetime.date(2026, 3, 2), delay_hours=D('0.25'),
+                                  overtime_hours=D('0.25'), status='present')
+        out = month_summary([emp], 2026, 3, grace_hours=D('0.125'))[emp.id]
+        self.assertEqual(out['deductible_delay'], D('0.13'))          # 0.25 − 0.125 = 0.125 -> 0.13 (was 0.12)
+        self.assertEqual((out['delay_hours'], out['overtime_hours']), (D('0.25'), D('0.25')))
