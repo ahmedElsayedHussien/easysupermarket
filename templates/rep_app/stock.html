@@ -9,6 +9,31 @@
         {% empty %}<p class="muted">العربية فاضية — اعمل طلب تحميل.</p>{% endfor %}
     </div>
 </div>
+{% if products %}
+<form method="post" class="card">
+    {% csrf_token %}<input type="hidden" name="action" value="mark_damaged">
+    <h2>💔 سجّله تالف</h2>
+    <p class="muted">حاجة اتكسرت أو باظت في العربية؟ بتتنقل لـ«توالف العربية» ومش بتتباع.</p>
+    <div class="field"><label>الصنف</label><select name="product_id" required><option value="">— اختار —</option>{% for p in products %}<option value="{{ p.id }}">{{ p.name }} ({{ p.qty }})</option>{% endfor %}</select></div>
+    <div class="row"><div class="field" style="flex:1;"><label>الكمية</label><input type="number" name="qty" min="0" step="any" inputmode="decimal" required></div></div>
+    <div class="field"><label>السبب (إجباري)</label><input name="reason" required minlength="3" maxlength="255" placeholder="مثال: اتكسر في التحميل"></div>
+    <button class="btn danger">💔 سجّله تالف</button>
+</form>
+{% endif %}
+<div class="card">
+    <h2>📦 توالف معاك {% if rep.van_damaged_warehouse %}<span class="muted">({{ rep.van_damaged_warehouse.name }})</span>{% endif %}</h2>
+    {% for p in damaged %}
+    <form method="post" class="item" style="flex-wrap:wrap; gap:.4rem;">
+        {% csrf_token %}<input type="hidden" name="action" value="restore"><input type="hidden" name="product_id" value="{{ p.id }}">
+        <div class="grow"><div class="t">{{ p.name }}</div><div class="muted">تالف معاك {{ p.qty }} {{ p.uoms.0.name }}</div></div>
+        <input type="number" name="qty" min="0" step="any" max="{{ p.qty }}" inputmode="decimal" placeholder="كمية" required style="width:5.5rem;">
+        <input name="reason" required minlength="3" maxlength="255" placeholder="ليه سليم؟" style="flex:1; min-width:8rem;">
+        <button class="btn ghost sm">↩️ رجّعه للسليم</button>
+    </form>
+    {% empty %}<p class="muted">مفيش توالف معاك.</p>{% endfor %}
+    {% if pending_restores %}<p class="muted" style="margin:.5rem 0 0;">مستني موافقة المشرف: {% for c in pending_restores %}{{ c.product.name }} ({{ c.quantity|floatformat:"-3" }}){% if not forloop.last %}، {% endif %}{% endfor %}</p>{% endif %}
+    <p class="muted" style="margin:.4rem 0 0;">التوالف بتتسلّم لمخزن التوالف بـ«طلب تفريغ» (خانة تالف). «رجّعه للسليم» محتاج موافقة المشرف قبل ما يرجع العربية.</p>
+</div>
 <div class="grid2">
     <a class="btn" href="{% url 'invoicing:rep_app_loading' %}">⬆️ طلب تحميل</a>
     <a class="btn ghost" href="{% url 'invoicing:rep_app_unloading' %}">⬇️ طلب تفريغ</a>

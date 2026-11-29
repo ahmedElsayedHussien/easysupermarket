@@ -162,6 +162,29 @@ def unloading_detail(request, pk):
 
 
 @login_required
+@custom_permission_required('invoicing.approve_vanconditionchange', redirect_url='core:main_screen')
+def condition_changes(request):
+    """«رجّعه للسليم» requests waiting for a supervisor, and the recent «سجّله تالف» / restores."""
+    from .models import VanConditionChange
+    if request.method == 'POST':
+        change = get_object_or_404(_scoped(VanConditionChange.objects.all(), request), pk=request.POST.get('id') or 0)
+        try:
+            c = van.decide_restore(change, request.POST.get('action') == 'approve', request.user)
+            messages.success(request, f'{"اتوافق على" if c.status == c.DONE else "اترفض"} رجوع "{c.product.name}" '
+                                      f'({c.quantity.normalize():f}) للسليم.')
+        except ValidationError as e:
+            _error(request, e)
+        return redirect('invoicing:van_condition_changes')
+    qs = _scoped(VanConditionChange.objects.select_related('rep__employee__user', 'product', 'requested_by',
+                                                           'decided_by', 'transfer'), request)
+    return render(request, 'invoicing/van_condition_changes.html', {
+        'title': 'تالف / سليم في عربيات المناديب',
+        'pending': qs.filter(status=VanConditionChange.PENDING),
+        'recent': qs.exclude(status=VanConditionChange.PENDING)[:50],
+    })
+
+
+@login_required
 @custom_permission_required('invoicing.view_repcashhandover', redirect_url='core:main_screen')
 def handover_list(request):
     from apps.tenant.accounting.models import BankAccount, Treasury

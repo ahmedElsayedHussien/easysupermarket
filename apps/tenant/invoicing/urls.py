@@ -28,6 +28,7 @@ urlpatterns = [
     path('rep-app/customers/', rep_app.customers, name='rep_app_customers'),
     path('rep-app/customers/<int:pk>/', rep_app.customer, name='rep_app_customer'),
     path('rep-app/van/', rep_app.stock, name='rep_app_stock'),
+    path('van-condition-changes/', van_views.condition_changes, name='van_condition_changes'),
     path('rep-app/loading/', rep_app.loading, name='rep_app_loading'),
     path('rep-app/loading/<int:pk>/', rep_app.loading_order, name='rep_app_loading_order'),
     path('rep-app/unloading/', rep_app.unloading, name='rep_app_unloading'),

@@ -1357,6 +1357,40 @@ class UnloadingOrderLine(models.Model):
         ordering = ['id']
 
 
+class VanConditionChange(models.Model):
+    """Goods moving between the rep's van and his «توالف العربية» (both are stock — a transfer, no entry):
+      MARK_DAMAGED  «سجّله تالف»: something broke in the van — done by the rep himself, a reason is required.
+      RESTORE_SOUND «رجّعه للسليم»: damaged goods that turn out sound — the rep asks, a supervisor approves, and
+                    only then are they moved back into the van to be sold."""
+    MARK_DAMAGED, RESTORE_SOUND = 'MARK_DAMAGED', 'RESTORE_SOUND'
+    KIND_CHOICES = [(MARK_DAMAGED, 'سجّله تالف'), (RESTORE_SOUND, 'رجّعه للسليم')]
+    PENDING, DONE, REJECTED = 'PENDING', 'DONE', 'REJECTED'
+    STATUS_CHOICES = [(PENDING, 'مستني موافقة المشرف'), (DONE, 'اتنفّذ'), (REJECTED, 'اترفض')]
+
+    rep = models.ForeignKey('invoicing.SalesRep', on_delete=models.PROTECT, related_name='condition_changes',
+                            verbose_name='المندوب')
+    kind = models.CharField(max_length=15, choices=KIND_CHOICES, verbose_name='الحركة')
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=PENDING, db_index=True,
+                              verbose_name='الحالة')
+    product = models.ForeignKey('inventory.Product', on_delete=models.PROTECT, related_name='+', verbose_name='الصنف')
+    quantity = models.DecimalField(max_digits=18, decimal_places=4, verbose_name='الكمية (بالوحدة الأساسية)')
+    reason = models.CharField(max_length=255, verbose_name='السبب')
+    transfer = models.OneToOneField('inventory.StockTransfer', on_delete=models.SET_NULL, null=True, blank=True,
+                                    related_name='van_condition_change', verbose_name='التحويل')
+    requested_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+                                     verbose_name='طلبه')
+    decided_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+                                   verbose_name='وافق / رفض')
+    decided_at = models.DateTimeField(null=True, blank=True, verbose_name='وقت القرار')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'تالف / سليم في عربية المندوب'
+        verbose_name_plural = 'حركات التالف والسليم في عربيات المناديب'
+        ordering = ['-created_at', '-id']
+        permissions = [('approve_vanconditionchange', 'الموافقة على رجوع التالف للسليم في عربية المندوب')]
+
+
 class RepCashHandover(models.Model):
     """توريد نقدية المندوب: فلوس خزنة المندوب بتتنقل للخزنة الرئيسية أو البنك
     (Dr الخزنة المستلمة / Cr خزنة المندوب). العجز ممكن يتحمّل على المندوب

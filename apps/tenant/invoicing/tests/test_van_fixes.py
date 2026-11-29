@@ -433,3 +433,61 @@ class UnloadingDamagedFromVanStoreTests(VanBase):
         login(self.client, self.rep_user)
         p = {x['id']: x for x in self.client.get(reverse('invoicing:rep_app_unloading')).context['products']}
         self.assertEqual((p[self.w.product.id]['qty_sound'], p[self.w.product.id]['qty_damaged']), ('4', '2'))
+
+
+class MarkDamagedAndRestoreTests(VanBase):
+    def test_mark_damaged_moves_it_out_of_selling_with_a_reason(self):
+        self.load(10)
+        with self.assertRaisesMessage(ValidationError, 'السبب'):
+            van.mark_damaged(self.rep, self.w.product.id, 3, '', self.rep_user)
+        with self.assertRaisesMessage(ValidationError, 'مش كفاية'):
+            van.mark_damaged(self.rep, self.w.product.id, 11, 'اتكسر', self.rep_user)
+        c = van.mark_damaged(self.rep, self.w.product.id, 3, 'اتكسر في التحميل', self.rep_user)
+        self.assertEqual((c.kind, c.status), ('MARK_DAMAGED', 'DONE'))
+        self.assertEqual((self.in_van(), self.in_wh(self.rep.van_damaged_warehouse)), (D('7'), D('3')))
+        self.assertEqual(van.sellable_van_stock(self.rep)[self.w.product.id], D('7'))
+        login(self.client, self.rep_user)
+        r = self.client.get(reverse('invoicing:rep_app_day'))
+        self.assertEqual(list(r.context['condition_changes']), [c])                   # its own item in the day
+        self.assertContains(r, 'اتكسر في التحميل')
+        assertInventoryMatchesLedger(self)
+
+    def test_restore_needs_the_supervisor(self):
+        self.load(10)
+        van.mark_damaged(self.rep, self.w.product.id, 3, 'اتكسر', self.rep_user)
+        req = van.request_restore(self.rep, self.w.product.id, 2, 'طلع سليم', self.rep_user)
+        self.assertEqual(req.status, 'PENDING')
+        self.assertEqual(self.in_van(), D('7'))                                         # nothing moved yet
+        with self.assertRaisesMessage(ValidationError, 'ينفع يرجع منه 1'):            # 2 of 3 already asked
+            van.request_restore(self.rep, self.w.product.id, 2, 'تاني', self.rep_user)
+        url = reverse('invoicing:van_condition_changes')
+        login(self.client, self.rep_user)
+        self.assertEqual(self.client.post(url, {'id': req.id, 'action': 'approve'}).status_code, 302)
+        req.refresh_from_db()
+        self.assertEqual(req.status, 'PENDING')                                         # the rep can't approve it
+        supervisor = make_user('van_supervisor', role='ADMIN', branch=self.w.branch)
+        login(self.client, supervisor)
+        self.assertContains(self.client.get(url), 'طلع سليم')
+        self.client.post(url, {'id': req.id, 'action': 'approve'})
+        req.refresh_from_db()
+        self.assertEqual(req.status, 'DONE')
+        self.assertEqual((self.in_van(), self.in_wh(self.rep.van_damaged_warehouse)), (D('9'), D('1')))
+        van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 9}])   # sold again
+        assertInventoryMatchesLedger(self)
+
+    def test_rejected_restore_moves_nothing(self):
+        self.load(5)
+        van.mark_damaged(self.rep, self.w.product.id, 2, 'اتكسر', self.rep_user)
+        req = van.request_restore(self.rep, self.w.product.id, 2, 'يمكن سليم', self.rep_user)
+        van.decide_restore(req, False, self.w.admin)
+        req.refresh_from_db()
+        self.assertEqual((req.status, req.transfer_id), ('REJECTED', None))
+        self.assertEqual(self.in_wh(self.rep.van_damaged_warehouse), D('2'))
+        with self.assertRaisesMessage(ValidationError, 'اتقرر'):
+            van.decide_restore(req, True, self.w.admin)
+        assertInventoryMatchesLedger(self)
+
+    def test_the_permission_is_on_the_user_screen(self):
+        from apps.tenant.core.permission_catalog import ALL_PERMS, catalog_permissions
+        self.assertIn('invoicing.approve_vanconditionchange', ALL_PERMS)
+        self.assertIn('invoicing.approve_vanconditionchange', catalog_permissions())

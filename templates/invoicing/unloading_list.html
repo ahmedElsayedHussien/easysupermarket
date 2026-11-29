@@ -10,6 +10,7 @@
         <div class="vn-head">
             <h1>⬇️ طلبات التفريغ</h1>
             {% if perms.invoicing.view_loadingorder %}<a class="vn-btn" style="margin-inline-start:auto;" href="{% url 'invoicing:loading_list' %}">⬆️ طلبات التحميل</a>{% endif %}
+            {% if perms.invoicing.approve_vanconditionchange %}<a class="vn-btn" href="{% url 'invoicing:van_condition_changes' %}">💔 تالف / سليم في العربيات</a>{% endif %}
         </div>
         <p class="note">المندوب بيرجّع البضاعة اللي فضلت معاه أو التالفة ← أمين المخزن بيعدّها ويستلم بالكميات الفعلية: السليم بيرجع للمخزن، والتالف لمخزن التوالف لو اخترته.</p>
     </div>

@@ -470,6 +470,101 @@ def receive_unloading(order, actual, user=None, damaged_warehouse=None):
     return order
 
 
+def _one_product_qty(product_id, qty):
+    from apps.tenant.inventory.models import Product
+    product = Product.objects.filter(pk=product_id if str(product_id or '').isdigit() else 0).first()
+    if product is None:
+        raise ValidationError('اختار الصنف.')
+    q = _dec(qty, product.name)
+    if q <= 0:
+        raise ValidationError('اكتب الكمية.')
+    return product, q
+
+
+def _reason(reason):
+    reason = (reason or '').strip()
+    if len(reason) < 3:
+        raise ValidationError('اكتب السبب.')
+    return reason[:255]
+
+
+def mark_damaged(rep, product_id, qty, reason, user=None):
+    """«سجّله تالف»: goods broken in the van move to the rep's «توالف العربية» right away (never sold again
+    unless a supervisor approves bringing them back). A reason is required; shown in the rep's day."""
+    from apps.tenant.inventory.transfer_services import post_transfer
+    from .models import VanConditionChange
+    product, q = _one_product_qty(product_id, qty)
+    reason = _reason(reason)
+    if not rep.van_warehouse_id or not rep.van_damaged_warehouse_id:
+        raise ValidationError('المندوب لازم يكون ليه عربية و«توالف عربية» — كلّم الإدارة.')
+    with transaction.atomic():
+        SalesRep.objects.select_for_update().filter(pk=rep.pk).first()
+        _check_stock(rep.van_warehouse, {product: q}, 'رصيد العربية مش كفاية (بعد اللي محجوز في طلبات تفريغ مفتوحة)',
+                     have=unloadable_van_stock(rep, [product.id]))
+        try:
+            transfer = post_transfer(rep.van_warehouse, rep.van_damaged_warehouse, [
+                {'product': product, 'uom': None, 'factor': Decimal('1'), 'qty': q, 'base_qty': q}],
+                user=user, notes=f'سجّله تالف — {rep_name(rep)}: {reason}')
+        except ValueError as e:
+            raise ValidationError(str(e))
+        return VanConditionChange.objects.create(
+            rep=rep, kind=VanConditionChange.MARK_DAMAGED, status=VanConditionChange.DONE, product=product,
+            quantity=q, reason=reason, transfer=transfer, requested_by=user, decided_by=user,
+            decided_at=timezone.now())
+
+
+def _restorable(rep, product):
+    """Damaged goods the rep can still ask to bring back: «توالف العربية» minus what open unloading requests
+    and other open «رجّعه للسليم» requests already hold."""
+    from .models import VanConditionChange
+    free = unloadable_damaged_stock(rep, [product.id]).get(product.id) or ZERO
+    asked = VanConditionChange.objects.filter(rep=rep, product=product, kind=VanConditionChange.RESTORE_SOUND,
+                                              status=VanConditionChange.PENDING).aggregate(q=Sum('quantity'))['q']
+    return free - (asked or ZERO)
+
+
+def request_restore(rep, product_id, qty, reason, user=None):
+    """«رجّعه للسليم»: the rep asks; nothing moves until a supervisor approves."""
+    from .models import VanConditionChange
+    product, q = _one_product_qty(product_id, qty)
+    reason = _reason(reason)
+    if not rep.van_damaged_warehouse_id:
+        raise ValidationError('المندوب مالوش «توالف عربية».')
+    with transaction.atomic():
+        SalesRep.objects.select_for_update().filter(pk=rep.pk).first()
+        left = _restorable(rep, product)
+        if q > left:
+            raise ValidationError(f'"{product.name}": التالف اللي معاك ينفع يرجع منه {max(left, ZERO).normalize():f} بس.')
+        return VanConditionChange.objects.create(rep=rep, kind=VanConditionChange.RESTORE_SOUND, product=product,
+                                                 quantity=q, reason=reason, requested_by=user)
+
+
+def decide_restore(change, approve, user=None):
+    """A supervisor approves (the goods move back into the van, sellable) or rejects a «رجّعه للسليم» request."""
+    from apps.tenant.inventory.transfer_services import post_transfer
+    from .models import VanConditionChange
+    with transaction.atomic():
+        change = VanConditionChange.objects.select_for_update().select_related('rep', 'product').get(pk=change.pk)
+        if change.kind != VanConditionChange.RESTORE_SOUND or change.status != VanConditionChange.PENDING:
+            raise ValidationError('الطلب ده اتقرر قبل كده.')
+        rep = SalesRep.objects.select_for_update().get(pk=change.rep_id)
+        if approve:
+            free = unloadable_damaged_stock(rep, [change.product_id]).get(change.product_id) or ZERO
+            if change.quantity > free:
+                raise ValidationError(f'التالف اللي مع المندوب من "{change.product.name}" دلوقتي {free.normalize():f} بس.')
+            try:
+                change.transfer = post_transfer(rep.van_damaged_warehouse, rep.van_warehouse, [
+                    {'product': change.product, 'uom': None, 'factor': Decimal('1'), 'qty': change.quantity,
+                     'base_qty': change.quantity}], user=user,
+                    notes=f'رجّعه للسليم — {rep_name(rep)}: {change.reason}')
+            except ValueError as e:
+                raise ValidationError(str(e))
+        change.status = VanConditionChange.DONE if approve else VanConditionChange.REJECTED
+        change.decided_by, change.decided_at = user, timezone.now()
+        change.save(update_fields=['status', 'transfer', 'decided_by', 'decided_at'])
+    return change
+
+
 def cancel_unloading(order, user=None):
     with transaction.atomic():
         order = _locked(UnloadingOrder, order.pk)

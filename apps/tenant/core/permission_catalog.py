@@ -31,6 +31,7 @@ SECTIONS = [
         ('invoicing.issue_loadingorder', 'صرف طلب التحميل من المخزن وترحيله على العربية'),
         ('invoicing.view_unloadingorder', 'عرض طلبات تفريغ المناديب'),
         ('invoicing.receive_unloadingorder', 'استلام طلب التفريغ في المخزن وترحيله'),
+        ('invoicing.approve_vanconditionchange', 'الموافقة على «رجّعه للسليم» (تالف في عربية المندوب يرجع يتباع)'),
         ('invoicing.view_repcashhandover', 'عرض أرصدة خزن المناديب وتوريداتهم'),
         ('invoicing.add_repcashhandover', 'استلام توريد نقدية المندوب (وتحميله العجز)'),
     ]),

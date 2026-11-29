@@ -331,8 +331,30 @@ def customer(request, pk):
 
 @rep_app_view
 def stock(request):
-    return render(request, 'rep_app/stock.html', _ctx(request, 'van', title='العربية',
-                                                       products=_van_products(request.rep)))
+    from .models import VanConditionChange
+    rep = request.rep
+    if request.method == 'POST':
+        action = request.POST.get('action')
+        try:
+            if action == 'mark_damaged':
+                c = van.mark_damaged(rep, request.POST.get('product_id'), request.POST.get('qty'),
+                                     request.POST.get('reason'), request.user)
+                messages.success(request, f'اتسجّل {c.quantity.normalize():f} من "{c.product.name}" تالف — '
+                                          'اتنقل لـ«توالف العربية».')
+            elif action == 'restore':
+                c = van.request_restore(rep, request.POST.get('product_id'), request.POST.get('qty'),
+                                        request.POST.get('reason'), request.user)
+                messages.success(request, f'اتبعت طلب «رجّعه للسليم» لـ"{c.product.name}" — مستني موافقة المشرف.')
+        except ValidationError as e:
+            messages.error(request, _err(e))
+        return redirect('invoicing:rep_app_stock')
+    damaged = van.van_stock(rep.van_damaged_warehouse) if rep.van_damaged_warehouse_id else {}
+    return render(request, 'rep_app/stock.html', _ctx(
+        request, 'van', title='العربية', products=_van_products(rep),
+        damaged=_product_list(list(damaged), damaged),
+        pending_restores=VanConditionChange.objects.filter(rep=rep, kind=VanConditionChange.RESTORE_SOUND,
+                                                           status=VanConditionChange.PENDING)
+        .select_related('product')))
 
 
 @rep_app_view
@@ -493,6 +515,9 @@ def day(request):
         it['sold'], it['back'] = f"{it['sold'].normalize():f}", f"{it['back'].normalize():f}"
     # unloadings received that day where the warehouse counted less than asked: it is still in the van
     from apps.tenant.invoicing.models import UnloadingOrderLine
+    from apps.tenant.invoicing.models import VanConditionChange
+    condition_changes = list(VanConditionChange.objects.filter(rep=rep, created_at__date=d)
+                             .select_related('product').order_by('id'))
     unload_short = list(UnloadingOrderLine.objects.filter(
         order__rep=rep, order__status='RECEIVED', order__received_at__date=d, shortage_qty__gt=0)
         .select_related('order', 'product').order_by('order_id', 'id'))
@@ -501,4 +526,4 @@ def day(request):
         prev=d - datetime.timedelta(days=1), next=(d + datetime.timedelta(days=1)) if d < today else None,
         invoices=invoices, a=agg, receipts=receipts, collected=collected, handovers=handovers, handed=handed,
         shortage=shortage, opening=opening, closing=closing, items=items, cash_now=van.cash_balance(rep),
-        unload_short=unload_short))
+        unload_short=unload_short, condition_changes=condition_changes))

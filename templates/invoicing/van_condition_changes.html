@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% load i18n user_tags %}
+
+{% block title %}{{ title }}{% endblock %}
+{% block extra_css %}{% include "invoicing/_van_css.html" %}{% endblock %}
+
+{% block content %}
+<div class="vn">
+    <div class="vn-panel">
+        <div class="vn-head">
+            <h1>💔 تالف / سليم في عربيات المناديب</h1>
+            {% if perms.invoicing.view_unloadingorder %}<a class="vn-btn" style="margin-inline-start:auto;" href="{% url 'invoicing:unloading_list' %}">⬇️ طلبات التفريغ</a>{% endif %}
+        </div>
+        <p class="note">التالف اللي مع المندوب (مرتجع تالف أو «سجّله تالف») بيفضل في «توالف العربية» ومش بيتباع. لو المندوب طلب
+            «رجّعه للسليم»، الكمية مبترجعش العربية غير لما توافق هنا.</p>
+    </div>
+
+    <div class="vn-panel">
+        <h2 style="margin:0 0 .6rem;">مستني موافقتك</h2>
+        {% if pending %}
+        <table class="tbl">
+            <thead><tr><th>المندوب</th><th>الصنف</th><th>الكمية</th><th>السبب</th><th>طلبه</th><th></th></tr></thead>
+            <tbody>
+                {% for c in pending %}
+                <tr><td>{{ c.rep }}</td><td>{{ c.product.name }}</td><td>{{ c.quantity|floatformat:"-3" }}</td><td>{{ c.reason }}</td>
+                    <td>{{ c.created_at|date:"Y-m-d H:i" }}{% if c.requested_by %} · {{ c.requested_by|display_name }}{% endif %}</td>
+                    <td><form method="post" style="display:flex; gap:.4rem;">{% csrf_token %}<input type="hidden" name="id" value="{{ c.id }}">
+                        <button class="vn-btn green" name="action" value="approve" onclick="return confirm('ترجع الكمية دي للعربية وتتباع؟');">✔ موافقة</button>
+                        <button class="vn-btn danger" name="action" value="reject">✖ رفض</button></form></td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}<p class="note">مفيش طلبات مستنية.</p>{% endif %}
+    </div>
+
+    <div class="vn-panel">
+        <h2 style="margin:0 0 .6rem;">آخر الحركات</h2>
+        {% if recent %}
+        <table class="tbl">
+            <thead><tr><th>التاريخ</th><th>المندوب</th><th>الحركة</th><th>الصنف</th><th>الكمية</th><th>السبب</th><th>الحالة</th></tr></thead>
+            <tbody>
+                {% for c in recent %}
+                <tr><td>{{ c.created_at|date:"Y-m-d H:i" }}</td><td>{{ c.rep }}</td><td>{{ c.get_kind_display }}</td><td>{{ c.product.name }}</td>
+                    <td>{{ c.quantity|floatformat:"-3" }}</td><td>{{ c.reason }}</td>
+                    <td><span class="st {{ c.status }}">{{ c.get_status_display }}</span>{% if c.transfer %} · <a href="{% url 'inventory:stock_transfer_detail' c.transfer.id %}" style="color:var(--neon-cyan);">{{ c.transfer.number }}</a>{% endif %}</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}<p class="note">مفيش حركات لسه.</p>{% endif %}
+    </div>
+</div>
+{% endblock %}
