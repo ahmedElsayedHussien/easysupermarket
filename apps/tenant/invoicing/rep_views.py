@@ -162,7 +162,7 @@ def rep_detail(request, pk):
         'handovers': RepCashHandover.objects.filter(rep=rep).order_by('-id')[:5],
         'month_name': AR_MONTHS[month - 1], 'months': list(enumerate(AR_MONTHS, start=1)),
         'van_stock': van_stock, 'main_wh': main_wh, 'invoices': invoices,
-        'warehouses': filter_by_branch(Warehouse.objects.filter(is_active=True), request),
+        'warehouses': filter_by_branch(Warehouse.objects.filter(is_active=True, is_damaged=False), request),
         'can_change': request.user.has_perm('invoicing.change_salesrep'),
         'can_approve': request.user.has_perm('invoicing.add_repcommission'),
     })

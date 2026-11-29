@@ -146,9 +146,13 @@ def unloading_detail(request, pk):
                     .exclude(damaged_warehouse=order.to_warehouse_id)
                     .filter(damaged_warehouse__in=warehouses).order_by('-received_at', '-id')
                     .values_list('damaged_warehouse_id', flat=True).first())
+    # a real damaged-goods warehouse — never a rep's «توالف العربية» (that is where damaged returns come FROM)
+    van_stores = set(SalesRep.objects.exclude(van_damaged_warehouse=None).values_list('van_damaged_warehouse_id',
+                                                                                     flat=True))
     return render(request, 'invoicing/unloading_detail.html', {
         'title': f'طلب تفريغ {order.number}', 'order': order, 'lines': lines, 'warehouses': warehouses,
-        'damaged_warehouses': [w for w in warehouses if w.is_damaged and w.pk != order.to_warehouse_id],
+        'damaged_warehouses': [w for w in warehouses if w.is_damaged and w.pk != order.to_warehouse_id
+                               and w.pk not in van_stores],
         'last_damaged_warehouse_id': last_damaged, 'has_damaged': any(l.damaged_qty > 0 for l in lines),
         'can_receive': request.user.has_perm('invoicing.receive_unloadingorder'),
     })

@@ -75,6 +75,22 @@ def ensure_rep_setup(rep, create_van=False, create_treasury=False):
         rep.van_warehouse = Warehouse.objects.create(branch=branch, name=f'عربية {rep_name(rep)}', code=code,
                                                      description='مخزن عربية مندوب')
         changed.append('van_warehouse')
+    if rep.van_warehouse_id:
+        # every van has its «توالف العربية» (damaged returns, never sold), in the van's branch
+        van_branch_id = Warehouse.objects.filter(pk=rep.van_warehouse_id).values_list('branch_id', flat=True).first()
+        if not rep.van_damaged_warehouse_id:
+            code = f'VDMG-{rep.pk}'
+            n = 1
+            while Warehouse.objects.filter(code=code).exists():
+                n += 1
+                code = f'VDMG-{rep.pk}-{n}'
+            rep.van_damaged_warehouse = Warehouse.objects.create(
+                branch_id=van_branch_id, name=f'توالف عربية {rep_name(rep)}', code=code, is_damaged=True,
+                description='مرتجعات تالفة مع المندوب — لحد ما تتسلّم لمخزن التوالف وتتعدم')
+            changed.append('van_damaged_warehouse')
+        else:
+            Warehouse.objects.filter(pk=rep.van_damaged_warehouse_id).exclude(branch_id=van_branch_id).update(
+                branch_id=van_branch_id)                                  # follows the van to its branch
     if create_treasury and not rep.treasury_id and branch:
         t = Treasury.objects.create(branch=branch, name=f'خزنة المندوب {rep_name(rep)}')
         t.ensure_account()
@@ -392,6 +408,8 @@ def receive_unloading(order, actual, user=None, damaged_warehouse=None):
                 raise ValidationError('مخزن التوالف لازم يكون غير المخزن اللي السليم راجع له.')
             if not damaged_warehouse.is_damaged:
                 raise ValidationError(f'"{damaged_warehouse.name}" مش مخزن توالف — اختار مخزن معلّم «مخزن توالف».')
+            if SalesRep.objects.filter(van_damaged_warehouse=damaged_warehouse).exists():
+                raise ValidationError(f'"{damaged_warehouse.name}" توالف عربية مندوب — التالف يتسلّم لمخزن التوالف.')
         _check_stock(order.from_warehouse, needed, 'رصيد العربية مش كفاية')
         UnloadingOrderLine.objects.bulk_update(lines, ['sound_qty', 'damaged_qty', 'shortage_qty'])
         note = f'طلب تفريغ {order.number} — المندوب {rep_name(order.rep)}'

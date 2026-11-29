@@ -1160,6 +1160,10 @@ class SalesRep(models.Model):
                                  related_name='sales_reps', verbose_name='خزنة المندوب')
     source_warehouse = models.ForeignKey('inventory.Warehouse', on_delete=models.SET_NULL, null=True, blank=True,
                                          related_name='+', verbose_name='المخزن اللي بيحمّل منه')
+    # «توالف العربية»: damaged customer returns wait here (is_damaged — never sold) until they are unloaded to
+    # the damaged-goods warehouse and written off. Created by van_services.ensure_rep_setup with the van.
+    van_damaged_warehouse = models.ForeignKey('inventory.Warehouse', on_delete=models.SET_NULL, null=True, blank=True,
+                                              related_name='+', verbose_name='توالف العربية')
     is_active = models.BooleanField(default=True, verbose_name='نشط')
 
     class Meta:

@@ -267,3 +267,33 @@ class DamagedWarehouseIsNotStockTests(VanBase):
         login(self.client, self.w.admin)
         r = self.client.get(reverse('invoicing:unloading_detail', args=[order.pk]))
         self.assertEqual(r.context['damaged_warehouses'], [self.damaged_wh])
+
+
+class VanDamagedWarehouseTests(VanBase):
+    def test_every_van_gets_its_damaged_store(self):
+        from apps.tenant.inventory.models import Warehouse
+        dmg = self.rep.van_damaged_warehouse
+        self.assertIsNotNone(dmg)
+        self.assertTrue(dmg.is_damaged)
+        self.assertEqual(dmg.branch_id, self.rep.van_warehouse.branch_id)
+        self.assertIn('توالف عربية', dmg.name)
+        count = Warehouse.objects.count()
+        van.ensure_rep_setup(self.rep)                                  # once only
+        self.assertEqual(Warehouse.objects.count(), count)
+        self.assertNotEqual(van.default_source_warehouse(self.rep), dmg)
+        from apps.tenant.invoicing.rep_views import _source_warehouses
+        self.assertNotIn(dmg, list(_source_warehouses()))               # never loaded from
+
+    def test_existing_reps_get_it_from_the_migration(self):
+        import importlib
+        from django.apps import apps
+        from apps.tenant.invoicing.models import SalesRep
+        other = make_user('old_rep', role='SALES_REP', branch=self.w.branch)
+        rep = SalesRep.objects.create(employee=other.employee_profile)
+        van.ensure_rep_setup(rep, create_van=True)
+        SalesRep.objects.filter(pk=rep.pk).update(van_damaged_warehouse=None)     # as before the migration
+        mig = importlib.import_module('apps.tenant.invoicing.migrations.0038_rep_van_damaged_warehouse')
+        mig.create_van_damaged_warehouses(apps, None)
+        rep.refresh_from_db()
+        self.assertTrue(rep.van_damaged_warehouse.is_damaged)
+        self.assertNotIn('__', rep.van_damaged_warehouse.name)
