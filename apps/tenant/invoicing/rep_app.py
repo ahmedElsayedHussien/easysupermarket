@@ -79,8 +79,9 @@ def _product_list(ids, qty):
 
 
 def _van_products(rep, product_ids=None):
-    """Products in the van with quantity, units and the base sale price (display only)."""
-    stock = van.van_stock(rep.van_warehouse, product_ids)
+    """Products the rep can sell from the van — unexpired, minus what open unloading requests hold — with
+    quantity, units and the base sale price (display only)."""
+    stock = van.sellable_van_stock(rep, product_ids)
     return _product_list(list(stock), stock)
 
 
@@ -395,8 +396,9 @@ def unloading(request):
             messages.error(request, _err(e))
         return redirect('invoicing:rep_app_unloading')
     orders = UnloadingOrder.objects.filter(rep=rep).annotate(n=Count('lines')).order_by('-id')[:15]
+    free = van.unloadable_van_stock(rep)          # expired goods too; minus what open requests already hold
     return render(request, 'rep_app/unloading.html', _ctx(
-        request, 'orders', title='طلب تفريغ', products=_van_products(rep), orders=orders,
+        request, 'orders', title='طلب تفريغ', orders=orders, products=_product_list(list(free), free),
         target=van.default_source_warehouse(rep)))
 
 

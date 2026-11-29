@@ -155,3 +155,49 @@ class CommissionBeforeTaxTests(VanBase):
     def test_screen_says_before_tax(self):
         login(self.client, self.w.admin)
         self.assertContains(self.client.get(reverse('invoicing:rep_list')), 'صافي المبيعات قبل الضريبة')
+
+
+class StockHeldByOpenUnloadingTests(VanBase):
+    def sell(self, qty):
+        return van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': qty}])
+
+    def test_goods_promised_to_the_warehouse_cannot_be_sold(self):
+        self.load(10)
+        order = van.create_unloading_request(self.rep, [{'product_id': self.w.product.id, 'sound': 6}], self.rep_user)
+        self.assertEqual(van.sellable_van_stock(self.rep)[self.w.product.id], D('4'))
+        with self.assertRaisesMessage(ValidationError, 'محجوز في طلبات تفريغ'):
+            self.sell(5)
+        self.sell(4)
+        self.assertEqual(van.sellable_van_stock(self.rep).get(self.w.product.id), None)     # nothing left free
+        with self.assertRaisesMessage(ValidationError, 'محجوز في طلبات تفريغ'):         # no double reservation
+            van.create_unloading_request(self.rep, [{'product_id': self.w.product.id, 'sound': 5}], self.rep_user)
+        assertInventoryMatchesLedger(self)
+
+    def test_cancelling_the_request_frees_the_goods(self):
+        self.load(10)
+        order = van.create_unloading_request(self.rep, [{'product_id': self.w.product.id, 'sound': 6}], self.rep_user)
+        with self.assertRaises(ValidationError):
+            self.sell(5)
+        van.cancel_unloading(order)
+        self.sell(5)
+        self.assertEqual(self.in_van(), D('5'))
+        assertInventoryMatchesLedger(self)
+
+    def test_screens_show_what_can_be_sold(self):
+        self.load(10)
+        van.create_unloading_request(self.rep, [{'product_id': self.w.product.id, 'sound': 6}], self.rep_user)
+        login(self.client, self.rep_user)
+        stock = {p['id']: p['qty'] for p in self.client.get(reverse('invoicing:rep_app_stock')).context['products']}
+        self.assertEqual(stock[self.w.product.id], '4')                                   # «العربية»
+        sell = {p['id']: p['qty'] for p in self.client.get(reverse('invoicing:rep_app_sell')).context['products_json']}
+        self.assertEqual(sell[self.w.product.id], '4')                                    # the sell screen
+        unload = {p['id']: p['qty'] for p in self.client.get(reverse('invoicing:rep_app_unloading')).context['products']}
+        self.assertEqual(unload[self.w.product.id], '4')                                  # not 10: 6 already held
+
+    def test_receive_still_checks_the_real_stock(self):
+        self.load(10)
+        order = van.create_unloading_request(self.rep, [{'product_id': self.w.product.id, 'sound': 6}], self.rep_user)
+        van.receive_unloading(order, {}, self.w.admin)                                     # held ≠ blocked for itself
+        self.assertEqual((self.in_van(), self.in_wh(self.w.warehouse)), (D('4'), D('6')))
+        self.sell(4)
+        assertInventoryMatchesLedger(self)

@@ -176,9 +176,47 @@ def _product_rows(rows, allow_service=False):
     return out
 
 
-def _check_stock(warehouse, needed, label, sellable=False):
-    """needed: {product: base qty}. Raises when the warehouse doesn't have it."""
-    have = van_stock(warehouse, [p.id for p in needed], sellable=sellable)
+def held_by_unloading(rep, product_ids=None):
+    """{product_id: base qty} still in the van but promised to the warehouse: the (sound + damaged) lines of the
+    rep's PENDING unloading requests."""
+    from django.db.models import F
+    if not rep.van_warehouse_id:
+        return {}
+    qs = UnloadingOrderLine.objects.filter(order__status=UnloadingOrder.PENDING,
+                                           order__from_warehouse_id=rep.van_warehouse_id)
+    if product_ids is not None:
+        qs = qs.filter(product_id__in=list(product_ids))
+    return dict(qs.order_by().values('product_id').annotate(q=Sum(F('sound_qty') + F('damaged_qty')))
+                .values_list('product_id', 'q'))
+
+
+def _free_van_stock(rep, product_ids=None, sellable=True):
+    have = van_stock(rep.van_warehouse, product_ids, sellable=sellable)
+    held = held_by_unloading(rep, product_ids)
+    out = {}
+    for pid, q in have.items():
+        free = q - (held.get(pid) or ZERO)
+        if free > 0:
+            out[pid] = free
+    return out
+
+
+def sellable_van_stock(rep, product_ids=None):
+    """What the rep can still sell: the van's unexpired stock minus what an open (PENDING) unloading request has
+    promised to the warehouse. receive_unloading still checks the real stock."""
+    return _free_van_stock(rep, product_ids, sellable=True)
+
+
+def unloadable_van_stock(rep, product_ids=None):
+    """What the rep can still ask to unload: the van's whole stock (expired goods too — they go back as
+    damaged) minus what open unloading requests already hold."""
+    return _free_van_stock(rep, product_ids, sellable=False)
+
+
+def _check_stock(warehouse, needed, label, sellable=False, have=None):
+    """needed: {product: base qty}. Raises when the warehouse (or the given ``have``) doesn't have it."""
+    if have is None:
+        have = van_stock(warehouse, [p.id for p in needed], sellable=sellable)
     short = [f'"{p.name}" (المطلوب {q.normalize():f} — المتاح {(have.get(p.id) or ZERO).normalize():f})'
              for p, q in needed.items() if q > (have.get(p.id) or ZERO)]
     if short:
@@ -296,8 +334,11 @@ def create_unloading_request(rep, rows, user=None, notes=''):
         needed[product] = needed.get(product, ZERO) + sound + damaged
     if not lines:
         raise ValidationError('اكتب كمية لصنف واحد على الأقل.')
-    _check_stock(rep.van_warehouse, needed, 'رصيد العربية مش كفاية')
     with transaction.atomic():
+        SalesRep.objects.select_for_update().filter(pk=rep.pk).first()     # one reservation at a time per rep
+        # not what another open unloading request already holds (expired goods may still go back, as damaged)
+        _check_stock(rep.van_warehouse, needed, 'رصيد العربية مش كفاية (بعد اللي محجوز في طلبات تفريغ مفتوحة)',
+                     have=unloadable_van_stock(rep, [p.id for p in needed]))
         order = UnloadingOrder.objects.create(rep=rep, from_warehouse=rep.van_warehouse, to_warehouse=target,
                                               notes=(notes or '').strip(), requested_by=user)
         UnloadingOrderLine.objects.bulk_create([UnloadingOrderLine(order=order, product=p, sound_qty=s, damaged_qty=d,
@@ -530,9 +571,9 @@ def rep_sale(rep, user, rows, partner=None, payment='CASH', paid_amount=None, di
     cart = price_cart(rep, user, rows, partner, discount_pct, discount_type)
     if not cart['lines']:
         raise ValidationError('ضيف صنف واحد على الأقل بكمية.')
-    _check_stock(rep.van_warehouse,
-                 _by_product([l for l in cart['lines'] if l['product'].product_type != 'SERVICE']),
-                 'رصيد العربية مش كفاية')
+    goods = _by_product([l for l in cart['lines'] if l['product'].product_type != 'SERVICE'])
+    _check_stock(rep.van_warehouse, goods, 'رصيد العربية مش كفاية (بعد اللي محجوز في طلبات تفريغ مفتوحة)',
+                 have=sellable_van_stock(rep, [p.id for p in goods]))
     total = cart['total']
     if payment == 'CASH':
         cash = total
