@@ -194,35 +194,45 @@ def _product_rows(rows, allow_service=False):
     return out
 
 
-def held_by_unloading(rep, product_ids=None):
-    """{product_id: base qty} still in the van but promised to the warehouse: the (sound + damaged) lines of the
-    rep's PENDING unloading requests."""
-    from django.db.models import F
-    if not rep.van_warehouse_id:
+def held_in(warehouse_id, product_ids=None):
+    """{product_id: base qty} in ``warehouse_id`` already promised by PENDING unloading requests: their sound
+    lines when it is the van they unload, their damaged lines when it is where the damaged come from
+    (damaged_from_warehouse; an old request without one takes its damaged from the van)."""
+    from django.db.models import Q
+    if not warehouse_id:
         return {}
-    qs = UnloadingOrderLine.objects.filter(order__status=UnloadingOrder.PENDING,
-                                           order__from_warehouse_id=rep.van_warehouse_id)
+    qs = UnloadingOrderLine.objects.filter(order__status=UnloadingOrder.PENDING)
     if product_ids is not None:
         qs = qs.filter(product_id__in=list(product_ids))
-    return dict(qs.order_by().values('product_id').annotate(q=Sum(F('sound_qty') + F('damaged_qty')))
-                .values_list('product_id', 'q'))
-
-
-def _free_van_stock(rep, product_ids=None, sellable=True):
-    have = van_stock(rep.van_warehouse, product_ids, sellable=sellable)
-    held = held_by_unloading(rep, product_ids)
     out = {}
-    for pid, q in have.items():
-        free = q - (held.get(pid) or ZERO)
-        if free > 0:
-            out[pid] = free
+    sound = qs.filter(order__from_warehouse_id=warehouse_id)
+    damaged = qs.filter(Q(order__damaged_from_warehouse_id=warehouse_id)
+                        | Q(order__damaged_from_warehouse__isnull=True, order__from_warehouse_id=warehouse_id))
+    for rows in (sound.order_by().values('product_id').annotate(q=Sum('sound_qty')).values_list('product_id', 'q'),
+                 damaged.order_by().values('product_id').annotate(q=Sum('damaged_qty')).values_list('product_id', 'q')):
+        for pid, q in rows:
+            out[pid] = out.get(pid, ZERO) + (q or ZERO)
     return out
+
+
+def held_by_unloading(rep, product_ids=None):
+    """What open unloading requests hold in the rep's van (not in his «توالف العربية»)."""
+    return held_in(rep.van_warehouse_id, product_ids)
+
+
+def _free(warehouse, product_ids=None):
+    """The whole stock of ``warehouse`` (expired too) minus what open unloading requests hold in it."""
+    if warehouse is None:
+        return {}
+    have = van_stock(warehouse, product_ids)
+    held = held_in(warehouse.pk, list(have))
+    return {pid: q - (held.get(pid) or ZERO) for pid, q in have.items() if q - (held.get(pid) or ZERO) > 0}
 
 
 def sellable_van_stock(rep, product_ids=None):
     """What the rep can still sell = min(the unexpired stock, the whole stock − what open (PENDING) unloading
-    requests hold). Expired goods held as damaged do not cut into the sellable ones: 10 in the van, 4 of them
-    expired and held for unloading -> 6 can be sold. receive_unloading still checks the real stock."""
+    requests hold in the van). 10 in the van, 4 of them expired and held for unloading -> 6 can be sold. His
+    «توالف العربية» is another warehouse and never counts. receive_unloading still checks the real stock."""
     if not rep.van_warehouse_id:
         return {}
     good = van_stock(rep.van_warehouse, product_ids, sellable=True)
@@ -237,9 +247,14 @@ def sellable_van_stock(rep, product_ids=None):
 
 
 def unloadable_van_stock(rep, product_ids=None):
-    """What the rep can still ask to unload: the van's whole stock (expired goods too — they go back as
-    damaged) minus what open unloading requests already hold."""
-    return _free_van_stock(rep, product_ids, sellable=False)
+    """What the rep can still ask to unload as SOUND: the van's whole stock (expired too) minus what open
+    requests already hold in it."""
+    return _free(rep.van_warehouse, product_ids) if rep.van_warehouse_id else {}
+
+
+def unloadable_damaged_stock(rep, product_ids=None):
+    """What the rep can still ask to unload as DAMAGED: his «توالف العربية» minus what open requests hold there."""
+    return _free(rep.van_damaged_warehouse, product_ids) if rep.van_damaged_warehouse_id else {}
 
 
 def _check_stock(warehouse, needed, label, sellable=False, have=None):
@@ -351,7 +366,7 @@ def create_unloading_request(rep, rows, user=None, notes=''):
     if target is None or target.pk == rep.van_warehouse_id:
         raise ValidationError('حدد المخزن اللي المندوب بيحمّل منه (هيرجّع له).')
     products = Product.objects.in_bulk([int(r['product_id']) for r in rows if str(r.get('product_id') or '').isdigit()])
-    lines, needed = [], OrderedDict()
+    lines, sound_need, damaged_need = [], OrderedDict(), OrderedDict()
     for r in rows:
         product = products.get(int(r['product_id'])) if str(r.get('product_id') or '').isdigit() else None
         if product is None:
@@ -360,15 +375,27 @@ def create_unloading_request(rep, rows, user=None, notes=''):
         if sound + damaged <= 0:
             continue
         lines.append((product, sound, damaged))
-        needed[product] = needed.get(product, ZERO) + sound + damaged
+        if sound > 0:
+            sound_need[product] = sound_need.get(product, ZERO) + sound
+        if damaged > 0:
+            damaged_need[product] = damaged_need.get(product, ZERO) + damaged
     if not lines:
         raise ValidationError('اكتب كمية لصنف واحد على الأقل.')
+    if damaged_need and not rep.van_damaged_warehouse_id:
+        raise ValidationError('المندوب مالوش «توالف عربية» — كلّم الإدارة.')
     with transaction.atomic():
         SalesRep.objects.select_for_update().filter(pk=rep.pk).first()     # one reservation at a time per rep
-        # not what another open unloading request already holds (expired goods may still go back, as damaged)
-        _check_stock(rep.van_warehouse, needed, 'رصيد العربية مش كفاية (بعد اللي محجوز في طلبات تفريغ مفتوحة)',
-                     have=unloadable_van_stock(rep, [p.id for p in needed]))
+        # sound from the van, damaged from «توالف العربية» — never what another open request already holds there
+        if sound_need:
+            _check_stock(rep.van_warehouse, sound_need,
+                         'رصيد العربية مش كفاية (بعد اللي محجوز في طلبات تفريغ مفتوحة)',
+                         have=unloadable_van_stock(rep, [p.id for p in sound_need]))
+        if damaged_need:
+            _check_stock(rep.van_damaged_warehouse, damaged_need,
+                         'التالف اللي معاك مش كفاية (التالف بيتفرّغ من «توالف العربية» — سجّله تالف الأول)',
+                         have=unloadable_damaged_stock(rep, [p.id for p in damaged_need]))
         order = UnloadingOrder.objects.create(rep=rep, from_warehouse=rep.van_warehouse, to_warehouse=target,
+                                              damaged_from_warehouse=rep.van_damaged_warehouse if damaged_need else None,
                                               notes=(notes or '').strip(), requested_by=user)
         UnloadingOrderLine.objects.bulk_create([UnloadingOrderLine(order=order, product=p, sound_qty=s, damaged_qty=d,
                                                                    requested_sound=s, requested_damaged=d)
@@ -386,7 +413,8 @@ def receive_unloading(order, actual, user=None, damaged_warehouse=None):
         if damaged_warehouse is not None and damaged_warehouse.pk == order.from_warehouse_id:
             raise ValidationError('مخزن التوالف لازم يكون غير عربية المندوب.')
         lines = list(order.lines.select_related('product'))
-        needed = OrderedDict()
+        damaged_from = order.damaged_from_warehouse or order.from_warehouse
+        needed, needed_damaged = OrderedDict(), OrderedDict()
         for line in lines:
             asked = ((line.requested_sound if line.requested_sound is not None else line.sound_qty)
                      + (line.requested_damaged if line.requested_damaged is not None else line.damaged_qty))
@@ -398,9 +426,13 @@ def receive_unloading(order, actual, user=None, damaged_warehouse=None):
                                       f'طلب يفرّغه ({asked.normalize():f}) — الزيادة تتعمل بطلب تفريغ تاني.')
             # counted less: the rest stays in the van (no entry, nothing charged here — the rep's day close)
             line.shortage_qty = asked - counted
-            if line.sound_qty + line.damaged_qty > 0:
-                needed[line.product] = needed.get(line.product, ZERO) + line.sound_qty + line.damaged_qty
-        if not needed:
+            same_store = damaged_from.pk == order.from_warehouse_id
+            if line.sound_qty + (line.damaged_qty if same_store else ZERO) > 0:
+                needed[line.product] = needed.get(line.product, ZERO) + line.sound_qty + (
+                    line.damaged_qty if same_store else ZERO)
+            if not same_store and line.damaged_qty > 0:
+                needed_damaged[line.product] = needed_damaged.get(line.product, ZERO) + line.damaged_qty
+        if not needed and not needed_damaged:
             raise ValidationError('مفيش كميات اتستلمت — الغي الطلب بدل كده.')
         # damaged goods never go back with the sound ones: they need their own (damaged) warehouse
         if any(l.damaged_qty > 0 for l in lines):
@@ -412,7 +444,10 @@ def receive_unloading(order, actual, user=None, damaged_warehouse=None):
                 raise ValidationError(f'"{damaged_warehouse.name}" مش مخزن توالف — اختار مخزن معلّم «مخزن توالف».')
             if SalesRep.objects.filter(van_damaged_warehouse=damaged_warehouse).exists():
                 raise ValidationError(f'"{damaged_warehouse.name}" توالف عربية مندوب — التالف يتسلّم لمخزن التوالف.')
-        _check_stock(order.from_warehouse, needed, 'رصيد العربية مش كفاية')
+        if needed:
+            _check_stock(order.from_warehouse, needed, 'رصيد العربية مش كفاية')
+        if needed_damaged:
+            _check_stock(damaged_from, needed_damaged, f'رصيد {damaged_from.name} مش كفاية')
         UnloadingOrderLine.objects.bulk_update(lines, ['sound_qty', 'damaged_qty', 'shortage_qty'])
         note = f'طلب تفريغ {order.number} — المندوب {rep_name(order.rep)}'
 
@@ -424,7 +459,7 @@ def receive_unloading(order, actual, user=None, damaged_warehouse=None):
                 order.transfer = post_transfer(order.from_warehouse, order.to_warehouse, items('sound_qty'),
                                                user=user, notes=note + ' (سليم)')
             if items('damaged_qty'):
-                order.damaged_transfer = post_transfer(order.from_warehouse, damaged_warehouse, items('damaged_qty'),
+                order.damaged_transfer = post_transfer(damaged_from, damaged_warehouse, items('damaged_qty'),
                                                        user=user, notes=note + ' (تالف)')
         except ValueError as e:
             raise ValidationError(str(e))

@@ -139,8 +139,11 @@ def unloading_detail(request, pk):
         return redirect('invoicing:unloading_detail', pk=order.pk)
     lines = list(order.lines.select_related('product'))
     in_van = van.van_stock(order.from_warehouse, [l.product_id for l in lines])
+    damaged_from = order.damaged_from_warehouse or order.from_warehouse
+    in_damaged = van.van_stock(damaged_from, [l.product_id for l in lines])
     for l in lines:
         l.in_van = in_van.get(l.product_id) or 0
+        l.in_damaged = in_damaged.get(l.product_id) or 0
     # damaged goods need their own warehouse: offer the one used last time (never the sound goods' warehouse)
     last_damaged = (UnloadingOrder.objects.filter(status=UnloadingOrder.RECEIVED, damaged_warehouse__isnull=False)
                     .exclude(damaged_warehouse=order.to_warehouse_id)

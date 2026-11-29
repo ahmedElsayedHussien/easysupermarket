@@ -398,9 +398,15 @@ def unloading(request):
             messages.error(request, _err(e))
         return redirect('invoicing:rep_app_unloading')
     orders = UnloadingOrder.objects.filter(rep=rep).annotate(n=Count('lines')).order_by('-id')[:15]
-    free = van.unloadable_van_stock(rep)          # expired goods too; minus what open requests already hold
+    # sound from the van (expired too), damaged from «توالف العربية» — minus what open requests already hold
+    sound = van.unloadable_van_stock(rep)
+    damaged = van.unloadable_damaged_stock(rep)
+    products = _product_list(list(dict.fromkeys(list(sound) + list(damaged))), sound)
+    for p in products:
+        p['qty_sound'] = f"{Decimal(sound.get(p['id']) or 0).normalize():f}"
+        p['qty_damaged'] = f"{Decimal(damaged.get(p['id']) or 0).normalize():f}"
     return render(request, 'rep_app/unloading.html', _ctx(
-        request, 'orders', title='طلب تفريغ', orders=orders, products=_product_list(list(free), free),
+        request, 'orders', title='طلب تفريغ', orders=orders, products=products,
         target=van.default_source_warehouse(rep)))
 
 

@@ -83,12 +83,14 @@ class VanSalesServiceTests(TestCase):
     def test_unloading_sound_and_damaged(self):
         self.load(20)
         damaged_wh = make_warehouse(self.w.branch, 'توالف', code='DMG', is_damaged=True)
+        from apps.tenant.invoicing.tests.test_van_fixes import to_damaged
+        to_damaged(self.rep, self.w.product, 2, self.w.admin)            # damaged goods unload from «توالف العربية»
         order = van.create_unloading_request(self.rep, [{'product_id': self.w.product.id, 'sound': 6, 'damaged': 2}],
                                              self.rep_user)
         line = order.lines.get()
         order = van.receive_unloading(order, {line.id: ('5', '2')}, self.w.admin, damaged_warehouse=damaged_wh)
         self.assertEqual(order.status, UnloadingOrder.RECEIVED)
-        self.assertEqual(van.van_stock(self.rep.van_warehouse)[self.w.product.id], D('13'))
+        self.assertEqual(van.van_stock(self.rep.van_warehouse)[self.w.product.id], D('13'))     # 20 − 2 − 5
         self.assertEqual(van.van_stock(self.w.warehouse)[self.w.product.id], D('85'))
         self.assertEqual(van.van_stock(damaged_wh)[self.w.product.id], D('2'))
         with self.assertRaises(ValidationError):                            # more than the van holds
@@ -603,6 +605,8 @@ class RepSellScreenTests(TestCase):
 
     def test_unloading_detail_shows_asked_vs_received(self):
         from django.urls import reverse
+        from apps.tenant.invoicing.tests.test_van_fixes import to_damaged
+        to_damaged(self.rep, self.w.product, 2, self.w.admin)
         order = van.create_unloading_request(self.rep, [{'product_id': self.w.product.id, 'sound': 6, 'damaged': 2}],
                                              self.rep_user)
         url = reverse('invoicing:rep_app_unloading_order', args=[order.id])

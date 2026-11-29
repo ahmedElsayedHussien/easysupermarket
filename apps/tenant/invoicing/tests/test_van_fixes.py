@@ -12,6 +12,15 @@ from apps.tenant.invoicing import van_services as van
 from apps.tenant.invoicing.models import SalesRep, UnloadingOrder
 
 
+def to_damaged(rep, product, qty, user):
+    """Put ``qty`` of the van into the rep's «توالف العربية» (what «سجّله تالف» does) — damaged goods are
+    unloaded from there."""
+    from apps.tenant.inventory.transfer_services import post_transfer
+    post_transfer(rep.van_warehouse, rep.van_damaged_warehouse,
+                  [{'product': product, 'uom': None, 'factor': D('1'), 'qty': D(str(qty)), 'base_qty': D(str(qty))}],
+                  user=user)
+
+
 class VanBase(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -31,6 +40,9 @@ class VanBase(TestCase):
         van.approve_loading(order, {l.id: l.requested_qty for l in order.lines.all()}, self.w.admin)
         return van.issue_loading(order, self.w.admin)
 
+    def to_damaged(self, qty, product=None):
+        to_damaged(self.rep, product or self.w.product, qty, self.w.admin)
+
     def in_van(self, product=None):
         return van.van_stock(self.rep.van_warehouse).get((product or self.w.product).id) or D('0')
 
@@ -41,6 +53,7 @@ class VanBase(TestCase):
 class DamagedGoodsNeedTheirWarehouseTests(VanBase):
     def test_damaged_never_merges_with_sound(self):
         self.load(13)
+        self.to_damaged(3)
         order = van.create_unloading_request(self.rep, [{'product_id': self.w.product.id, 'sound': 10, 'damaged': 3}],
                                              self.rep_user)
         with self.assertRaisesMessage(ValidationError, 'مخزن التوالف'):
@@ -49,10 +62,10 @@ class DamagedGoodsNeedTheirWarehouseTests(VanBase):
             van.receive_unloading(order, {}, self.w.admin, damaged_warehouse=self.w.warehouse)
         order.refresh_from_db()
         self.assertEqual(order.status, UnloadingOrder.PENDING)
-        self.assertEqual(self.in_van(), D('13'))                                         # nothing moved
+        self.assertEqual(self.in_van() + self.in_wh(self.rep.van_damaged_warehouse), D('13'))   # nothing moved
         van.receive_unloading(order, {}, self.w.admin, damaged_warehouse=self.damaged_wh)
-        self.assertEqual((self.in_wh(self.w.warehouse), self.in_wh(self.damaged_wh), self.in_van()),
-                         (D('10'), D('3'), D('0')))
+        self.assertEqual((self.in_wh(self.w.warehouse), self.in_wh(self.damaged_wh), self.in_van(),
+                          self.in_wh(self.rep.van_damaged_warehouse)), (D('10'), D('3'), D('0'), D('0')))
         assertInventoryMatchesLedger(self)
 
     def test_sound_only_needs_no_damaged_warehouse(self):
@@ -66,6 +79,7 @@ class DamagedGoodsNeedTheirWarehouseTests(VanBase):
 
     def test_screen_asks_for_it_and_offers_the_last_one_used(self):
         self.load(8)
+        self.to_damaged(3)
         first = van.create_unloading_request(self.rep, [{'product_id': self.w.product.id, 'sound': 1, 'damaged': 1}],
                                              self.rep_user)
         van.receive_unloading(first, {}, self.w.admin, damaged_warehouse=self.damaged_wh)
@@ -212,7 +226,7 @@ class SellableIsTheSmallerOfGoodAndFreeTests(VanBase):
         expired = InventoryBatch.objects.filter(warehouse=self.rep.van_warehouse).latest('id')
         self.assertEqual(expired.quantity_remaining, D('4'))
         InventoryBatch.objects.filter(pk=expired.pk).update(expiry_date=datetime.date.today() - datetime.timedelta(days=3))
-        van.create_unloading_request(self.rep, [{'product_id': self.w.product.id, 'damaged': 4}], self.rep_user)
+        van.create_unloading_request(self.rep, [{'product_id': self.w.product.id, 'sound': 4}], self.rep_user)
         self.assertEqual(van.sellable_van_stock(self.rep)[self.w.product.id], D('6'))   # min(6 good, 10 − 4 held)
         with self.assertRaisesMessage(ValidationError, 'محجوز في طلبات تفريغ'):
             van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 7}])
@@ -261,6 +275,7 @@ class DamagedWarehouseIsNotStockTests(VanBase):
     def test_unloading_accepts_only_a_damaged_goods_warehouse(self):
         other = make_warehouse(self.w.branch, 'مخزن عادي')
         self.load(3)
+        self.to_damaged(3)
         order = van.create_unloading_request(self.rep, [{'product_id': self.w.product.id, 'damaged': 3}], self.rep_user)
         with self.assertRaisesMessage(ValidationError, 'مش مخزن توالف'):
             van.receive_unloading(order, {}, self.w.admin, damaged_warehouse=other)
@@ -367,3 +382,54 @@ class DamagedCustomerReturnTests(VanBase):
         r = self.client.get(reverse('invoicing:rep_app_sell') + '?mode=return')
         self.assertContains(r, 'setCondition')
         self.assertContains(r, 'توالف العربية')
+
+
+class UnloadingDamagedFromVanStoreTests(VanBase):
+    def test_damaged_come_from_the_van_store_and_never_hold_sellable_stock(self):
+        self.load(7)
+        self.to_damaged(2)                                                       # 5 in the van, 2 damaged
+        order = van.create_unloading_request(self.rep, [{'product_id': self.w.product.id, 'damaged': 2}],
+                                             self.rep_user)
+        self.assertEqual(order.damaged_from_warehouse, self.rep.van_damaged_warehouse)
+        self.assertEqual(van.sellable_van_stock(self.rep)[self.w.product.id], D('5'))  # damaged never hold sellable
+        with self.assertRaisesMessage(ValidationError, 'سجّله تالف'):                  # nothing damaged left to promise
+            van.create_unloading_request(self.rep, [{'product_id': self.w.product.id, 'damaged': 1}], self.rep_user)
+        van.receive_unloading(order, {}, self.w.admin, damaged_warehouse=self.damaged_wh)
+        self.assertEqual((self.in_van(), self.in_wh(self.rep.van_damaged_warehouse), self.in_wh(self.damaged_wh)),
+                         (D('5'), D('0'), D('2')))
+        assertInventoryMatchesLedger(self)
+
+    def test_damaged_return_unloaded_then_cancel_is_refused(self):
+        from apps.tenant.services.invoice_service import cancel_invoice
+        self.load(10)
+        van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 4}],
+                     partner=self.w.customer, payment='CREDIT')
+        ret = van.rep_return(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 2,
+                                                        'condition': 'DAMAGED'}], self.w.customer, refund='CREDIT')
+        order = van.create_unloading_request(self.rep, [{'product_id': self.w.product.id, 'damaged': 2}],
+                                             self.rep_user)
+        van.receive_unloading(order, {}, self.w.admin, damaged_warehouse=self.damaged_wh)
+        with self.assertRaises((ValueError, ValidationError)):
+            cancel_invoice(ret.id, user=self.w.admin)
+        ret.refresh_from_db()
+        self.assertEqual(ret.status, 'POSTED')
+        self.assertEqual(self.in_wh(self.damaged_wh), D('2'))
+        assertInventoryMatchesLedger(self)
+
+    def test_open_requests_keep_the_old_behaviour_after_the_migration(self):
+        import importlib
+        from django.apps import apps
+        self.load(4)
+        order = van.create_unloading_request(self.rep, [{'product_id': self.w.product.id, 'sound': 4}], self.rep_user)
+        UnloadingOrder.objects.filter(pk=order.pk).update(damaged_from_warehouse=None)       # as before
+        importlib.import_module('apps.tenant.invoicing.migrations.0040_unloading_damaged_from') \
+            .pending_take_damaged_from_the_van(apps, None)
+        order.refresh_from_db()
+        self.assertEqual(order.damaged_from_warehouse_id, order.from_warehouse_id)
+
+    def test_rep_screen_lists_sound_and_damaged_separately(self):
+        self.load(6)
+        self.to_damaged(2)
+        login(self.client, self.rep_user)
+        p = {x['id']: x for x in self.client.get(reverse('invoicing:rep_app_unloading')).context['products']}
+        self.assertEqual((p[self.w.product.id]['qty_sound'], p[self.w.product.id]['qty_damaged']), ('4', '2'))

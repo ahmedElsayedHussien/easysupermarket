@@ -1303,6 +1303,10 @@ class UnloadingOrder(models.Model):
                                      verbose_name='للمخزن')
     damaged_warehouse = models.ForeignKey('inventory.Warehouse', on_delete=models.PROTECT, null=True, blank=True,
                                           related_name='+', verbose_name='مخزن التوالف')
+    # where the damaged quantities come FROM: the rep's «توالف العربية», fixed when the request is made (sound ones
+    # come from the van, from_warehouse). Old requests: null = from the van itself.
+    damaged_from_warehouse = models.ForeignKey('inventory.Warehouse', on_delete=models.PROTECT, null=True,
+                                               blank=True, related_name='+', verbose_name='التالف من')
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=PENDING, db_index=True,
                               verbose_name='الحالة')
     notes = models.TextField(blank=True, default='', verbose_name='ملاحظات')

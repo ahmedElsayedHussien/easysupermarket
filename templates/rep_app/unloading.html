@@ -19,10 +19,10 @@
     {% for p in products %}
     <div class="ln">
         <input type="hidden" name="product_id" value="{{ p.id }}">
-        <div class="row"><b style="flex:1;">{{ p.name }}</b><span class="muted">معاك {{ p.qty }} {{ p.uoms.0.name }}</span></div>
+        <div class="row"><b style="flex:1;">{{ p.name }}</b><span class="muted">في العربية {{ p.qty_sound }}{% if p.qty_damaged != '0' %} · تالف معاك {{ p.qty_damaged }}{% endif %} {{ p.uoms.0.name }}</span></div>
         <div class="row" style="margin-top:.35rem;">
-            <div style="flex:1;"><label>سليم</label><input type="number" name="sound" min="0" max="{{ p.qty }}" step="any" inputmode="decimal"></div>
-            <div style="flex:1;"><label>تالف</label><input type="number" name="damaged" min="0" max="{{ p.qty }}" step="any" inputmode="decimal"></div>
+            <div style="flex:1;"><label>سليم</label><input type="number" name="sound" min="0" max="{{ p.qty_sound }}" step="any" inputmode="decimal"{% if p.qty_sound == '0' %} disabled{% endif %}></div>
+            <div style="flex:1;"><label>تالف <span class="muted">(من «توالف العربية»)</span></label><input type="number" name="damaged" min="0" max="{{ p.qty_damaged }}" step="any" inputmode="decimal"{% if p.qty_damaged == '0' %} disabled{% endif %}></div>
         </div>
     </div>
     {% endfor %}
