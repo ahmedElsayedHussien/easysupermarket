@@ -1176,7 +1176,7 @@ class RepCommission(models.Model):
     rep = models.ForeignKey(SalesRep, on_delete=models.CASCADE, related_name='commissions', verbose_name='المندوب')
     year = models.PositiveIntegerField(verbose_name='السنة')
     month = models.PositiveSmallIntegerField(verbose_name='الشهر')
-    net_sales = models.DecimalField(max_digits=18, decimal_places=2, verbose_name='صافي المبيعات')
+    net_sales = models.DecimalField(max_digits=18, decimal_places=2, verbose_name='صافي المبيعات قبل الضريبة')
     rate = models.DecimalField(max_digits=5, decimal_places=2, verbose_name='النسبة %')
     amount = models.DecimalField(max_digits=18, decimal_places=2, verbose_name='العمولة')
     approved_by = models.ForeignKey('auth.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='+',

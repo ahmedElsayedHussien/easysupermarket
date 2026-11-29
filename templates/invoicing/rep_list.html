@@ -36,12 +36,12 @@
                 <input type="number" name="year" value="{{ year|stringformat:'d' }}" style="width:6rem;" onchange="this.form.submit()">
             </form>
         </div>
-        <p class="note">المندوب بيطلب التحميل ويبيع ويحصّل من واجهة الموبايل على مخزن عربيته وخزنته، وفواتيره بتتعلّم باسمه، وبيورّد الفلوس من «توريدات المناديب». صافي مبيعاته (بعد المرتجعات) بيتحسب قصاد التارجت، والعمولة لما تتعمد بتتضاف لمرتبه في المسير.</p>
+        <p class="note">المندوب بيطلب التحميل ويبيع ويحصّل من واجهة الموبايل على مخزن عربيته وخزنته، وفواتيره بتتعلّم باسمه، وبيورّد الفلوس من «توريدات المناديب». صافي مبيعاته قبل الضريبة (بعد الخصم والمرتجعات) بيتحسب قصاد التارجت، والعمولة لما تتعمد بتتضاف لمرتبه في المسير.</p>
     </div>
     <div class="rp-panel">
         {% if rows %}
         <table class="tbl">
-            <thead><tr><th>المندوب</th><th>عربيته</th><th>فواتير</th><th>عملاء</th><th>صافي المبيعات</th><th>التارجت</th><th>العمولة</th></tr></thead>
+            <thead><tr><th>المندوب</th><th>عربيته</th><th>فواتير</th><th>عملاء</th><th>صافي المبيعات قبل الضريبة</th><th>التارجت</th><th>العمولة</th></tr></thead>
             <tbody>
                 {% for r in rows %}
                 <tr><td><a href="{% url 'invoicing:rep_detail' r.rep.id %}?year={{ year|stringformat:'d' }}&month={{ month }}">{{ r.rep }}</a>{% if not r.rep.is_active %}<span class="sub">موقوف</span>{% endif %}</td>

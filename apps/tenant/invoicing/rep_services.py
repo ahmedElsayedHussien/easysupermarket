@@ -28,8 +28,10 @@ def month_performance(reps, year, month):
     rows = {r['sales_rep']: r for r in Invoice.objects.filter(
         sales_rep__in=reps, status=Invoice.POSTED, date__year=year, date__month=month,
         invoice_type__in=[Invoice.SALE, Invoice.RETURN_SALE]).order_by().values('sales_rep').annotate(
-        sales=Coalesce(Sum('total_amount', filter=Q(invoice_type=Invoice.SALE)), Value(ZERO), output_field=MONEY),
-        returns=Coalesce(Sum('total_amount', filter=Q(invoice_type=Invoice.RETURN_SALE)), Value(ZERO),
+        # before tax: subtotal = after the discounts, before VAT and withholding — the commission is never paid
+        # on the tax collected for the government (an approved RepCommission keeps the figure it was approved at)
+        sales=Coalesce(Sum('subtotal', filter=Q(invoice_type=Invoice.SALE)), Value(ZERO), output_field=MONEY),
+        returns=Coalesce(Sum('subtotal', filter=Q(invoice_type=Invoice.RETURN_SALE)), Value(ZERO),
                          output_field=MONEY),
         count=Count('id', filter=Q(invoice_type=Invoice.SALE)),
         customers=Count('partner', filter=Q(invoice_type=Invoice.SALE), distinct=True),

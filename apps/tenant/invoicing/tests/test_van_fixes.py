@@ -118,3 +118,40 @@ class UnloadingCountShortageTests(VanBase):
             van.receive_unloading(order, {line.id: ('6', '1')}, self.w.admin, damaged_warehouse=self.damaged_wh)
         self.assertEqual(self.in_van(), D('10'))
         assertInventoryMatchesLedger(self)
+
+
+class CommissionBeforeTaxTests(VanBase):
+    def test_sales_and_returns_counted_before_tax(self):
+        import datetime
+        from apps.tenant.invoicing.models import RepCommission
+        from apps.tenant.invoicing.rep_services import approve_commission, month_performance
+        SalesRep.objects.filter(pk=self.rep.pk).update(commission_rate=D('2'))
+        self.rep.refresh_from_db()
+        make_invoice(self.w, invoice_type='PURCHASE', lines=[(self.w.product, 20, 4)], payment_type='CREDIT')
+        today = datetime.date.today()
+        sale = make_invoice(self.w, lines=[(self.w.product, 10, 10, 14)], payment_type='CREDIT', sales_rep=self.rep)
+        make_invoice(self.w, invoice_type='RETURN_SALE', lines=[(self.w.product, 2, 10, 14)], payment_type='CREDIT',
+                     sales_rep=self.rep, parent_invoice=sale)
+        self.assertEqual(sale.total_amount, D('114.00'))                         # the tax is on the invoice...
+        perf = month_performance([self.rep], today.year, today.month)[self.rep.id]
+        self.assertEqual((perf['sales'], perf['returns'], perf['net']), (D('100.00'), D('20.00'), D('80.00')))
+        self.assertEqual(perf['commission'], D('1.60'))                         # ...but never in the commission
+        c = approve_commission(self.rep, today.year, today.month, self.w.admin)
+        self.assertEqual((c.net_sales, c.amount), (D('80.00'), D('1.60')))
+        assertInventoryMatchesLedger(self)
+
+    def test_an_already_approved_commission_keeps_its_figures(self):
+        import datetime
+        from apps.tenant.invoicing.models import RepCommission
+        from apps.tenant.invoicing.rep_services import month_performance
+        last = datetime.date.today().replace(day=1) - datetime.timedelta(days=1)
+        old = RepCommission.objects.create(rep=self.rep, year=last.year, month=last.month, net_sales=D('91.20'),
+                                           rate=D('2'), amount=D('1.82'))
+        perf = month_performance([self.rep], last.year, last.month)[self.rep.id]
+        old.refresh_from_db()
+        self.assertEqual((old.net_sales, old.amount), (D('91.20'), D('1.82')))
+        self.assertEqual(perf['approved'], old)
+
+    def test_screen_says_before_tax(self):
+        login(self.client, self.w.admin)
+        self.assertContains(self.client.get(reverse('invoicing:rep_list')), 'صافي المبيعات قبل الضريبة')

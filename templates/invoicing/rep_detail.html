@@ -36,7 +36,7 @@
             </form>
         </div>
         <div class="kpis">
-            <div>صافي المبيعات<b>{{ perf.net|floatformat:"2g" }}</b></div>
+            <div>صافي المبيعات قبل الضريبة<b>{{ perf.net|floatformat:"2g" }}</b></div>
             <div>الفواتير<b>{{ perf.invoices }}</b></div>
             <div>العملاء<b>{{ perf.customers }}</b></div>
             <div>التارجت<b>{{ perf.target|floatformat:"2g" }}</b>{% if perf.achievement is not None %}{{ perf.achievement }}% محقق{% endif %}</div>
