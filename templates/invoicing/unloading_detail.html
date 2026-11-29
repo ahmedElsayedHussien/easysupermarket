@@ -32,7 +32,7 @@
     <form method="post" class="vn-panel">
         {% csrf_token %}
         <table class="tbl">
-            <thead><tr><th>الصنف</th><th>سليم (أساسي)</th><th>تالف (أساسي)</th><th>رصيد العربية</th></tr></thead>
+            <thead><tr><th>الصنف</th><th>سليم (أساسي)</th><th>تالف (أساسي)</th><th>رصيد العربية</th>{% if order.status == 'RECEIVED' %}<th>فرق العدّ</th>{% endif %}</tr></thead>
             <tbody>
                 {% for l in lines %}
                 <tr><td>{{ l.product.name }} <span class="note">({{ l.product.pos_unit_name }})</span></td>
@@ -42,7 +42,8 @@
                     {% else %}
                     <td>{{ l.sound_qty|floatformat:"-3" }}</td><td>{% if l.damaged_qty %}<span class="warn">{{ l.damaged_qty|floatformat:"-3" }}</span>{% else %}0{% endif %}</td>
                     {% endif %}
-                    <td>{{ l.in_van|floatformat:"-3" }}</td></tr>
+                    <td>{{ l.in_van|floatformat:"-3" }}</td>
+                    {% if order.status == 'RECEIVED' %}<td>{% if l.shortage_qty %}<span class="warn">{{ l.shortage_qty|floatformat:"-3" }}</span> <span class="note">لسه في العربية</span>{% else %}0{% endif %}</td>{% endif %}</tr>
                 {% endfor %}
             </tbody>
         </table>

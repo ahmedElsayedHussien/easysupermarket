@@ -22,11 +22,12 @@
         </div>
         {% if orders %}
         <table class="tbl">
-            <thead><tr><th>رقم الطلب</th><th>التاريخ</th><th>المندوب</th><th>للمخزن</th><th>الأصناف</th><th>الحالة</th><th></th></tr></thead>
+            <thead><tr><th>رقم الطلب</th><th>التاريخ</th><th>المندوب</th><th>للمخزن</th><th>الأصناف</th><th title="المعدود أقل من المطلوب — بيفضل في العربية">فرق العدّ</th><th>الحالة</th><th></th></tr></thead>
             <tbody>
                 {% for o in orders %}
                 <tr><td><strong>{{ o.number }}</strong></td><td>{{ o.date|date:"Y-m-d" }}</td><td>{{ o.rep }}</td>
                     <td>{{ o.to_warehouse.name }}</td><td>{{ o.lines_count }}</td>
+                    <td>{% if o.shortage %}<span class="warn">{{ o.shortage|floatformat:"-3" }}</span>{% else %}—{% endif %}</td>
                     <td><span class="st {{ o.status }}">{{ o.get_status_display }}</span></td>
                     <td><a class="vn-btn" href="{% url 'invoicing:unloading_detail' o.id %}">فتح</a></td></tr>
                 {% endfor %}

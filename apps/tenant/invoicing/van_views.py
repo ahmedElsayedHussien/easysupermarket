@@ -22,7 +22,7 @@ def _error(request, e):
     messages.error(request, ' '.join(e.messages) if isinstance(e, ValidationError) else str(e))
 
 
-def _status_list(request, model, template, title, open_statuses):
+def _status_list(request, model, template, title, open_statuses, extra=None):
     status = request.GET.get('status') or 'OPEN'
     qs = _scoped(model.objects.select_related('rep__employee__user', 'from_warehouse', 'to_warehouse'), request)
     rep_id = request.GET.get('rep') or ''
@@ -32,7 +32,7 @@ def _status_list(request, model, template, title, open_statuses):
         qs = qs.filter(status__in=open_statuses)
     elif status != 'ALL':
         qs = qs.filter(status=status)
-    qs = qs.annotate(lines_count=Count('lines')).order_by('-date', '-id')
+    qs = qs.annotate(lines_count=Count('lines'), **(extra or {})).order_by('-date', '-id')
     page = Paginator(qs, 30).get_page(request.GET.get('page'))
     return render(request, template, {
         'title': title, 'orders': page, 'page_obj': page, 'status': status, 'rep_id': rep_id,
@@ -106,8 +106,9 @@ def loading_print(request, pk):
 @login_required
 @custom_permission_required('invoicing.view_unloadingorder', redirect_url='core:main_screen')
 def unloading_list(request):
+    from django.db.models import Sum
     return _status_list(request, UnloadingOrder, 'invoicing/unloading_list.html', 'طلبات التفريغ',
-                        [UnloadingOrder.PENDING])
+                        [UnloadingOrder.PENDING], extra={'shortage': Sum('lines__shortage_qty')})
 
 
 @login_required

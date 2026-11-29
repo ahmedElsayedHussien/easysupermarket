@@ -97,6 +97,13 @@
     <div class="list">{% for h in handovers %}<div class="item"><div class="grow"><div class="t">{{ h.number }}</div><div class="muted">{% if h.treasury %}{{ h.treasury.name }}{% else %}{{ h.bank_account.name }}{% endif %}{% if h.shortage_charged %} — <span class="bad">عجز {{ h.shortage_charged|floatformat:2 }}</span>{% endif %}</div></div><b class="num">{{ h.amount|floatformat:"2g" }}</b></div>{% endfor %}</div>
 </div>
 {% endif %}
+{% if unload_short %}
+<div class="card">
+    <h2>📦 فرق التفريغ</h2>
+    <p class="muted" style="margin:0 0 .4rem;">أمين المخزن عدّ أقل من اللي طلبت تفرّغه — الفرق لسه في عربيتك.</p>
+    <div class="list">{% for l in unload_short %}<div class="item"><div class="grow"><div class="t">{{ l.product.name }}</div><div class="muted">طلب تفريغ {{ l.order.number }}</div></div><b class="num bad">{{ l.shortage_qty|floatformat:"-3" }}</b></div>{% endfor %}</div>
+</div>
+{% endif %}
 {% endblock %}
 {% block scripts %}
 <script>

@@ -318,8 +318,16 @@ def receive_unloading(order, actual, user=None, damaged_warehouse=None):
         lines = list(order.lines.select_related('product'))
         needed = OrderedDict()
         for line in lines:
+            asked = ((line.requested_sound if line.requested_sound is not None else line.sound_qty)
+                     + (line.requested_damaged if line.requested_damaged is not None else line.damaged_qty))
             s, d = actual.get(line.id, (line.sound_qty, line.damaged_qty))
             line.sound_qty, line.damaged_qty = _dec(s, line.product.name), _dec(d, line.product.name)
+            counted = line.sound_qty + line.damaged_qty
+            if counted > asked:
+                raise ValidationError(f'"{line.product.name}": المعدود ({counted.normalize():f}) أكتر من اللي المندوب '
+                                      f'طلب يفرّغه ({asked.normalize():f}) — الزيادة تتعمل بطلب تفريغ تاني.')
+            # counted less: the rest stays in the van (no entry, nothing charged here — the rep's day close)
+            line.shortage_qty = asked - counted
             if line.sound_qty + line.damaged_qty > 0:
                 needed[line.product] = needed.get(line.product, ZERO) + line.sound_qty + line.damaged_qty
         if not needed:
@@ -331,7 +339,7 @@ def receive_unloading(order, actual, user=None, damaged_warehouse=None):
             if damaged_warehouse.pk == order.to_warehouse_id:
                 raise ValidationError('مخزن التوالف لازم يكون غير المخزن اللي السليم راجع له.')
         _check_stock(order.from_warehouse, needed, 'رصيد العربية مش كفاية')
-        UnloadingOrderLine.objects.bulk_update(lines, ['sound_qty', 'damaged_qty'])
+        UnloadingOrderLine.objects.bulk_update(lines, ['sound_qty', 'damaged_qty', 'shortage_qty'])
         note = f'طلب تفريغ {order.number} — المندوب {rep_name(order.rep)}'
 
         def items(field):

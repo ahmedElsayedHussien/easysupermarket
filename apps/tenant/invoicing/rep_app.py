@@ -481,8 +481,14 @@ def day(request):
                  .order_by('-amount', 'product__name'))
     for it in items:
         it['sold'], it['back'] = f"{it['sold'].normalize():f}", f"{it['back'].normalize():f}"
+    # unloadings received that day where the warehouse counted less than asked: it is still in the van
+    from apps.tenant.invoicing.models import UnloadingOrderLine
+    unload_short = list(UnloadingOrderLine.objects.filter(
+        order__rep=rep, order__status='RECEIVED', order__received_at__date=d, shortage_qty__gt=0)
+        .select_related('order', 'product').order_by('order_id', 'id'))
     return render(request, 'rep_app/day.html', _ctx(
         request, 'home', title='يوميتي', d=d, today=today,
         prev=d - datetime.timedelta(days=1), next=(d + datetime.timedelta(days=1)) if d < today else None,
         invoices=invoices, a=agg, receipts=receipts, collected=collected, handovers=handovers, handed=handed,
-        shortage=shortage, opening=opening, closing=closing, items=items, cash_now=van.cash_balance(rep)))
+        shortage=shortage, opening=opening, closing=closing, items=items, cash_now=van.cash_balance(rep),
+        unload_short=unload_short))

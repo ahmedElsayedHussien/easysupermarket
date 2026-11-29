@@ -1331,6 +1331,10 @@ class UnloadingOrderLine(models.Model):
                                           verbose_name='سليم — طلب المندوب')
     requested_damaged = models.DecimalField(max_digits=18, decimal_places=4, null=True, blank=True,
                                             verbose_name='تالف — طلب المندوب')
+    # counted less than asked: (requested sound + damaged) − (counted sound + damaged). The difference stays in
+    # the van's stock as it is — no entry, nothing charged to the rep here (that is for the rep's day close).
+    shortage_qty = models.DecimalField(max_digits=18, decimal_places=4, default=Decimal('0'),
+                                       verbose_name='فرق العدّ (أقل من المطلوب)')
 
     class Meta:
         verbose_name = 'بند طلب تفريغ'
