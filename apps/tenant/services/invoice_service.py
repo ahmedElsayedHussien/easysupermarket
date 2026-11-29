@@ -398,15 +398,23 @@ def _process_purchase_invoice(invoice, lines):
         else:
             unit_cost = unit(line.subtotal / base_quantity) if base_quantity > 0 else (line.unit_price / conversion_factor)
 
+        stock_warehouse = invoice.warehouse
+        damaged_return = is_return_sale and getattr(line, 'return_condition', 'SOUND') == 'DAMAGED'
+        if damaged_return:
+            rep = getattr(invoice, 'sales_rep', None)
+            if rep is None or not rep.van_damaged_warehouse_id:
+                raise ValidationError(f'سطر "{line.product.name}" مرتجع تالف ومفيش «توالف عربية» يدخل فيها.')
+            stock_warehouse = rep.van_damaged_warehouse
         add_inventory_batch(
             product=line.product,
-            warehouse=invoice.warehouse,
+            warehouse=stock_warehouse,
             quantity=base_quantity,
             unit_cost=unit_cost,
             expiry_date=(_returned_goods_expiry(invoice, line.product) if is_return_sale
                          else getattr(line, 'expiry_date', None)),
             # a customer return is its own batch, so it is never mistaken for a cancelled sale
-            batch_number=f'مرتجع {invoice.invoice_number}' if is_return_sale else (getattr(line, 'batch_number', '') or ''),
+            batch_number=(f'مرتجع {"تالف" if damaged_return else "سليم"} {invoice.invoice_number}' if is_return_sale
+                          else (getattr(line, 'batch_number', '') or '')),
             invoice_line=line,
             reference=invoice.invoice_number,
             movement_type=m_type,
@@ -770,7 +778,7 @@ def _cancel_invoice_core(invoice_id: int, user=None):
                     b.quantity_remaining -= take
                     b.save(update_fields=['quantity_remaining', 'updated_at'])
                     StockMovement.objects.create(
-                        product=line.product, warehouse=invoice.warehouse, batch=b, movement_type='CANCEL_OUT',
+                        product=line.product, warehouse_id=b.warehouse_id, batch=b, movement_type='CANCEL_OUT',
                         quantity=take, unit_cost=b.unit_cost, reference=f'إلغاء مرتجع {invoice.invoice_number}'[:100],
                         notes=f'إلغاء مرتجع مبيعات {invoice.invoice_number} — من دفعة المرتجع نفسها')
                     base_qty -= take

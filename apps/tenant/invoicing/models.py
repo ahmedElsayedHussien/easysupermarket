@@ -567,6 +567,13 @@ class InvoiceLine(models.Model):
         verbose_name='الإجمالي النهائي'
     )
 
+    # a customer return line: SOUND goes back into the van and is sold again; DAMAGED goes to the rep's
+    # «توالف العربية» (never sold) until it is unloaded to the damaged-goods warehouse and written off
+    SOUND, DAMAGED = 'SOUND', 'DAMAGED'
+    CONDITION_CHOICES = [(SOUND, 'سليم — يتباع تاني'), (DAMAGED, 'تالف')]
+    return_condition = models.CharField(max_length=10, choices=CONDITION_CHOICES, default=SOUND,
+                                        verbose_name='حالة المرتجع')
+
     # Filled by FIFO engine during invoice confirmation
     cogs_amount = models.DecimalField(
         max_digits=18, decimal_places=4, default=Decimal('0'),

@@ -297,3 +297,73 @@ class VanDamagedWarehouseTests(VanBase):
         rep.refresh_from_db()
         self.assertTrue(rep.van_damaged_warehouse.is_damaged)
         self.assertNotIn('__', rep.van_damaged_warehouse.name)
+
+
+class DamagedCustomerReturnTests(VanBase):
+    """A rep's customer return: each line SOUND (back into the van, sold again) or DAMAGED (into the rep's
+    «توالف العربية», never sold, until unloaded and written off). The money is the same either way."""
+
+    def setUp(self):
+        self.load(10)
+        self.sale = van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 5}],
+                                 partner=self.w.customer, payment='CREDIT')
+
+    def give_back(self, sound, damaged):
+        rows = []
+        if sound:
+            rows.append({'product_id': self.w.product.id, 'qty': sound, 'condition': 'SOUND'})
+        if damaged:
+            rows.append({'product_id': self.w.product.id, 'qty': damaged, 'condition': 'DAMAGED'})
+        return van.rep_return(self.rep, self.rep_user, rows, self.w.customer, refund='CREDIT')
+
+    def balance(self):
+        from apps.tenant.partners.balances import ledger_balance_map
+        return ledger_balance_map([self.w.customer])[self.w.customer.pk][0]
+
+    def test_sound_is_sold_again_damaged_is_not(self):
+        before = self.balance()
+        ret = self.give_back(3, 2)
+        lines = {l.return_condition: l for l in ret.lines.all()}
+        self.assertEqual(set(lines), {'SOUND', 'DAMAGED'})
+        dmg = self.rep.van_damaged_warehouse
+        self.assertEqual((self.in_van(), self.in_wh(dmg)), (D('8'), D('2')))           # 5 left + 3 sound / 2 damaged
+        self.assertEqual(van.sellable_van_stock(self.rep)[self.w.product.id], D('8'))  # the 2 damaged never count
+        self.assertEqual(before - self.balance(), ret.total_amount)                     # credited all 5, either way
+        from apps.tenant.inventory.models import InventoryBatch
+        self.assertTrue(InventoryBatch.objects.filter(warehouse=dmg, batch_number=f'مرتجع تالف {ret.invoice_number}')
+                        .exists())
+        self.assertTrue(InventoryBatch.objects.filter(warehouse=self.rep.van_warehouse,
+                                                      batch_number=f'مرتجع سليم {ret.invoice_number}').exists())
+        van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 8}])   # the sound ones sell
+        with self.assertRaisesMessage(ValidationError, 'مش كفاية'):
+            van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 1}])  # damaged never
+        assertInventoryMatchesLedger(self)
+
+    def test_cancel_takes_each_line_out_of_its_own_store(self):
+        from apps.tenant.services.invoice_service import cancel_invoice
+        ret = self.give_back(3, 2)
+        cancel_invoice(ret.id, user=self.w.admin)
+        self.assertEqual((self.in_van(), self.in_wh(self.rep.van_damaged_warehouse)), (D('5'), D('0')))
+        from apps.tenant.inventory.models import StockMovement
+        self.assertTrue(StockMovement.objects.filter(movement_type='CANCEL_OUT',
+                                                     warehouse=self.rep.van_damaged_warehouse).exists())
+        assertInventoryMatchesLedger(self)
+
+    def test_cancel_refused_once_the_damaged_goods_left_the_van_store(self):
+        from apps.tenant.inventory.transfer_services import post_transfer
+        from apps.tenant.services.invoice_service import cancel_invoice
+        ret = self.give_back(0, 2)
+        post_transfer(self.rep.van_damaged_warehouse, self.damaged_wh,
+                      [{'product': self.w.product, 'uom': None, 'factor': D('1'), 'qty': D('2'), 'base_qty': D('2')}],
+                      user=self.w.admin)
+        with self.assertRaises((ValueError, ValidationError)):
+            cancel_invoice(ret.id, user=self.w.admin)
+        ret.refresh_from_db()
+        self.assertEqual(ret.status, 'POSTED')
+        assertInventoryMatchesLedger(self)
+
+    def test_screen_offers_the_choice(self):
+        login(self.client, self.rep_user)
+        r = self.client.get(reverse('invoicing:rep_app_sell') + '?mode=return')
+        self.assertContains(r, 'setCondition')
+        self.assertContains(r, 'توالف العربية')

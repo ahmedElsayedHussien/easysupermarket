@@ -137,7 +137,8 @@ def _customer_info(p):
 
 def _cart_rows(data):
     return [{'product_id': r.get('product_id'), 'uom_id': r.get('uom_id'), 'qty': r.get('qty'),
-             'disc': r.get('disc') or 0, 'disc_type': r.get('disc_type') or 'pct', 'price': r.get('price')}
+             'disc': r.get('disc') or 0, 'disc_type': r.get('disc_type') or 'pct', 'price': r.get('price'),
+             'condition': 'DAMAGED' if r.get('condition') == 'DAMAGED' else 'SOUND'}
             for r in (data.get('cart') or []) if isinstance(r, dict)]
 
 
@@ -211,6 +212,7 @@ def _quote_json(cart):
     s = lambda d: str(money(d))  # noqa: E731
     pct = lambda d: f'{money(d).normalize():f}'  # noqa: E731
     return {'lines': [{'product_id': l['product'].id, 'uom_id': l['uom'].id if l['uom'] else '',
+                       'condition': l.get('condition') or 'SOUND',
                        'price': s(l['price']), 'list_price': s(l['list_price']), 'disc_pct': pct(l['disc_pct']), 'disc_amount': s(l['disc_amount']),
                        'tax_rate': pct(l['tax_rate']), 'tax': s(l['tax']), 'wht_rate': pct(l['wht_rate']),
                        'wht': s(l['wht']), 'total': s(l['total'])} for l in cart['lines']],

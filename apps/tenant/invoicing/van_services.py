@@ -178,12 +178,14 @@ def _product_rows(rows, allow_service=False):
         if uom is not None and uom.is_base:
             uom = None
         factor = (uom.conversion_factor if uom else Decimal('1')) or Decimal('1')
-        key = (product.id, uom.id if uom else None)
+        condition = 'DAMAGED' if r.get('condition') == 'DAMAGED' else 'SOUND'
+        key = (product.id, uom.id if uom else None, condition)
         if key in out:
             out[key]['qty'] += qty
             out[key]['base_qty'] += qty * factor
         else:
             out[key] = {'product': product, 'uom': uom, 'factor': factor, 'qty': qty, 'base_qty': qty * factor,
+                        'condition': condition,
                         'disc': _dec(r.get('disc'), product.name),
                         'disc_type': 'amt' if r.get('disc_type') == 'amt' else 'pct',
                         'asked_price': _dec(r.get('price'), product.name) if r.get('price') not in (None, '') else None}
@@ -576,7 +578,9 @@ def _new_invoice(rep, user, kind, partner, cart, notes, **extra):
     for l in cart['lines']:
         InvoiceLine.objects.create(invoice=invoice, product=l['product'], quantity=l['qty'], unit_price=l['price'],
                                    discount_fixed=l['disc_amount'], discount_pct=money(min(l['disc_pct'], Decimal('100'))),
-                                   uom=l['uom'], tax_rate=l['tax_rate'], wht_rate=l['wht_rate'])
+                                   uom=l['uom'], tax_rate=l['tax_rate'], wht_rate=l['wht_rate'],
+                                   return_condition=(l.get('condition') or InvoiceLine.SOUND)
+                                   if kind == Invoice.RETURN_SALE else InvoiceLine.SOUND)
     invoice.recalculate_totals()
     return invoice, confirm_invoice
 
@@ -664,6 +668,8 @@ def rep_return(rep, user, rows, partner, refund='CREDIT', discount_pct=ZERO, not
     need = _by_product(cart['lines'])
     if any(p.product_type == 'SERIALIZED' for p in need):
         raise ValidationError('الأصناف بالسيريال مرتجعها من الإدارة.')
+    if any(l.get('condition') == 'DAMAGED' for l in cart['lines']) and not rep.van_damaged_warehouse_id:
+        raise ValidationError('المندوب مالوش «توالف عربية» للمرتجع التالف — كلّم الإدارة تفتح شاشة المندوب وتحفظها.')
     if without_invoice:
         from apps.tenant.core.models import SystemSetting
         setting = SystemSetting.get_settings()

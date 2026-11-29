@@ -254,8 +254,8 @@ $('prodQ').addEventListener('input', function () {
 });
 window.addProduct = function (id) {
     idemKey = null;
-    var l = cart.find(function (x) { return x.product_id === id && x.uom_id === ''; });
-    if (l) l.qty = (parseFloat(l.qty) || 0) + 1; else cart.push({product_id: id, uom_id: '', qty: 1, disc: '', disc_type: 'pct', price: ''});
+    var l = cart.find(function (x) { return x.product_id === id && x.uom_id === '' && (x.condition || 'SOUND') === 'SOUND'; });
+    if (l) l.qty = (parseFloat(l.qty) || 0) + 1; else cart.push({product_id: id, uom_id: '', qty: 1, disc: '', disc_type: 'pct', price: '', condition: 'SOUND'});
     if (navigator.vibrate) navigator.vibrate(30);
     render(); renderProducts(); requote();
 };
@@ -268,6 +268,8 @@ window.setDisc = function (i, v) { idemKey = null; cart[i].disc = v; requote(); 
 window.setPrice = function (i, v) { idemKey = null; cart[i].price = v; requote(); };
 window.resetPrice = function (i) { idemKey = null; cart[i].price = ''; render(); requote(); };
 window.setDiscType = function (i, t) { idemKey = null; cart[i].disc_type = t; render(); requote(); };
+// a return line: sound goes back into the van, damaged into «توالف العربية» (never sold)
+window.setCondition = function (i, c) { idemKey = null; cart[i].condition = c; render(); requote(); };
 window.removeLine = function (i) { idemKey = null; cart.splice(i, 1); render(); renderProducts(); requote(); };
 window.clearCart = function () { if (confirm('مسح كل الأصناف؟')) { idemKey = null; cart = []; quote = null; render(); renderProducts(); } };
 
@@ -277,7 +279,7 @@ function render() {
     $('barCount').textContent = cart.length;
     $('cart').innerHTML = cart.map(function (l, i) {
         var p = byId(l.product_id); if (!p) return '';
-        var q = quote && quote.lines.find(function (x) { return x.product_id === l.product_id && String(x.uom_id) === String(l.uom_id); });
+        var q = quote && quote.lines.find(function (x) { return x.product_id === l.product_id && String(x.uom_id) === String(l.uom_id) && (x.condition || 'SOUND') === (l.condition || 'SOUND'); });
         var over = !(mode === 'return' && retSource === 'free') && l.qty * factor(p, l.uom_id) > parseFloat(p.qty);
         return '<div class="line"><div class="top2"><b>' + esc(p.name) + '</b><button type="button" class="x" onclick="removeLine(' + i + ')" aria-label="حذف">✕</button></div>' +
             '<div class="ctl"><div class="stepper"><button type="button" onclick="step(' + i + ',-1)">−</button><input type="number" inputmode="decimal" min="0" step="any" value="' + l.qty + '" onchange="setQty(' + i + ', this.value)"><button type="button" onclick="step(' + i + ',1)">+</button></div>' +
@@ -290,6 +292,8 @@ function render() {
             (q && parseFloat(q.disc_amount) ? '<span>= ' + money(q.disc_amount) + ' ج (' + esc(q.disc_pct) + '%)</span>' : '') + '</div>' +
             (q ? '<div class="taxline">' + (parseFloat(q.tax_rate) ? 'ض.ق.م ' + esc(q.tax_rate) + '% = ' + money(q.tax) : 'معفى من الضريبة') +
                 (parseFloat(q.wht) ? ' · خصم وإضافة ' + esc(q.wht_rate) + '% = −' + money(q.wht) : '') + '</div>' : '') +
+            (mode === 'return' ? '<div class="sub">الحالة <span class="dt"><button type="button" class="' + ((l.condition || 'SOUND') === 'SOUND' ? 'on' : '') + '" onclick="setCondition(' + i + ',&quot;SOUND&quot;)">سليم يتباع تاني</button><button type="button" class="' + (l.condition === 'DAMAGED' ? 'on' : '') + '" onclick="setCondition(' + i + ',&quot;DAMAGED&quot;)">تالف</button></span>' +
+                (l.condition === 'DAMAGED' ? '<span class="muted"> يروح «توالف العربية» ومش بيتباع</span>' : '') + '</div>' : '') +
             (over ? '<div class="warn-line">⚠ أكتر من ' + (mode === 'return' ? 'اللي اشتراه' : 'اللي في العربية') + ' (' + esc(p.qty) + ' ' + esc(p.uoms[0].name) + ')</div>' : '') + '</div>';
     }).join('');
     showTotals();
@@ -312,7 +316,7 @@ function showTotals() {
 function payload(extra) {
     return JSON.stringify(Object.assign({mode: mode, partner_id: partner ? partner.id : null, discount_pct: $('disc').value || '0',
         discount_type: discType,
-        cart: cart.map(function (l) { return {product_id: l.product_id, uom_id: l.uom_id, qty: String(l.qty), disc: String(l.disc || 0), disc_type: l.disc_type || 'pct', price: CAN_PRICE && l.price !== '' && l.price != null ? String(l.price) : ''}; })}, extra || {}));
+        cart: cart.map(function (l) { return {product_id: l.product_id, uom_id: l.uom_id, qty: String(l.qty), disc: String(l.disc || 0), disc_type: l.disc_type || 'pct', price: CAN_PRICE && l.price !== '' && l.price != null ? String(l.price) : '', condition: mode === 'return' ? (l.condition || 'SOUND') : 'SOUND'}; })}, extra || {}));
 }
 function post(body) {
     return fetch(SELL_URL, {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf()}, body: body})

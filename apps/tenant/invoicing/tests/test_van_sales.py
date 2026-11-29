@@ -636,7 +636,7 @@ class RepSellScreenTests(TestCase):
         ret = Invoice.objects.get(pk=self.post(mode='return', cart=[{'product_id': self.w.product.id, 'qty': '1'}],
                                                partner_id=cust.id).json()['invoice_id'])
         rb = InventoryBatch.objects.get(source_invoice_line__invoice=ret)
-        self.assertEqual(rb.batch_number, f'مرتجع {ret.invoice_number}')                 # its own return batch
+        self.assertEqual(rb.batch_number, f'مرتجع سليم {ret.invoice_number}')                 # its own return batch
         cancel_invoice(ret.id)                                                           # cancel the return
         rb.refresh_from_db()
         self.assertEqual(rb.quantity_remaining, D('0'))                                  # left its own batch
