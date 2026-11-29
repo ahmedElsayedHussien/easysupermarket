@@ -202,9 +202,20 @@ def _free_van_stock(rep, product_ids=None, sellable=True):
 
 
 def sellable_van_stock(rep, product_ids=None):
-    """What the rep can still sell: the van's unexpired stock minus what an open (PENDING) unloading request has
-    promised to the warehouse. receive_unloading still checks the real stock."""
-    return _free_van_stock(rep, product_ids, sellable=True)
+    """What the rep can still sell = min(the unexpired stock, the whole stock − what open (PENDING) unloading
+    requests hold). Expired goods held as damaged do not cut into the sellable ones: 10 in the van, 4 of them
+    expired and held for unloading -> 6 can be sold. receive_unloading still checks the real stock."""
+    if not rep.van_warehouse_id:
+        return {}
+    good = van_stock(rep.van_warehouse, product_ids, sellable=True)
+    whole = van_stock(rep.van_warehouse, list(good), sellable=False) if good else {}
+    held = held_by_unloading(rep, list(good)) if good else {}
+    out = {}
+    for pid, q in good.items():
+        free = min(q, (whole.get(pid) or ZERO) - (held.get(pid) or ZERO))
+        if free > 0:
+            out[pid] = free
+    return out
 
 
 def unloadable_van_stock(rep, product_ids=None):
@@ -591,6 +602,11 @@ def rep_sale(rep, user, rows, partner=None, payment='CASH', paid_amount=None, di
 
     def _create_sale(idem_key):
         with transaction.atomic():
+            # the same lock as create_unloading_request: a sale and an unloading request at the same moment
+            # cannot both count the same goods
+            SalesRep.objects.select_for_update().filter(pk=rep.pk).first()
+            _check_stock(rep.van_warehouse, goods, 'رصيد العربية مش كفاية (بعد اللي محجوز في طلبات تفريغ مفتوحة)',
+                         have=sellable_van_stock(rep, [p.id for p in goods]))
             invoice, confirm = _new_invoice(rep, user, Invoice.SALE, partner, cart, notes, treasury=rep.treasury,
                                             payment_type='CASH', due_date=due_date if credit > 0 else None,
                                             idempotency_key=idem_key)

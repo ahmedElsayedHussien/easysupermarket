@@ -201,3 +201,20 @@ class StockHeldByOpenUnloadingTests(VanBase):
         self.assertEqual((self.in_van(), self.in_wh(self.w.warehouse)), (D('4'), D('6')))
         self.sell(4)
         assertInventoryMatchesLedger(self)
+
+
+class SellableIsTheSmallerOfGoodAndFreeTests(VanBase):
+    def test_expired_goods_held_as_damaged_do_not_cut_the_sellable_ones(self):
+        import datetime
+        from apps.tenant.inventory.models import InventoryBatch
+        self.load(6)
+        self.load(4)
+        expired = InventoryBatch.objects.filter(warehouse=self.rep.van_warehouse).latest('id')
+        self.assertEqual(expired.quantity_remaining, D('4'))
+        InventoryBatch.objects.filter(pk=expired.pk).update(expiry_date=datetime.date.today() - datetime.timedelta(days=3))
+        van.create_unloading_request(self.rep, [{'product_id': self.w.product.id, 'damaged': 4}], self.rep_user)
+        self.assertEqual(van.sellable_van_stock(self.rep)[self.w.product.id], D('6'))   # min(6 good, 10 − 4 held)
+        with self.assertRaisesMessage(ValidationError, 'محجوز في طلبات تفريغ'):
+            van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 7}])
+        van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 6}])
+        assertInventoryMatchesLedger(self)
