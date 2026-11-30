@@ -923,7 +923,13 @@ def cancel_invoice(invoice_id: int, user=None):
     """Cancel an invoice (see _cancel_invoice_core), then update its e-invoice queue entry."""
     from django.db import transaction
     with transaction.atomic():
+        from apps.tenant.invoicing import rep_shortage
+        from apps.tenant.invoicing.models import Invoice
+        before = Invoice.objects.select_related('partner', 'sales_rep__treasury').filter(pk=invoice_id).first()
+        if before is not None:
+            rep_shortage.before_cancel(before)       # a shortage invoice: only while its money is in the rep's box
         invoice = _cancel_invoice_core(invoice_id, user=user)
+        rep_shortage.after_cancel(invoice)
         _queue_einvoice(invoice)
     return invoice
 

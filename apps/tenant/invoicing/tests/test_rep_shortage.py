@@ -104,3 +104,116 @@ class ShortageInvoiceEInvoiceSettingTests(VanBase):
         self.assertNotIn(log, list(r.context['logs']))
         self.assertIn(inv, list(r.context['excluded']))
         self.assertContains(r, 'مستثناة')
+
+
+def ledger(code_or_account):
+    from apps.tenant.core.tests.factories import account
+    acc = account(code_or_account) if isinstance(code_or_account, str) else code_or_account
+    return sum((i.debit - i.credit for i in acc.journal_items.filter(entry__status='POSTED')), D('0'))
+
+
+class ShortageInvoiceTests(VanBase):
+    """Phase 2: the shortage invoice — an ordinary cash SALE to «عجز مبيعات» from the van or its damaged store."""
+
+    def box(self):
+        return ledger(self.rep.treasury.ensure_account())
+
+    def shortage(self, source, qty, price=None, settle=()):
+        from apps.tenant.invoicing.rep_shortage import create_shortage_invoice
+        row = {'product_id': self.w.product.id, 'qty': qty}
+        if price is not None:
+            row['price'] = price
+        return create_shortage_invoice(self.rep, source, [row], self.w.admin, unloading_line_ids=settle)
+
+    def test_van_shortage_then_charged_on_hand_over(self):
+        from apps.tenant.hr.models import EmployeeLoan
+        self.load(10, cost=10)
+        before = {c: ledger(c) for c in ('4100', '5100', '1135')}
+        box = self.box()
+        inv = self.shortage('VAN', 5, price=15)
+        self.assertEqual((inv.partner.is_rep_shortage, inv.sales_rep, inv.warehouse, inv.payment_type),
+                         (True, self.rep, self.rep.van_warehouse, 'CASH'))
+        self.assertIn('فاتورة عجز عربية', inv.notes)
+        self.assertEqual(self.in_van(), D('5'))
+        self.assertEqual(self.box() - box, D('75'))
+        self.assertEqual(before['4100'] - ledger('4100'), D('75'))                    # revenue (credit) 75
+        self.assertEqual(ledger('5100') - before['5100'], D('50'))                    # COGS 5 x 10
+        assertInventoryMatchesLedger(self)
+        from apps.tenant.accounting.models import Treasury
+        main = Treasury.objects.exclude(pk=self.rep.treasury_id).first()
+        van.post_handover(self.rep, 0, self.w.admin, treasury=main, charge_shortage=True)   # never handed over
+        self.assertEqual(ledger('1135') - before['1135'], D('75'))
+        self.assertEqual(EmployeeLoan.objects.filter(employee=self.rep.employee).latest('id').amount, D('75'))
+
+    def test_damaged_store_shortage(self):
+        self.load(3, cost=10)
+        self.to_damaged(3)
+        cogs, box = ledger('5100'), self.box()
+        inv = self.shortage('DAMAGED', 2, price=15)
+        self.assertIn('فاتورة عجز توالف عربية', inv.notes)
+        self.assertEqual(self.in_wh(self.rep.van_damaged_warehouse), D('1'))
+        self.assertEqual((self.box() - box, ledger('5100') - cogs), (D('30'), D('20')))
+        assertInventoryMatchesLedger(self)
+
+    def test_never_more_than_the_store_nor_below_cost(self):
+        self.load(4, cost=10)
+        with self.assertRaisesMessage(ValidationError, 'أكبر من رصيد'):
+            self.shortage('VAN', 5, price=15)
+        with self.assertRaisesMessage(ValidationError, 'أقل من التكلفة'):
+            self.shortage('VAN', 1, price=9)
+        assertInventoryMatchesLedger(self)
+
+    def settled(self):
+        self.load(10, cost=10)
+        order = van.create_unloading_request(self.rep, [{'product_id': self.w.product.id, 'sound': 10}], self.rep_user)
+        line = order.lines.get()
+        van.receive_unloading(order, {line.id: ('7', '0')}, self.w.admin)                # 3 missing, still in the van
+        return line, self.shortage('VAN', 3, price=15, settle=[line.pk])
+
+    def test_settles_an_unloading_count_shortage(self):
+        from apps.tenant.invoicing.rep_shortage import open_shortages
+        line, inv = self.settled()
+        line.refresh_from_db()
+        self.assertEqual(line.shortage_invoice, inv)
+        self.assertEqual(list(open_shortages(self.rep)), [])                             # settled: gone
+        assertInventoryMatchesLedger(self)
+
+    def test_cancel_puts_everything_back(self):
+        from apps.tenant.invoicing.rep_shortage import open_shortages
+        from apps.tenant.services.invoice_service import cancel_invoice
+        line, inv = self.settled()
+        box = self.box()
+        cancel_invoice(inv.id, user=self.w.admin)
+        line.refresh_from_db()
+        self.assertIsNone(line.shortage_invoice)
+        self.assertEqual([l.pk for l in open_shortages(self.rep)], [line.pk])            # open again
+        self.assertEqual(self.in_van(), D('3'))                                          # back in the same store
+        self.assertEqual(box - self.box(), D('45'))                                      # out of the rep's box
+        assertInventoryMatchesLedger(self)
+
+    def test_cancel_refused_once_handed_over(self):
+        from apps.tenant.accounting.models import Treasury
+        from apps.tenant.services.invoice_service import cancel_invoice
+        self.load(5, cost=10)
+        inv = self.shortage('VAN', 2, price=15)
+        main = Treasury.objects.exclude(pk=self.rep.treasury_id).first()
+        van.post_handover(self.rep, 30, self.w.admin, treasury=main)
+        with self.assertRaisesMessage(ValueError, 'فلوسها مش في خزنة المندوب'):
+            cancel_invoice(inv.id, user=self.w.admin)
+        assertInventoryMatchesLedger(self)
+
+    def test_screen_needs_its_permission(self):
+        from django.urls import reverse
+        from apps.tenant.core.tests.factories import login, make_user
+        self.load(5, cost=10)
+        url = reverse('invoicing:rep_shortage_invoice')
+        login(self.client, make_user('plain_clerk', role='CASHIER', branch=self.w.branch))
+        self.assertEqual(self.client.get(url).status_code, 302)
+        login(self.client, self.w.admin)
+        r = self.client.get(url, {'rep': self.rep.id, 'source': 'VAN'})
+        self.assertEqual([row['qty'] for row in r.context['rows']], [D('5')])
+        r = self.client.post(url, {'rep': self.rep.id, 'source': 'VAN', 'product_id': [self.w.product.id],
+                                   'qty': ['2'], 'price': ['15']})
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(self.in_van(), D('3'))
+        assertInventoryMatchesLedger(self)

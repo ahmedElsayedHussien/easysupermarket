@@ -548,8 +548,10 @@ def rep_shortage_partner():
     """The «عجز مبيعات» cash customer of the reps' shortage invoices — created the first time it is needed."""
     partner = Partner.objects.filter(is_rep_shortage=True).order_by('pk').first()
     if partner is None:
+        # an internal recovery from the rep, not a taxable sale to a customer: no VAT / withholding
         partner = Partner.objects.create(name=REP_SHORTAGE_NAME, partner_type=Partner.CUSTOMER, is_active=True,
-                                         is_rep_shortage=True)
+                                         is_rep_shortage=True, subject_to_vat=False,
+                                         subject_to_withholding_tax=False)
     return partner
 
 

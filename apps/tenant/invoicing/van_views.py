@@ -162,6 +162,43 @@ def unloading_detail(request, pk):
 
 
 @login_required
+@custom_permission_required('invoicing.add_rep_shortage_invoice', redirect_url='core:main_screen')
+def rep_shortage_invoice(request):
+    """فاتورة عجز مندوب: the accountant sells what is missing from a van / its «توالف العربية» to «عجز مبيعات»."""
+    from . import rep_shortage as rs
+    reps = list(filter_by_branch(SalesRep.objects.select_related('employee__user', 'van_warehouse',
+                                                                'van_damaged_warehouse', 'treasury'),
+                                 request, 'employee__branch').filter(is_active=True).exclude(van_warehouse=None))
+    rep = next((r for r in reps if str(r.pk) == (request.POST.get('rep') or request.GET.get('rep') or '')), None)
+    source = request.POST.get('source') or request.GET.get('source') or rs.VAN
+    if source not in rs.SOURCES:
+        source = rs.VAN
+    if request.method == 'POST' and rep is not None:
+        rows = [{'product_id': pid, 'qty': q, 'price': pr} for pid, q, pr in zip(
+            request.POST.getlist('product_id'), request.POST.getlist('qty'), request.POST.getlist('price'))]
+        links = [int(x) for x in request.POST.getlist('settle') if str(x).isdigit()]
+        try:
+            inv = rs.create_shortage_invoice(rep, source, rows, request.user, unloading_line_ids=links)
+            messages.success(request, f'اتعملت فاتورة العجز {inv.invoice_number} على «عجز مبيعات» — '
+                                      f'{inv.total_amount:.2f} في خزنة المندوب لحد ما يورّدها.')
+            return redirect('invoicing:invoice_detail', invoice_id=inv.id)
+        except ValidationError as e:
+            _error(request, e)
+    rows, shortages = [], []
+    if rep is not None:
+        try:
+            rows = rs.stock_rows(rep, source)
+        except ValidationError as e:
+            _error(request, e)
+        if source == rs.VAN:                     # a count shortage stays in the van
+            shortages = list(rs.open_shortages(rep))
+    return render(request, 'invoicing/rep_shortage_invoice.html', {
+        'title': 'فاتورة عجز مندوب', 'reps': reps, 'rep': rep, 'source': source, 'sources': rs.SOURCES,
+        'rows': rows, 'shortages': shortages,
+    })
+
+
+@login_required
 @custom_permission_required('invoicing.approve_vanconditionchange', redirect_url='core:main_screen')
 def condition_changes(request):
     """«رجّعه للسليم» requests waiting for a supervisor, and the recent «سجّله تالف» / restores."""

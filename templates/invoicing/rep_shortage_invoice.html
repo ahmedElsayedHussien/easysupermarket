@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% load i18n %}
+
+{% block title %}{{ title }}{% endblock %}
+{% block extra_css %}{% include "invoicing/_van_css.html" %}{% endblock %}
+
+{% block content %}
+<div class="vn">
+    <div class="vn-panel">
+        <div class="vn-head"><h1>🧾 فاتورة عجز مندوب</h1></div>
+        <p class="note">المخزن عدّ العربية أو «توالف العربية» ولقى عجز: البضاعة الناقصة بتتباع نقدي على عميل «عجز مبيعات» بسعر البيع
+            (مش أقل من التكلفة). الفلوس بتدخل خزنة المندوب ويورّدها، أو تتحمّل عليه من شاشة التوريد كعجز توريد (سلفة من المرتب).
+            الفاتورة الواحدة من مخزن واحد.</p>
+        <form method="get" class="frm" style="display:flex; gap:.6rem; flex-wrap:wrap; align-items:end;">
+            <label>المندوب<select name="rep" onchange="this.form.submit()"><option value="">— اختار —</option>{% for r in reps %}<option value="{{ r.id }}"{% if rep and r.id == rep.id %} selected{% endif %}>{{ r }}</option>{% endfor %}</select></label>
+            <label>المخزن<select name="source" onchange="this.form.submit()">{% for k, v in sources.items %}<option value="{{ k }}"{% if k == source %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+        </form>
+    </div>
+
+    {% if rep %}
+    <form method="post" class="vn-panel">
+        {% csrf_token %}
+        <input type="hidden" name="rep" value="{{ rep.id }}"><input type="hidden" name="source" value="{{ source }}">
+        {% if rows %}
+        <table class="tbl">
+            <thead><tr><th>الصنف</th><th>الرصيد</th><th>التكلفة</th><th>كمية العجز</th><th>السعر</th></tr></thead>
+            <tbody>
+                {% for r in rows %}
+                <tr><td>{{ r.product.name }}<input type="hidden" name="product_id" value="{{ r.product.id }}"></td>
+                    <td>{{ r.qty|floatformat:"-3" }}</td><td>{{ r.cost|floatformat:2 }}</td>
+                    <td><input class="qty-in" type="number" name="qty" min="0" max="{{ r.qty|stringformat:'s' }}" step="any"></td>
+                    <td><input class="qty-in" type="number" name="price" min="{{ r.cost|stringformat:'s' }}" step="0.01" value="{{ r.price|stringformat:'s' }}"></td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}<p class="note">المخزن ده فاضي.</p>{% endif %}
+
+        {% if shortages %}
+        <h3 style="margin:1rem 0 .4rem;">فروق تفريغ لسه ما اتحسمتش</h3>
+        <p class="note">علّم الفرق اللي الفاتورة دي بتحسمه (لازم يكون صنفه في الفاتورة) — بعد كده مش هيظهر تاني.</p>
+        <table class="tbl">
+            <thead><tr><th></th><th>طلب التفريغ</th><th>الصنف</th><th>الفرق</th></tr></thead>
+            <tbody>{% for l in shortages %}<tr><td><input type="checkbox" name="settle" value="{{ l.id }}"></td><td>{{ l.order.number }}</td><td>{{ l.product.name }}</td><td>{{ l.shortage_qty|floatformat:"-3" }}</td></tr>{% endfor %}</tbody>
+        </table>
+        {% endif %}
+
+        {% if rows %}
+        <div class="actions"><button class="vn-btn green" onclick="return confirm('تعمل فاتورة العجز دي على المندوب؟');">🧾 حفظ فاتورة العجز</button></div>
+        {% endif %}
+    </form>
+    {% endif %}
+</div>
+{% endblock %}

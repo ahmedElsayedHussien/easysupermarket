@@ -339,6 +339,7 @@ class Invoice(models.Model):
             ('add_sales_return', 'عمل مرتجع مبيعات'),
             ('add_sales_return_no_invoice', 'مرتجع مبيعات بدون فاتورة (رصيد أول المدة)'),
             ('cancel_invoice', 'إلغاء فاتورة مرحلة'),
+            ('add_rep_shortage_invoice', 'فاتورة عجز مندوب (بيع عجز العربية / توالفها على «عجز مبيعات»)'),
         ]
         indexes = [
             models.Index(fields=['-date', '-created_at'], name='inv_date_created_idx'),
@@ -1350,6 +1351,9 @@ class UnloadingOrderLine(models.Model):
     # the van's stock as it is — no entry, nothing charged to the rep here (that is for the rep's day close).
     shortage_qty = models.DecimalField(max_digits=18, decimal_places=4, default=Decimal('0'),
                                        verbose_name='فرق العدّ (أقل من المطلوب)')
+    # the shortage invoice («عجز مبيعات») that settled this count shortage — then it is no longer open
+    shortage_invoice = models.ForeignKey('invoicing.Invoice', on_delete=models.SET_NULL, null=True, blank=True,
+                                         related_name='settled_unloading_shortages', verbose_name='فاتورة العجز')
 
     class Meta:
         verbose_name = 'بند طلب تفريغ'

@@ -32,10 +32,10 @@ class VanBase(TestCase):
         cls.rep.refresh_from_db()
         cls.damaged_wh = make_warehouse(cls.w.branch, 'مخزن التوالف', is_damaged=True)
 
-    def load(self, qty, product=None):
+    def load(self, qty, product=None, cost=4):
         product = product or self.w.product
         # a real purchase (entry on 1140), so the stock always matches the ledger
-        make_invoice(self.w, invoice_type='PURCHASE', lines=[(product, qty, 4)], payment_type='CREDIT')
+        make_invoice(self.w, invoice_type='PURCHASE', lines=[(product, qty, cost)], payment_type='CREDIT')
         order = van.create_loading_request(self.rep, [{'product_id': product.id, 'qty': qty}], self.rep_user)
         van.approve_loading(order, {l.id: l.requested_qty for l in order.lines.all()}, self.w.admin)
         return van.issue_loading(order, self.w.admin)
