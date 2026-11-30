@@ -200,7 +200,7 @@
                             <label style="color: #00e5ff; font-weight: 700;">المستودع</label>
                             <select name="opening_warehouse" class="form-select" style="background: rgba(0,0,0,0.3); color: #fff;">
                                 {% for wh in warehouses %}
-                                <option value="{{ wh.id }}" {% if opening_info and opening_info.warehouse and opening_info.warehouse.id == wh.id %}selected{% endif %}>{{ wh.name }}</option>
+                                <option value="{{ wh.id }}" {% if opening_info and opening_info.warehouse %}{% if opening_info.warehouse.id == wh.id %}selected{% endif %}{% elif default_opening_warehouse and default_opening_warehouse.id == wh.id %}selected{% endif %}>{{ wh.name }}</option>
                                 {% endfor %}
                             </select>
                         </div>

@@ -28,12 +28,38 @@ EDIT_REFERENCE = 'تعديل رصيد - '
 logger = logging.getLogger(__name__)
 
 
+def opening_warehouses():
+    """Warehouses an opening balance may be put in: active, not a damaged-goods warehouse, not a rep's van nor
+    his «توالف العربية»."""
+    from apps.tenant.invoicing.models import SalesRep
+    reps = SalesRep.objects.all()
+    vans = reps.exclude(van_warehouse=None).values('van_warehouse')
+    van_stores = reps.exclude(van_damaged_warehouse=None).values('van_damaged_warehouse')
+    return (Warehouse.objects.filter(is_active=True, is_damaged=False).exclude(pk__in=vans)
+            .exclude(pk__in=van_stores).select_related('branch'))
+
+
+def default_opening_warehouse(request=None):
+    """The main warehouse of the user's branch (its first one) — never just the first warehouse by name, which
+    can be a damaged store or a rep's van."""
+    allowed = opening_warehouses()
+    branch = None
+    if request is not None:
+        from apps.tenant.core.access import get_branch_scope
+        branch = get_branch_scope(request)
+    if branch is not None:
+        hit = allowed.filter(branch=branch).order_by('pk').first()
+        if hit is not None:
+            return hit
+    return allowed.order_by('pk').first()
+
+
 def get_product_opening_info(product: Product, warehouse: Warehouse = None):
     """
     Returns current opening stock information for a product in a given warehouse.
     """
     if warehouse is None:
-        warehouse = Warehouse.objects.filter(is_active=True).first()
+        warehouse = default_opening_warehouse()
 
     default_cost = product.last_purchase_price or Decimal('0')
     if default_cost <= Decimal('0'):
@@ -144,6 +170,9 @@ def update_or_create_product_opening_stock(
     """
     if getattr(product, 'product_type', None) == 'SERVICE':
         raise ValidationError('لا يمكن إدخال رصيد مخزني للمنتجات الخدمية.')
+    if warehouse is not None and not opening_warehouses().filter(pk=warehouse.pk).exists():
+        raise ValidationError(f'"{warehouse.name}" مينفعش يتحط فيه رصيد أول المدة — مخزن توالف أو عربية مندوب '
+                              'أو مش نشط. اختار المخزن الرئيسي للفرع.')
     if getattr(product, 'product_type', None) == 'SERIALIZED':
         raise ValidationError('الأصناف بالسيريال (IMEI / S/N) رصيدها الافتتاحي بيتدخل بالسيريالات نفسها — مش بكمية.')
 

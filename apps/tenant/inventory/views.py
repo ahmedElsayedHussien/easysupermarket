@@ -963,7 +963,9 @@ class ProductCreateView(CustomPermissionRequiredMixin, CreateView):
         context.update(_extra_barcode_context(self.request, None))
         context['cancel_url'] = reverse_lazy('inventory:product_list')
         context['expiry_tracking'] = _expiry_tracking_enabled()
-        context['warehouses'] = Warehouse.objects.filter(is_active=True)
+        from apps.tenant.services.opening_stock_service import default_opening_warehouse, opening_warehouses
+        context['warehouses'] = opening_warehouses()
+        context['default_opening_warehouse'] = default_opening_warehouse(self.request)
         if self.request.POST:
             context['uom_formset'] = ProductUoMFormSet(self.request.POST)
         else:
@@ -995,7 +997,8 @@ class ProductCreateView(CustomPermissionRequiredMixin, CreateView):
                 try:
                     op_qty = money(Decimal(op_qty_str))
                     op_expiry = _parse_opening_expiry(self.request.POST)
-                    wh = Warehouse.objects.filter(id=op_wh_id, is_active=True).first()
+                    from apps.tenant.services.opening_stock_service import opening_warehouses
+                    wh = opening_warehouses().filter(id=op_wh_id).first()
                     op_cost = money(Decimal(op_cost_str) if op_cost_str else (self.object.last_purchase_price or Decimal('0.00')))
                     if wh and op_qty > Decimal('0'):
                         from apps.tenant.services.opening_stock_service import update_or_create_product_opening_stock
@@ -1050,9 +1053,11 @@ class ProductUpdateView(CustomPermissionRequiredMixin, UpdateView):
         context['cancel_url'] = reverse_lazy('inventory:product_list')
         context.update(_extra_barcode_context(self.request, self.object))
         context['expiry_tracking'] = _expiry_tracking_enabled()
-        warehouses = Warehouse.objects.filter(is_active=True)
+        from apps.tenant.services.opening_stock_service import default_opening_warehouse, opening_warehouses
+        warehouses = opening_warehouses()
         context['warehouses'] = warehouses
-        default_wh = warehouses.first()
+        default_wh = default_opening_warehouse(self.request)
+        context['default_opening_warehouse'] = default_wh
         context['opening_info'] = get_product_opening_info(self.object, default_wh)
         context['eta_code_info'] = _eta_code_info(self.object)
         if self.request.POST:
@@ -1086,7 +1091,8 @@ class ProductUpdateView(CustomPermissionRequiredMixin, UpdateView):
                 try:
                     op_qty = money(Decimal(op_qty_str))
                     op_expiry = _parse_opening_expiry(self.request.POST)
-                    wh = Warehouse.objects.filter(id=op_wh_id, is_active=True).first()
+                    from apps.tenant.services.opening_stock_service import opening_warehouses
+                    wh = opening_warehouses().filter(id=op_wh_id).first()
                     op_cost = money(Decimal(op_cost_str) if op_cost_str else (self.object.last_purchase_price or Decimal('0.00')))
                     if wh:
                         from apps.tenant.services.opening_stock_service import update_or_create_product_opening_stock
@@ -1814,13 +1820,14 @@ def api_product_opening_stock(request, pk):
 
     if request.method == 'GET':
         warehouse_id = request.GET.get('warehouse_id')
+        from apps.tenant.services.opening_stock_service import default_opening_warehouse, opening_warehouses
         if warehouse_id:
-            warehouse = Warehouse.objects.filter(id=warehouse_id, is_active=True).first()
+            warehouse = opening_warehouses().filter(id=warehouse_id).first()
         else:
-            warehouse = Warehouse.objects.filter(is_active=True).first()
+            warehouse = default_opening_warehouse(request)
 
         info = get_product_opening_info(product, warehouse)
-        warehouses = list(Warehouse.objects.filter(is_active=True).values('id', 'name'))
+        warehouses = list(opening_warehouses().order_by('branch__name', 'name').values('id', 'name'))
 
         def _fmt_dec2(val):
             if val is None:
@@ -1918,13 +1925,14 @@ def product_opening_stock_view(request, pk):
     """
     from apps.tenant.services.opening_stock_service import get_product_opening_info, update_or_create_product_opening_stock
     product = get_object_or_404(Product, pk=pk)
-    warehouses = Warehouse.objects.filter(is_active=True)
+    from apps.tenant.services.opening_stock_service import default_opening_warehouse, opening_warehouses
+    warehouses = opening_warehouses()
 
     warehouse_id = request.GET.get('warehouse') or request.POST.get('warehouse')
     if warehouse_id:
-        warehouse = Warehouse.objects.filter(id=warehouse_id, is_active=True).first()
+        warehouse = warehouses.filter(id=warehouse_id).first()
     else:
-        warehouse = warehouses.first()
+        warehouse = default_opening_warehouse(request)
 
     if request.method == 'POST':
         qty_str = request.POST.get('quantity', '').strip()
