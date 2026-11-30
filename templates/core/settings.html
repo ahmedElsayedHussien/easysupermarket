@@ -271,6 +271,11 @@
                             <label class="form-check-label ms-2" for="{{ form.rep_allow_cancel_invoice.id_for_label }}">{{ form.rep_allow_cancel_invoice.label }}</label>
                             {% if form.rep_allow_cancel_invoice.help_text %}<small class="text-muted d-block mt-1 ms-4">{{ form.rep_allow_cancel_invoice.help_text }}</small>{% endif %}
                         </div>
+                        <div class="form-check form-switch mb-3 custom-switch">
+                            {{ form.einvoice_rep_shortage }}
+                            <label class="form-check-label ms-2" for="{{ form.einvoice_rep_shortage.id_for_label }}">{{ form.einvoice_rep_shortage.label }}</label>
+                            {% if form.einvoice_rep_shortage.help_text %}<small class="text-muted d-block mt-1 ms-4">{{ form.einvoice_rep_shortage.help_text }}</small>{% endif %}
+                        </div>
                         <div class="form-group mb-3 ms-4" id="repNoInvMax">
                             <label class="form-label text-muted" for="{{ form.rep_return_without_invoice_max.id_for_label }}">{{ form.rep_return_without_invoice_max.label }}</label>
                             {{ form.rep_return_without_invoice_max }}

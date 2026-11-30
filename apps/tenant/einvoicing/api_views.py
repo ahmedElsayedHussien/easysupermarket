@@ -51,9 +51,12 @@ def get_pending_invoices(request):
         return _unauthorized()
 
     pending_logs = (EInvoiceLog.objects.filter(status='PENDING')
-                    .select_related('invoice').order_by('id')[:MAX_PENDING_BATCH])
+                    .select_related('invoice__partner').order_by('id')[:MAX_PENDING_BATCH])
+    from .models import excluded_from_eta
     pending_list = []
     for log in pending_logs:
+        if excluded_from_eta(log.invoice):
+            continue                              # a shortage invoice kept out by the setting
         try:
             pending_list.append({'id': log.invoice_id, 'data': build_invoice_json(log.invoice_id)})
         except ETAValidationError as e:

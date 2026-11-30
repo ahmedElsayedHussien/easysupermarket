@@ -36,6 +36,9 @@ def create_einvoice_log(sender, instance, created=False, **kwargs):
     if not (settings_obj and settings_obj.enable_einvoicing):
         return
 
+    from .models import excluded_from_eta
+    if excluded_from_eta(instance):
+        return                                    # a shortage invoice kept out of the e-invoice (setting)
     if instance.invoice_type == 'SALE':
         # Only invoices with taxes applied are sent (user rule).
         if getattr(instance, 'tax_amount', 0) > 0:

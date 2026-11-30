@@ -4,6 +4,7 @@ Partners models: Partner (Customer/Supplier) and Payment.
 Partner is a unified model for both customers and suppliers.
 Payment tracks cash/card/bank transactions and links to the journal.
 """
+from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.db.models import Sum
 from decimal import Decimal
@@ -54,6 +55,10 @@ class Partner(models.Model):
     eta_governate = models.CharField(max_length=100, blank=True, default='', verbose_name='المحافظة')
     eta_region_city = models.CharField(max_length=100, blank=True, default='', verbose_name='المدينة / المنطقة')
     eta_building_number = models.CharField(max_length=50, blank=True, default='', verbose_name='رقم المبنى')
+    # «عجز مبيعات»: the one cash customer of the reps' shortage invoices (goods missing from a van are sold to
+    # it, the money becomes the rep's to hand over). Never deleted, the flag never removed; its invoices never
+    # count in a rep's sales, commission or target. See rep_shortage_partner().
+    is_rep_shortage = models.BooleanField(default=False, db_index=True, verbose_name='عميل عجز المناديب')
     sector = models.ForeignKey(
         'pricing.CustomerSector',
         on_delete=models.SET_NULL,
@@ -155,6 +160,9 @@ class Partner(models.Model):
 
     def save(self, *args, **kwargs):
         created = self._state.adding
+        if not created and not self.is_rep_shortage and \
+                Partner.objects.filter(pk=self.pk, is_rep_shortage=True).exists():
+            raise ValidationError('عميل «عجز مبيعات» مينفعش يتشال منه إنه عميل عجز المناديب.')
         super().save(*args, **kwargs)
         # explicit (no signal): sub-accounts under 1130 / 2110 + the opening-balance entry
         create_partner_account(Partner, self, created)
@@ -531,3 +539,24 @@ def _credit_invoice_sums(partner, doc_type, return_type):
         ret_split=Sum('paid_credit', filter=Q(invoice_type=return_type, payment_type='SPLIT')),
     )
     return {k: v or Decimal('0') for k, v in agg.items()}
+
+
+REP_SHORTAGE_NAME = 'عجز مبيعات'
+
+
+def rep_shortage_partner():
+    """The «عجز مبيعات» cash customer of the reps' shortage invoices — created the first time it is needed."""
+    partner = Partner.objects.filter(is_rep_shortage=True).order_by('pk').first()
+    if partner is None:
+        partner = Partner.objects.create(name=REP_SHORTAGE_NAME, partner_type=Partner.CUSTOMER, is_active=True,
+                                         is_rep_shortage=True)
+    return partner
+
+
+def _protect_rep_shortage_partner(sender, instance, **kwargs):
+    if instance.is_rep_shortage:
+        raise ValidationError('عميل «عجز مبيعات» مينفعش يتمسح — عليه فواتير عجز المناديب.')
+
+
+models.signals.pre_delete.connect(_protect_rep_shortage_partner, sender=Partner,
+                                  dispatch_uid='protect_rep_shortage_partner')

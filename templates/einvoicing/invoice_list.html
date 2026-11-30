@@ -80,5 +80,15 @@
         </div>
         {% endif %}
     </div>
+    {% if excluded %}
+    <div class="card" style="margin-top:1rem; padding:1rem;">
+        <h3 style="margin:0 0 .5rem;">🚫 مستثناة — فواتير عجز المناديب</h3>
+        <p style="color:var(--text-muted); font-size:.85rem; margin:0 0 .6rem;">الإعدادات قافلة إرسال فواتير «عجز مبيعات» للضرائب، فدي مش بتتبعت (لا تلقائي ولا يدوي).</p>
+        <table class="table" style="width:100%;">
+            <thead><tr><th>الفاتورة</th><th>التاريخ</th><th>المندوب</th><th>الإجمالي</th><th>الحالة</th></tr></thead>
+            <tbody>{% for inv in excluded %}<tr><td><a href="{% url 'invoicing:invoice_detail' inv.id %}">{{ inv.invoice_number }}</a></td><td>{{ inv.date|date:"Y-m-d" }}</td><td>{{ inv.sales_rep|default:"—" }}</td><td>{{ inv.total_amount|floatformat:2 }}</td><td>مستثناة</td></tr>{% endfor %}</tbody>
+        </table>
+    </div>
+    {% endif %}
 </div>
 {% endblock %}

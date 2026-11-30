@@ -85,7 +85,22 @@ class InvoiceApprovalListView(CustomPermissionRequiredMixin, ListView):
     paginate_by = 25
 
     def get_queryset(self):
-        return EInvoiceLog.objects.filter(status='WAITING_APPROVAL').select_related('invoice__partner').order_by('-created_at')
+        from apps.tenant.core.models import SystemSetting
+        qs = EInvoiceLog.objects.filter(status='WAITING_APPROVAL').select_related('invoice__partner').order_by('-created_at')
+        if not SystemSetting.get_settings().einvoice_rep_shortage:
+            qs = qs.exclude(invoice__partner__is_rep_shortage=True)
+        return qs
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        from apps.tenant.core.models import SystemSetting
+        from apps.tenant.invoicing.models import Invoice
+        if not SystemSetting.get_settings().einvoice_rep_shortage:
+            # the reps' shortage invoices kept out by the setting: listed, never sendable
+            context['excluded'] = (Invoice.objects.filter(status=Invoice.POSTED, invoice_type=Invoice.SALE,
+                                                          partner__is_rep_shortage=True)
+                                   .select_related('sales_rep__employee__user').order_by('-date', '-id')[:30])
+        return context
 
 class EInvoiceHistoryListView(CustomPermissionRequiredMixin, ListView):
     permission_required = 'einvoicing.view_einvoicelog'
@@ -109,6 +124,11 @@ class EInvoiceHistoryListView(CustomPermissionRequiredMixin, ListView):
 def approve_invoice_for_eta(request, log_id):
     if request.method == 'POST':
         log = get_object_or_404(EInvoiceLog, id=log_id)
+        from .models import excluded_from_eta
+        if excluded_from_eta(log.invoice):
+            messages.error(request, f'الفاتورة {log.invoice.invoice_number} فاتورة عجز مندوب — مستثناة من '
+                                    'الفاتورة الإلكترونية (الإعدادات).')
+            return redirect('einvoicing:invoice_approval_list')
         if log.status == 'WAITING_APPROVAL':
             from .services import ETAValidationError, build_invoice_json
             try:

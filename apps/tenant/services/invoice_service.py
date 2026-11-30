@@ -194,7 +194,12 @@ def _process_sale_invoice(invoice, lines):
     total_cogs = Decimal('0')
     used_serials = set()
     if getattr(invoice.warehouse, 'is_damaged', False):
-        raise ValidationError(f'مينفعش البيع من مخزن التوالف "{invoice.warehouse.name}".')
+        # the one exception: a rep's shortage invoice («عجز مبيعات») on HIS «توالف العربية»
+        from apps.tenant.invoicing.models import SalesRep
+        shortage = (invoice.partner_id and invoice.partner.is_rep_shortage
+                    and SalesRep.objects.filter(van_damaged_warehouse_id=invoice.warehouse_id).exists())
+        if not shortage:
+            raise ValidationError(f'مينفعش البيع من مخزن التوالف "{invoice.warehouse.name}".')
 
     from apps.tenant.core.models import SystemSetting
     system_setting = SystemSetting.get_settings()

@@ -119,6 +119,7 @@ class SystemSettingForm(forms.ModelForm):
             'rep_price_margin_percent': _num(step='0.01'),
             'rep_allow_return_without_invoice': forms.CheckboxInput(attrs=_CHECK),
             'rep_allow_cancel_invoice': forms.CheckboxInput(attrs=_CHECK),
+            'einvoice_rep_shortage': forms.CheckboxInput(attrs=_CHECK),
             'rep_return_without_invoice_max': _num(step='0.01'),
             'max_pos_discount_percentage': _num(step='0.01'),
             'apply_vat_by_default': forms.CheckboxInput(attrs=_CHECK),

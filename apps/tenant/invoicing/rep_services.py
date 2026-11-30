@@ -27,7 +27,8 @@ def month_performance(reps, year, month):
     reps = list(reps)
     rows = {r['sales_rep']: r for r in Invoice.objects.filter(
         sales_rep__in=reps, status=Invoice.POSTED, date__year=year, date__month=month,
-        invoice_type__in=[Invoice.SALE, Invoice.RETURN_SALE]).order_by().values('sales_rep').annotate(
+        invoice_type__in=[Invoice.SALE, Invoice.RETURN_SALE]).exclude(
+        partner__is_rep_shortage=True).order_by().values('sales_rep').annotate(   # shortage invoices are no sales
         # before tax: subtotal = after the discounts, before VAT and withholding — the commission is never paid
         # on the tax collected for the government (an approved RepCommission keeps the figure it was approved at)
         sales=Coalesce(Sum('subtotal', filter=Q(invoice_type=Invoice.SALE)), Value(ZERO), output_field=MONEY),

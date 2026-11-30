@@ -729,6 +729,8 @@ def rep_sale(rep, user, rows, partner=None, payment='CASH', paid_amount=None, di
         raise ValidationError('المندوب لازم يكون ليه مخزن عربية وخزنة — كلّم الإدارة.')
     if payment not in ('CASH', 'CREDIT', 'PARTIAL'):
         raise ValidationError('طريقة دفع غير معروفة.')
+    if partner is not None and partner.is_rep_shortage:
+        raise ValidationError('«عجز مبيعات» مش عميل تبيع له — فواتير العجز بيعملها المحاسب.')
     real_customer = partner is not None and not _is_generic_cash_customer(partner)
     if payment != 'CASH' and not real_customer:
         raise ValidationError('البيع الآجل لازم يكون لعميل مسجّل.')

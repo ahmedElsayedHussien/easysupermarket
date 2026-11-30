@@ -74,6 +74,15 @@ class TaxIntegrationSettings(models.Model):
         return f"إعدادات الضرائب - {'البيئة الفعلية' if self.is_production else 'البيئة التجريبية'}"
 
 
+def excluded_from_eta(invoice):
+    """A shortage invoice («عجز مبيعات») when SystemSetting.einvoice_rep_shortage is off: never sent."""
+    partner = getattr(invoice, 'partner', None)
+    if partner is None or not partner.is_rep_shortage:
+        return False
+    from apps.tenant.core.models import SystemSetting
+    return not SystemSetting.get_settings().einvoice_rep_shortage
+
+
 class EInvoiceLog(models.Model):
     STATUS_CHOICES = [
         ('WAITING_APPROVAL', 'في انتظار التأكيد'),

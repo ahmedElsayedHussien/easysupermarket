@@ -143,6 +143,9 @@ class SystemSetting(models.Model):
         default=False, verbose_name=_('السماح للمندوب بإلغاء فواتيره'),
         help_text=_('فواتيره هو بس، بتاعة النهارده، بسبب مكتوب. بيرجّع المخزون لنفس الدفعات ويعكس القيود. '
                     'الفاتورة اللي اتبعتت للضرايب أو عليها مرتجع إلغاؤها من الإدارة.'))
+    einvoice_rep_shortage = models.BooleanField(
+        default=True, verbose_name=_('فواتير «عجز مبيعات» (عجز المناديب) تتبعت للفاتورة الإلكترونية'),
+        help_text=_('لو مقفول: فواتير عجز المناديب مش بتتبعت للضرايب (لا تلقائي ولا يدوي) وبتظهر «مستثناة».'))
     rep_return_without_invoice_max = models.DecimalField(
         max_digits=18, decimal_places=2, default=Decimal('0'),
         verbose_name=_('أقصى قيمة لمرتجع المندوب بدون فاتورة — 0 = من غير حد'))
