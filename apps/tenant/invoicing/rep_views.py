@@ -61,7 +61,7 @@ def _reps(request):
 
 
 @login_required
-@custom_permission_required('invoicing.view_salesrep', redirect_url='core:main_screen')
+@custom_permission_required('invoicing.view_rep_shortage_report', redirect_url='core:main_screen')
 def shortage_report(request):
     """تقرير فواتير عجز المناديب: per rep, the van and the damaged store apart, with an Excel export."""
     import datetime

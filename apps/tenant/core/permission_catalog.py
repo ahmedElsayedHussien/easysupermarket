@@ -32,6 +32,7 @@ SECTIONS = [
         ('invoicing.view_unloadingorder', 'عرض طلبات تفريغ المناديب'),
         ('invoicing.receive_unloadingorder', 'استلام طلب التفريغ في المخزن وترحيله'),
         ('invoicing.add_rep_shortage_invoice', 'فاتورة عجز مندوب (عجز العربية أو توالفها على «عجز مبيعات»)'),
+        ('invoicing.view_rep_shortage_report', 'تقرير فواتير عجز المناديب (مبالغ متحمّلة على موظفين بأسمائهم)'),
         ('invoicing.approve_vanconditionchange', 'الموافقة على «رجّعه للسليم» (تالف في عربية المندوب يرجع يتباع)'),
         ('invoicing.view_repcashhandover', 'عرض أرصدة خزن المناديب وتوريداتهم'),
         ('invoicing.add_repcashhandover', 'استلام توريد نقدية المندوب (وتحميله العجز)'),
@@ -244,7 +245,8 @@ _ACCOUNTANT = ([p for p in ALL_PERMS if p.startswith('accounting.') and '.delete
                   'partners.change_partner', 'einvoicing.view_einvoicelog', 'einvoicing.change_einvoicelog',
                   'core.view_sales_reports', 'core.view_purchases_reports', 'core.view_accounting_reports',
                   'hr.view_payroll', 'hr.view_attendance', 'hr.view_employeeloan', 'hr.add_employeeloan',
-                  'invoicing.view_salesrep', 'invoicing.view_repcashhandover', 'invoicing.add_repcashhandover'])
+                  'invoicing.view_salesrep', 'invoicing.view_repcashhandover', 'invoicing.add_repcashhandover',
+                  'invoicing.add_rep_shortage_invoice', 'invoicing.view_rep_shortage_report'])
 # A sales rep works only from his phone screen (invoicing.rep_app) and may add a customer there.
 _SALES_REP = ['invoicing.use_rep_app', 'partners.add_partner']
 _ADMIN_ONLY = {'core.view_systemsetting', 'core.view_auditlog', 'accounting.add_fiscalyearclose',

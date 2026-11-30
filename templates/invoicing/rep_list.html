@@ -35,7 +35,7 @@
                 <select name="month" onchange="this.form.submit()">{% for n, nm in months %}<option value="{{ n }}" {% if n == month %}selected{% endif %}>{{ nm }}</option>{% endfor %}</select>
                 <input type="number" name="year" value="{{ year|stringformat:'d' }}" style="width:6rem;" onchange="this.form.submit()">
             </form>
-            <a href="{% url 'invoicing:rep_shortage_report' %}" style="color:var(--neon-cyan); font-weight:bold; align-self:center;">🧾 فواتير عجز المناديب</a>
+            {% if perms.invoicing.view_rep_shortage_report %}<a href="{% url 'invoicing:rep_shortage_report' %}" style="color:var(--neon-cyan); font-weight:bold; align-self:center;">🧾 فواتير عجز المناديب</a>{% endif %}
         </div>
         <p class="note">المندوب بيطلب التحميل ويبيع ويحصّل من واجهة الموبايل على مخزن عربيته وخزنته، وفواتيره بتتعلّم باسمه، وبيورّد الفلوس من «توريدات المناديب». صافي مبيعاته قبل الضريبة (بعد الخصم والمرتجعات) بيتحسب قصاد التارجت، والعمولة لما تتعمد بتتضاف لمرتبه في المسير.</p>
     </div>

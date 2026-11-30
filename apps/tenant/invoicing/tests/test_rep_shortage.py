@@ -340,3 +340,28 @@ class ShortageReportTests(VanBase):
         self.assertEqual({i.pk for i in r.context['shortage_invoices']}, {self.a.pk, self.b.pk, self.c.pk})
         self.assertNotIn(self.a.pk, {i.pk for i in r.context['invoices']})
         self.assertEqual(r.context['perf']['invoices'], 1)                                 # not in the performance
+
+
+class ShortageReportPermissionTests(VanBase):
+    """The report shows amounts charged to named employees: its own permission, not view_salesrep."""
+
+    def test_view_salesrep_alone_cannot_open_it(self):
+        from django.urls import reverse
+        from apps.tenant.core.tests.factories import login, make_user
+        url = reverse('invoicing:rep_shortage_report')
+        supervisor = make_user('rep_supervisor', role='CASHIER', branch=self.w.branch,
+                               perms=('invoicing.view_salesrep',))
+        login(self.client, supervisor)
+        self.assertEqual(self.client.get(url).status_code, 302)
+        self.assertNotContains(self.client.get(reverse('invoicing:rep_list')), f'href="{url}"')      # no link
+        accountant = make_user('rep_accountant', role='CASHIER', branch=self.w.branch,
+                               perms=('invoicing.view_salesrep', 'invoicing.view_rep_shortage_report'))
+        login(self.client, accountant)
+        self.assertEqual(self.client.get(url).status_code, 200)
+
+    def test_accountant_and_manager_get_it_by_default(self):
+        from apps.tenant.core.permission_catalog import ROLE_DEFAULTS
+        for role in ('ACCOUNTANT', 'MANAGER'):
+            self.assertIn('invoicing.view_rep_shortage_report', ROLE_DEFAULTS[role])
+        for role in ('CASHIER', 'SALES_REP', 'INVENTORY'):
+            self.assertNotIn('invoicing.view_rep_shortage_report', ROLE_DEFAULTS[role])

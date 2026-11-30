@@ -340,6 +340,7 @@ class Invoice(models.Model):
             ('add_sales_return_no_invoice', 'مرتجع مبيعات بدون فاتورة (رصيد أول المدة)'),
             ('cancel_invoice', 'إلغاء فاتورة مرحلة'),
             ('add_rep_shortage_invoice', 'فاتورة عجز مندوب (بيع عجز العربية / توالفها على «عجز مبيعات»)'),
+            ('view_rep_shortage_report', 'تقرير فواتير عجز المناديب (مبالغ على موظفين بأسمائهم)'),
         ]
         indexes = [
             models.Index(fields=['-date', '-created_at'], name='inv_date_created_idx'),
