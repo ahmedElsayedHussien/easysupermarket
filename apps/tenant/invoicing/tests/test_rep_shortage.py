@@ -263,3 +263,80 @@ class CancelAfterHandOverTests(VanBase):
         later.refresh_from_db()
         self.assertEqual(later.status, 'CANCELLED')
         assertInventoryMatchesLedger(self)
+
+
+class ShortageReportTests(VanBase):
+    """Phase 3: shortage invoices are their own item (rep's day, the rep screen) and have their own report."""
+
+    def setUp(self):
+        from apps.tenant.invoicing.rep_shortage import create_shortage_invoice
+        from apps.tenant.invoicing.models import SalesRep
+        from apps.tenant.core.tests.factories import make_user
+        self.load(20, cost=10)
+        self.to_damaged(5)
+        mk = lambda rep, src, q, p: create_shortage_invoice(rep, src, [{'product_id': self.w.product.id, 'qty': q,  # noqa: E731
+                                                                         'price': p}], self.w.admin)
+        self.a = mk(self.rep, 'VAN', 2, 15)          # 30
+        self.b = mk(self.rep, 'VAN', 1, 12)          # 12
+        self.c = mk(self.rep, 'DAMAGED', 3, 11)      # 33
+        other_user = make_user('rep_two', role='SALES_REP', branch=self.w.branch, perms=('invoicing.use_rep_app',))
+        self.rep2 = SalesRep.objects.create(employee=other_user.employee_profile, source_warehouse=self.w.warehouse)
+        van.ensure_rep_setup(self.rep2, create_van=True, create_treasury=True)
+        self.rep2.refresh_from_db()
+        make_invoice(self.w, invoice_type='PURCHASE', lines=[(self.w.product, 4, 10)], payment_type='CREDIT')
+        order = van.create_loading_request(self.rep2, [{'product_id': self.w.product.id, 'qty': 4}], other_user)
+        van.approve_loading(order, {l.id: l.requested_qty for l in order.lines.all()}, self.w.admin)
+        van.issue_loading(order, self.w.admin)
+        self.d = mk(self.rep2, 'VAN', 4, 10)         # 40
+        van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 1}])   # a real sale: not here
+
+    def test_report_matches_the_shortage_invoices_per_rep(self):
+        import datetime
+        from apps.tenant.invoicing.rep_shortage import report
+        today = datetime.date.today()
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        with CaptureQueriesContext(connection) as ctx:
+            rows = {r['rep'].pk: r for r in report(today, today)}
+        real = [q for q in ctx.captured_queries if not q['sql'].startswith('SET search_path')]   # django-tenants
+        self.assertEqual(len(real), 2)                                                      # no N+1: 2 reps, 2 queries
+        r1, r2 = rows[self.rep.pk], rows[self.rep2.pk]
+        self.assertEqual((r1['van_n'], r1['van_total'], r1['damaged_n'], r1['damaged_total'], r1['n'], r1['total']),
+                         (2, D('42.00'), 1, D('33.00'), 3, D('75.00')))
+        self.assertEqual((r2['n'], r2['total'], r2['damaged_n']), (1, D('40.00'), 0))
+        from apps.tenant.invoicing.models import Invoice
+        for rep_id, row in rows.items():                                                     # = the invoices themselves
+            own = Invoice.objects.filter(sales_rep_id=rep_id, partner__is_rep_shortage=True, status='POSTED')
+            self.assertEqual(row['total'], sum((i.total_amount for i in own), D('0')))
+        self.assertEqual(report(today - datetime.timedelta(days=5), today - datetime.timedelta(days=1)), [])
+        assertInventoryMatchesLedger(self)
+
+    def test_screen_and_excel(self):
+        import io
+        import openpyxl
+        from django.urls import reverse
+        from apps.tenant.core.tests.factories import login
+        login(self.client, self.w.admin)
+        url = reverse('invoicing:rep_shortage_report')
+        r = self.client.get(url)
+        self.assertEqual(r.context['totals']['total'], D('115.00'))
+        x = self.client.get(url, {'export': 'excel'})
+        rows = list(openpyxl.load_workbook(io.BytesIO(x.content)).active.iter_rows(values_only=True))
+        self.assertEqual(rows[-1][0], 'الإجمالي')
+        self.assertEqual(rows[-1][-1], 115.0)
+
+    def test_their_own_item_in_the_day_and_on_the_rep_screen_never_sales(self):
+        from django.urls import reverse
+        from apps.tenant.core.tests.factories import login
+        login(self.client, self.rep_user)
+        r = self.client.get(reverse('invoicing:rep_app_day'))
+        self.assertEqual({i.pk for i in r.context['shortage_invoices']}, {self.a.pk, self.b.pk, self.c.pk})
+        self.assertNotIn(self.a.pk, {i.pk for i in r.context['invoices']})
+        self.assertEqual(r.context['shortage_cash'], D('75.00'))
+        self.assertEqual(r.context['a']['sales_n'], 1)                                     # only the real sale
+        self.assertContains(r, 'فواتير عجز')
+        login(self.client, self.w.admin)
+        r = self.client.get(reverse('invoicing:rep_detail', args=[self.rep.pk]))
+        self.assertEqual({i.pk for i in r.context['shortage_invoices']}, {self.a.pk, self.b.pk, self.c.pk})
+        self.assertNotIn(self.a.pk, {i.pk for i in r.context['invoices']})
+        self.assertEqual(r.context['perf']['invoices'], 1)                                 # not in the performance

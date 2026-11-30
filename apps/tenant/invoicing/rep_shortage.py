@@ -124,6 +124,32 @@ def settle_shortages(invoice, unloading_line_ids):
     return lines
 
 
+def report(date_from, date_to, reps=None):
+    """Shortage invoices per rep in [date_from, date_to], van and damaged store apart — ONE grouped query.
+    [{rep, van_n, van_total, damaged_n, damaged_total, n, total}] ordered by the total, largest first."""
+    from django.db.models import Count, DecimalField, F, Q, Sum, Value
+    from django.db.models.functions import Coalesce
+    from .models import Invoice, SalesRep
+    money_field = DecimalField(max_digits=18, decimal_places=2)
+    qs = Invoice.objects.filter(status=Invoice.POSTED, invoice_type=Invoice.SALE, partner__is_rep_shortage=True,
+                                sales_rep__isnull=False, date__gte=date_from, date__lte=date_to)
+    if reps is not None:
+        qs = qs.filter(sales_rep__in=reps)
+    damaged = Q(warehouse_id=F('sales_rep__van_damaged_warehouse_id'))
+    rows = list(qs.order_by().values('sales_rep').annotate(
+        damaged_n=Count('id', filter=damaged),
+        damaged_total=Coalesce(Sum('total_amount', filter=damaged), Value(ZERO), output_field=money_field),
+        n=Count('id'),
+        total=Coalesce(Sum('total_amount'), Value(ZERO), output_field=money_field)))
+    by_id = SalesRep.objects.select_related('employee__user').in_bulk([r['sales_rep'] for r in rows])
+    out = []
+    for r in rows:
+        out.append({'rep': by_id.get(r['sales_rep']), 'n': r['n'], 'total': r['total'],
+                    'damaged_n': r['damaged_n'], 'damaged_total': r['damaged_total'],
+                    'van_n': r['n'] - r['damaged_n'], 'van_total': r['total'] - r['damaged_total']})
+    return sorted(out, key=lambda x: -x['total'])
+
+
 def before_cancel(invoice):
     """A shortage invoice is not cancelled once the rep handed cash over after it was posted (its money may be
     gone — handed over or charged to him), whatever his box holds now."""

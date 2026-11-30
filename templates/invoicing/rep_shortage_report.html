@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% load i18n %}
+
+{% block title %}{{ title }}{% endblock %}
+{% block extra_css %}{% include "invoicing/_van_css.html" %}{% endblock %}
+
+{% block content %}
+<div class="vn">
+    <div class="vn-panel">
+        <div class="vn-head"><h1>🧾 فواتير عجز المناديب</h1>
+            {% if perms.invoicing.add_rep_shortage_invoice %}<a class="vn-btn" style="margin-inline-start:auto;" href="{% url 'invoicing:rep_shortage_invoice' %}">+ فاتورة عجز</a>{% endif %}</div>
+        <p class="note">فواتير «عجز مبيعات» على كل مندوب في الفترة — عجز العربية وعجز توالف العربية لوحدهم. دي مش مبيعات: مش بتدخل في أداء المندوب ولا عمولته.</p>
+        <form method="get" class="frm" style="display:flex; gap:.6rem; flex-wrap:wrap; align-items:end;">
+            <label>من<input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></label>
+            <label>إلى<input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></label>
+            <button class="vn-btn">عرض</button>
+            <a class="vn-btn" href="?from={{ date_from|date:'Y-m-d' }}&to={{ date_to|date:'Y-m-d' }}&export=excel">⬇ Excel</a>
+        </form>
+    </div>
+    <div class="vn-panel">
+        {% if rows %}
+        <table class="tbl">
+            <thead><tr><th>المندوب</th><th>عجز العربية</th><th>إجمالي</th><th>عجز التوالف</th><th>إجمالي</th><th>الفواتير</th><th>الإجمالي</th></tr></thead>
+            <tbody>
+                {% for r in rows %}
+                <tr><td>{{ r.rep }}</td><td>{{ r.van_n }}</td><td>{{ r.van_total|floatformat:2 }}</td><td>{{ r.damaged_n }}</td>
+                    <td>{{ r.damaged_total|floatformat:2 }}</td><td>{{ r.n }}</td><td><strong>{{ r.total|floatformat:2 }}</strong></td></tr>
+                {% endfor %}
+            </tbody>
+            <tfoot><tr><td><strong>الإجمالي</strong></td><td>{{ totals.van_n }}</td><td>{{ totals.van_total|floatformat:2 }}</td><td>{{ totals.damaged_n }}</td>
+                <td>{{ totals.damaged_total|floatformat:2 }}</td><td>{{ totals.n }}</td><td><strong>{{ totals.total|floatformat:2 }}</strong></td></tr></tfoot>
+        </table>
+        {% else %}<p class="note">مفيش فواتير عجز في الفترة دي.</p>{% endif %}
+    </div>
+</div>
+{% endblock %}

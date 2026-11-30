@@ -66,6 +66,11 @@
             {% for i in invoices %}<div class="row"><span><a href="{% url 'invoicing:invoice_detail' i.id %}" style="color:var(--neon-cyan);">{{ i.invoice_number }}</a> — {{ i.partner.name|default:"" }} ({{ i.date|date:"j/n" }})</span><span>{% if i.invoice_type == 'RETURN_SALE' %}−{% endif %}{{ i.total_amount|floatformat:"2g" }}</span></div>
             {% empty %}<p class="muted">مفيش فواتير.</p>{% endfor %}
         </div>
+        <div class="rd-panel">
+            <h2>🧾 فواتير عجز</h2>
+            {% for i in shortage_invoices %}<div class="row"><span><a href="{% url 'invoicing:invoice_detail' i.id %}" style="color:var(--neon-cyan);">{{ i.invoice_number }}</a> — {{ i.notes }} ({{ i.date|date:"j/n" }})</span><span>{{ i.total_amount|floatformat:"2g" }}</span></div>
+            {% empty %}<p class="muted">مفيش فواتير عجز الشهر ده.</p>{% endfor %}
+        </div>
     </div>
 
     <div class="cols">

@@ -30,6 +30,7 @@ urlpatterns = [
     path('rep-app/van/', rep_app.stock, name='rep_app_stock'),
     path('van-condition-changes/', van_views.condition_changes, name='van_condition_changes'),
     path('rep-shortage-invoice/', van_views.rep_shortage_invoice, name='rep_shortage_invoice'),
+    path('rep-shortage-report/', rep_views.shortage_report, name='rep_shortage_report'),
     path('rep-app/loading/', rep_app.loading, name='rep_app_loading'),
     path('rep-app/loading/<int:pk>/', rep_app.loading_order, name='rep_app_loading_order'),
     path('rep-app/unloading/', rep_app.unloading, name='rep_app_unloading'),

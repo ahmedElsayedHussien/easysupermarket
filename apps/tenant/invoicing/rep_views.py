@@ -62,6 +62,46 @@ def _reps(request):
 
 @login_required
 @custom_permission_required('invoicing.view_salesrep', redirect_url='core:main_screen')
+def shortage_report(request):
+    """تقرير فواتير عجز المناديب: per rep, the van and the damaged store apart, with an Excel export."""
+    import datetime
+    from django.utils.dateparse import parse_date
+    from . import rep_shortage as rs
+    today = datetime.date.today()
+    date_from = parse_date(request.GET.get('from') or '') or today.replace(day=1)
+    date_to = parse_date(request.GET.get('to') or '') or today
+    reps = filter_by_branch(SalesRep.objects.all(), request, 'employee__branch')
+    rows = rs.report(date_from, date_to, reps)
+    totals = {k: sum((r[k] for r in rows), 0) for k in ('van_n', 'van_total', 'damaged_n', 'damaged_total', 'n', 'total')}
+    if request.GET.get('export') == 'excel':
+        import io
+        import openpyxl
+        from django.http import HttpResponse
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = 'فواتير عجز المناديب'
+        ws.sheet_view.rightToLeft = True
+        ws.append([f'فواتير عجز المناديب من {date_from} إلى {date_to}'])
+        ws.append(['المندوب', 'عجز العربية — عدد', 'عجز العربية — إجمالي', 'عجز التوالف — عدد', 'عجز التوالف — إجمالي',
+                   'عدد الفواتير', 'الإجمالي'])
+        for r in rows:
+            ws.append([str(r['rep']), r['van_n'], float(r['van_total']), r['damaged_n'], float(r['damaged_total']),
+                       r['n'], float(r['total'])])
+        ws.append(['الإجمالي', totals['van_n'], float(totals['van_total']), totals['damaged_n'],
+                   float(totals['damaged_total']), totals['n'], float(totals['total'])])
+        out = io.BytesIO()
+        wb.save(out)
+        resp = HttpResponse(out.getvalue(),
+                            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        resp['Content-Disposition'] = f'attachment; filename="rep_shortages_{date_from}_{date_to}.xlsx"'
+        return resp
+    return render(request, 'invoicing/rep_shortage_report.html', {
+        'title': 'فواتير عجز المناديب', 'rows': rows, 'totals': totals, 'date_from': date_from, 'date_to': date_to,
+    })
+
+
+@login_required
+@custom_permission_required('invoicing.view_salesrep', redirect_url='core:main_screen')
 def rep_list(request):
     if request.method == 'POST':
         if not request.user.has_perm('invoicing.add_salesrep'):
@@ -150,8 +190,10 @@ def rep_detail(request, pk):
                          .values('product__name').annotate(q=Sum('quantity_remaining')).order_by('product__name'))
     main_wh = filter_by_branch(Warehouse.objects.filter(is_active=True), request).exclude(
         pk=rep.van_warehouse_id).first()
-    invoices = (Invoice.objects.filter(sales_rep=rep, status=Invoice.POSTED, date__year=year, date__month=month)
+    month_invoices = Invoice.objects.filter(sales_rep=rep, status=Invoice.POSTED, date__year=year, date__month=month)
+    invoices = (month_invoices.exclude(partner__is_rep_shortage=True)
                 .select_related('partner').order_by('-date', '-id')[:30])
+    shortage_invoices = list(month_invoices.filter(partner__is_rep_shortage=True).order_by('-date', '-id'))
     from .models import LoadingOrder, RepCashHandover, UnloadingOrder
     return render(request, 'invoicing/rep_detail.html', {
         'title': f'المندوب {rep}', 'rep': rep, 'perf': perf, 'year': year, 'month': month,
@@ -161,7 +203,7 @@ def rep_detail(request, pk):
         'unloadings': UnloadingOrder.objects.filter(rep=rep).order_by('-id')[:5],
         'handovers': RepCashHandover.objects.filter(rep=rep).order_by('-id')[:5],
         'month_name': AR_MONTHS[month - 1], 'months': list(enumerate(AR_MONTHS, start=1)),
-        'van_stock': van_stock, 'main_wh': main_wh, 'invoices': invoices,
+        'van_stock': van_stock, 'main_wh': main_wh, 'invoices': invoices, 'shortage_invoices': shortage_invoices,
         'warehouses': filter_by_branch(Warehouse.objects.filter(is_active=True, is_damaged=False), request),
         'can_change': request.user.has_perm('invoicing.change_salesrep'),
         'can_approve': request.user.has_perm('invoicing.add_repcommission'),

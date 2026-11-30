@@ -44,6 +44,7 @@
     <div class="r"><span>رصيد أول اليوم</span><b class="num">{{ opening|floatformat:"2g" }}</b></div>
     <div class="r"><span>+ بيع نقدي</span><span class="num in">{{ a.sales_cash|floatformat:"2g" }}</span></div>
     <div class="r"><span>+ تحصيل من العملاء</span><span class="num in">{{ collected|floatformat:"2g" }}</span></div>
+    {% if shortage_cash %}<div class="r"><span>+ فواتير عجز عليك</span><span class="num in">{{ shortage_cash|floatformat:"2g" }}</span></div>{% endif %}
     <div class="r"><span>− رد نقدي في مرتجعات</span><span class="num out">{{ a.ret_cash|floatformat:"2g" }}</span></div>
     <div class="r"><span>− وردته للشركة</span><span class="num out">{{ handed|floatformat:"2g" }}</span></div>
     {% if shortage %}<div class="r"><span>− عجز اتحمّل عليك</span><span class="num out">{{ shortage|floatformat:"2g" }}</span></div>{% endif %}
@@ -95,6 +96,13 @@
 <div class="card">
     <h2>🏦 التوريدات</h2>
     <div class="list">{% for h in handovers %}<div class="item"><div class="grow"><div class="t">{{ h.number }}</div><div class="muted">{% if h.treasury %}{{ h.treasury.name }}{% else %}{{ h.bank_account.name }}{% endif %}{% if h.shortage_charged %} — <span class="bad">عجز {{ h.shortage_charged|floatformat:2 }}</span>{% endif %}</div></div><b class="num">{{ h.amount|floatformat:"2g" }}</b></div>{% endfor %}</div>
+</div>
+{% endif %}
+{% if shortage_invoices %}
+<div class="card">
+    <h2>🧾 فواتير عجز</h2>
+    <p class="muted" style="margin:0 0 .4rem;">المحاسب حسب عليك عجز في العربية أو توالفها — المبلغ في خزنتك لحد ما تورّده.</p>
+    <div class="list">{% for i in shortage_invoices %}<div class="item"><div class="grow"><div class="t">{{ i.invoice_number }}</div><div class="muted">{{ i.notes }}</div></div><b class="num bad">{{ i.total_amount|floatformat:"2g" }}</b></div>{% endfor %}</div>
 </div>
 {% endif %}
 {% if condition_changes %}

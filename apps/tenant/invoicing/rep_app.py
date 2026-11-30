@@ -479,9 +479,14 @@ def day(request):
     money_field = DecimalField(max_digits=18, decimal_places=2)
     invoices = list(Invoice.objects.filter(sales_rep=rep, status__in=[Invoice.POSTED, Invoice.CANCELLED], date=d,
                                            invoice_type__in=[Invoice.SALE, Invoice.RETURN_SALE])
+                    .exclude(partner__is_rep_shortage=True)                 # shortage invoices: their own item
                     .select_related('partner').order_by('-id'))
+    shortage_invoices = list(Invoice.objects.filter(sales_rep=rep, status=Invoice.POSTED, date=d,
+                                                    partner__is_rep_shortage=True).order_by('id'))
+    shortage_cash = sum((i.paid_cash or ZERO for i in shortage_invoices), ZERO)
     _decorate(invoices)
-    agg = Invoice.objects.filter(sales_rep=rep, status=Invoice.POSTED, date=d).aggregate(
+    agg = Invoice.objects.filter(sales_rep=rep, status=Invoice.POSTED, date=d).exclude(
+        partner__is_rep_shortage=True).aggregate(
         sales=Coalesce(Sum('total_amount', filter=Q(invoice_type=Invoice.SALE)), ZERO, output_field=money_field),
         sales_n=Count('id', filter=Q(invoice_type=Invoice.SALE)),
         sales_cash=Coalesce(Sum('paid_cash', filter=Q(invoice_type=Invoice.SALE)), ZERO, output_field=money_field),
@@ -526,4 +531,5 @@ def day(request):
         prev=d - datetime.timedelta(days=1), next=(d + datetime.timedelta(days=1)) if d < today else None,
         invoices=invoices, a=agg, receipts=receipts, collected=collected, handovers=handovers, handed=handed,
         shortage=shortage, opening=opening, closing=closing, items=items, cash_now=van.cash_balance(rep),
-        unload_short=unload_short, condition_changes=condition_changes))
+        unload_short=unload_short, condition_changes=condition_changes,
+        shortage_invoices=shortage_invoices, shortage_cash=shortage_cash))
