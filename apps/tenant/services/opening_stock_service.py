@@ -39,6 +39,16 @@ def opening_warehouses():
             .exclude(pk__in=van_stores).select_related('branch'))
 
 
+def misplaced_openings(product):
+    """Opening-balance batches of the product sitting in a warehouse that may not hold one (a damaged store, a
+    rep's van / «توالف العربية», an inactive warehouse) — recorded there before the rule; they can only be zeroed."""
+    from django.db.models import Q
+    allowed = opening_warehouses().values('pk')
+    return (InventoryBatch.objects.filter(product=product, source_invoice_line__isnull=True, quantity_remaining__gt=0)
+            .filter(Q(batch_number__startswith='رصيد') | Q(movements__movement_type='OPENING_BALANCE'))
+            .exclude(warehouse_id__in=allowed).select_related('warehouse__branch').distinct().order_by('created_at'))
+
+
 def default_opening_warehouse(request=None):
     """The main warehouse of the user's branch (its first one) — never just the first warehouse by name, which
     can be a damaged store or a rep's van."""
@@ -171,8 +181,11 @@ def update_or_create_product_opening_stock(
     if getattr(product, 'product_type', None) == 'SERVICE':
         raise ValidationError('لا يمكن إدخال رصيد مخزني للمنتجات الخدمية.')
     if warehouse is not None and not opening_warehouses().filter(pk=warehouse.pk).exists():
-        raise ValidationError(f'"{warehouse.name}" مينفعش يتحط فيه رصيد أول المدة — مخزن توالف أو عربية مندوب '
-                              'أو مش نشط. اختار المخزن الرئيسي للفرع.')
+        # the one exception: ZEROING an opening balance put there by mistake before (then it is entered again in
+        # the main warehouse) — never a new / bigger quantity in such a warehouse
+        if Decimal(str(new_quantity or 0)) != 0:
+            raise ValidationError(f'"{warehouse.name}" مينفعش يتحط فيه رصيد أول المدة — مخزن توالف أو عربية مندوب '
+                                  'أو مش نشط. اختار المخزن الرئيسي للفرع (الرصيد الغلط هنا يتصفّر بس).')
     if getattr(product, 'product_type', None) == 'SERIALIZED':
         raise ValidationError('الأصناف بالسيريال (IMEI / S/N) رصيدها الافتتاحي بيتدخل بالسيريالات نفسها — مش بكمية.')
 

@@ -76,9 +76,14 @@ class Command(BaseCommand):
             w('  دفعات رصيد أول المدة:')
             if not opening:
                 w('    مفيش.')
+            from apps.tenant.services.opening_stock_service import misplaced_openings
+            misplaced = set(misplaced_openings(p).values_list('pk', flat=True))
             for b in opening:
                 w(f'    دفعة #{b.pk} «{b.batch_number}» — {where(b.warehouse)} — الكمية {b.quantity_original.normalize():f}'
                   f' الباقي {b.quantity_remaining.normalize():f} بتكلفة {b.unit_cost} — {b.created_at:%Y-%m-%d %H:%M}')
+                if b.pk in misplaced:
+                    w(f'      ⚠ رصيد أول المدة ده اتسجّل في مخزن غلط (مش بيتباع منه) — صفّره من شاشة رصيد أول المدة '
+                      f'/inventory/products/{p.pk}/opening-stock/ وسجّله في المخزن الرئيسي.')
             w('  آخر حركات المخزون:')
             for m in StockMovement.objects.filter(product=p).select_related('warehouse__branch').order_by('-id')[:10]:
                 w(f'    {m.created_at:%Y-%m-%d %H:%M} {m.movement_type} {m.quantity.normalize():f} — {where(m.warehouse)}'
@@ -115,8 +120,9 @@ class Command(BaseCommand):
                                                      | Q(movements__movement_type='OPENING_BALANCE'))
                        .filter(Q(warehouse__is_damaged=True) | Q(warehouse_id__in=hidden) | Q(warehouse__is_active=False))
                        .select_related('product', 'warehouse').distinct().order_by('product__name'))
-        w(f'3) أرصدة أول مدة في مخزن توالف / عربية / مخزن مش نشط ({bad_opening.count()}):')
+        w(f'3) أرصدة أول مدة في مخزن توالف / عربية / مخزن مش نشط ({bad_opening.count()}) — اتسجّلت في مخزن غلط:')
         for b in bad_opening[:50]:
             w(f'   #{b.product_id} {b.product.name} — {b.warehouse.name} (#{b.warehouse_id}) — '
-              f'الباقي {b.quantity_remaining.normalize():f}')
+              f'الباقي {b.quantity_remaining.normalize():f} — صفّره من /inventory/products/{b.product_id}/opening-stock/ '
+              'وسجّله في المخزن الرئيسي')
         w('للتفاصيل: --q "<اسم الصنف>"')

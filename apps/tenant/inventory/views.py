@@ -1928,6 +1928,24 @@ def product_opening_stock_view(request, pk):
     from apps.tenant.services.opening_stock_service import default_opening_warehouse, opening_warehouses
     warehouses = opening_warehouses()
 
+    from apps.tenant.services.opening_stock_service import misplaced_openings
+    if request.method == 'POST' and request.POST.get('action') == 'zero_misplaced':
+        # «تصفير»: an opening balance recorded in a warehouse that may not hold one (the only change allowed there)
+        bad = misplaced_openings(product).filter(warehouse_id=request.POST.get('warehouse') or 0).first()
+        if bad is None:
+            messages.error(request, 'مفيش رصيد أول مدة في مخزن غلط بالشكل ده.')
+        else:
+            try:
+                update_or_create_product_opening_stock(
+                    product=product, warehouse=bad.warehouse, new_quantity=Decimal('0'),
+                    unit_cost=bad.unit_cost or product.last_purchase_price or Decimal('0'), user=request.user,
+                    reason=(request.POST.get('reason') or '').strip() or 'تصفير رصيد اتسجّل في مخزن غلط')
+                messages.success(request, f'اتصفّر رصيد أول المدة في "{bad.warehouse.name}" — سجّله دلوقتي في المخزن '
+                                          'الرئيسي.')
+            except ValidationError as e:
+                messages.error(request, ' '.join(e.messages))
+        return redirect('inventory:product_opening_stock', pk=product.id)
+
     warehouse_id = request.GET.get('warehouse') or request.POST.get('warehouse')
     if warehouse_id:
         warehouse = warehouses.filter(id=warehouse_id).first()
@@ -1975,6 +1993,7 @@ def product_opening_stock_view(request, pk):
         'warehouses': warehouses,
         'opening_info': opening_info,
         'opening_movements': opening_movements,
+        'misplaced': list(misplaced_openings(product)),
         'title': f'تعديل رصيد أول المدة - {product.name}',
         'expiry_tracking': _expiry_tracking_enabled(),
     }

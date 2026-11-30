@@ -64,6 +64,23 @@
         </div>
     </div>
 
+    {% if misplaced %}
+    <div class="glass-card mb-3" style="border: 1px solid #ef4444;">
+        <h4 style="color: #ef4444; font-weight: 800; margin: 0 0 .5rem;">⚠ رصيد أول مدة اتسجّل في مخزن غلط</h4>
+        <p style="color: var(--text-muted); margin: 0 0 .6rem;">اتسجّل في مخزن غلط — صفّره وسجّله في المخزن الرئيسي.
+            (المخزن ده مخزن توالف أو عربية مندوب أو مش نشط: مينفعش يتباع منه، ومش هيتقبل فيه غير التصفير.)</p>
+        {% for b in misplaced %}
+        <form method="POST" class="d-flex align-items-center gap-2 flex-wrap mb-2">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="zero_misplaced"><input type="hidden" name="warehouse" value="{{ b.warehouse_id }}">
+            <span style="color:#fff;">{{ b.warehouse.name }} — الباقي {{ b.quantity_remaining|floatformat:"-3" }} من {{ b.quantity_original|floatformat:"-3" }}</span>
+            <input name="reason" class="form-control" style="max-width: 280px;" placeholder="السبب (اختياري)">
+            <button class="btn btn-danger btn-sm" onclick="return confirm('تصفير رصيد أول المدة في المخزن ده؟');">تصفير</button>
+        </form>
+        {% endfor %}
+    </div>
+    {% endif %}
+
     <!-- Main Card -->
     <div class="glass-card">
         <!-- Warehouse Selector Form -->

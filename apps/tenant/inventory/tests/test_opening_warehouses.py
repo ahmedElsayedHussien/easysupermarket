@@ -63,3 +63,45 @@ class OpeningWarehousesTests(TestCase):
         self.assertEqual(self.w.product.get_stock(self.w.warehouse), D('7'))            # no warehouse given -> main
         self.assertEqual(self.w.product.get_stock(self.rep.van_damaged_warehouse), D('0'))
         assertInventoryMatchesLedger(self)
+
+
+class MisplacedOpeningTests(TestCase):
+    """An opening balance recorded before the rule in a warehouse that may not hold one: it can only be ZEROED
+    (then entered again in the main warehouse) — never changed to another quantity there."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.w = build_world()
+
+    def setUp(self):
+        from apps.tenant.inventory.models import Warehouse
+        self.store = make_warehouse(self.w.branch, 'توالف عربية قديمة')
+        update_or_create_product_opening_stock(self.w.product, self.store, D('8'), D('4'), user=self.w.admin)
+        Warehouse.objects.filter(pk=self.store.pk).update(is_damaged=True)       # as recorded before the rule
+        self.store.refresh_from_db()
+
+    def test_zero_it_then_enter_it_in_the_main_warehouse(self):
+        from apps.tenant.services.opening_stock_service import misplaced_openings
+        self.assertEqual([b.warehouse_id for b in misplaced_openings(self.w.product)], [self.store.id])
+        with self.assertRaisesMessage(ValidationError, 'مينفعش يتحط فيه رصيد أول المدة'):
+            update_or_create_product_opening_stock(self.w.product, self.store, D('5'), D('4'), user=self.w.admin)
+        login(self.client, self.w.admin)
+        url = reverse('inventory:product_opening_stock', args=[self.w.product.pk])
+        r = self.client.get(url)
+        self.assertContains(r, 'اتسجّل في مخزن غلط')
+        self.assertContains(r, 'تصفير')
+        self.client.post(url, {'action': 'zero_misplaced', 'warehouse': self.store.id})
+        self.assertEqual(self.w.product.get_stock(self.store), D('0'))
+        self.assertEqual(list(misplaced_openings(self.w.product)), [])                 # gone from the screen
+        self.assertNotContains(self.client.get(url), 'اتسجّل في مخزن غلط')
+        update_or_create_product_opening_stock(self.w.product, self.w.warehouse, D('8'), D('4'), user=self.w.admin)
+        self.assertEqual(self.w.product.get_stock(self.w.warehouse), D('8'))
+        assertInventoryMatchesLedger(self)
+
+    def test_diagnose_points_to_the_screen(self):
+        import io
+        from django.core.management import call_command
+        out = io.StringIO()
+        call_command('diagnose_product', '--q', self.w.product.name, stdout=out)
+        self.assertIn('اتسجّل في مخزن غلط', out.getvalue())
+        self.assertIn(f'/inventory/products/{self.w.product.pk}/opening-stock/', out.getvalue())
