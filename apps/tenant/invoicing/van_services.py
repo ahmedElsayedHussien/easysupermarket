@@ -927,6 +927,17 @@ def post_handover(rep, amount, user=None, treasury=None, bank_account=None, char
 # Cancelling his own invoice
 # ---------------------------------------------------------------------------
 
+def cash_left_since(rep, invoice):
+    """True when the rep handed cash over AFTER this invoice was posted: its cash may be gone from his box,
+    whatever the box holds now (later sales can refill it). Used before cancelling a cash invoice of his."""
+    posted = None
+    if invoice.journal_entry_id:
+        from apps.tenant.accounting.models import JournalEntry
+        posted = JournalEntry.objects.filter(pk=invoice.journal_entry_id).values_list('posted_at', flat=True).first()
+    posted = posted or invoice.created_at
+    return RepCashHandover.objects.filter(rep=rep, created_at__gte=posted).exists()
+
+
 def cancel_block_reason(rep, invoice):
     """Why the rep may NOT cancel this invoice (None = he may)."""
     from apps.tenant.core.models import SystemSetting
@@ -966,9 +977,9 @@ def rep_cancel(rep, user, invoice, reason):
             if l.product.product_type != 'SERVICE':
                 goods[l.product] = goods.get(l.product, ZERO) + l.base_quantity
         if invoice.invoice_type == Invoice.SALE:
-            if (invoice.paid_cash or ZERO) > cash_balance(rep):
-                raise ValidationError(f'الفاتورة اتدفع فيها {invoice.paid_cash:.2f} نقدي وخزنتك فيها '
-                                      f'{cash_balance(rep):.2f} بس (ورّدت الفلوس) — الإلغاء من الإدارة.')
+            if (invoice.paid_cash or ZERO) > 0 and cash_left_since(rep, invoice):
+                raise ValidationError(f'الفاتورة اتدفع فيها {invoice.paid_cash:.2f} نقدي وورّدت فلوس بعدها — '
+                                      'الإلغاء من الإدارة.')
             if invoice.partner_id:
                 can = returnable_for(invoice.partner, [p.id for p in goods], rep=rep)
                 short = [p.name for p, q in goods.items() if q > (can.get(p.id) or ZERO)]

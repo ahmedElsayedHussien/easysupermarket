@@ -125,16 +125,17 @@ def settle_shortages(invoice, unloading_line_ids):
 
 
 def before_cancel(invoice):
-    """A shortage invoice is cancelled only while its money is still in the rep's cash box (not handed over)."""
+    """A shortage invoice is not cancelled once the rep handed cash over after it was posted (its money may be
+    gone — handed over or charged to him), whatever his box holds now."""
     if not (invoice.partner_id and invoice.partner.is_rep_shortage and invoice.sales_rep_id):
         return
     from apps.tenant.accounting.models import Treasury
+    from .van_services import cash_left_since
     rep = invoice.sales_rep
-    Treasury.objects.select_for_update().filter(pk=rep.treasury_id).first()
-    box = money(rep.treasury.ensure_account().current_balance or ZERO) if rep.treasury_id else ZERO
-    if box < money(invoice.paid_cash or ZERO):
-        raise ValueError(f'مينفعش إلغاء فاتورة العجز {invoice.invoice_number}: فلوسها مش في خزنة المندوب '
-                         f'(فيها {box:.2f}) — اتورّدت أو اتحمّلت عليه.')
+    Treasury.objects.select_for_update().filter(pk=rep.treasury_id).first()       # no hand-over meanwhile
+    if cash_left_since(rep, invoice):
+        raise ValueError(f'مينفعش إلغاء فاتورة العجز {invoice.invoice_number}: فلوسها مش في خزنة المندوب — '
+                         'اتعمل توريد بعدها (اتورّدت أو اتحمّلت عليه).')
 
 
 def after_cancel(invoice):

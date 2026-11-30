@@ -84,8 +84,16 @@ class ShortageInvoiceEInvoiceSettingTests(VanBase):
         return make_invoice(self.w, lines=[(self.w.product, 1, 15, 14)], partner=rep_shortage_partner(),
                             sales_rep=self.rep, warehouse=self.rep.van_warehouse, treasury=self.rep.treasury)
 
-    def test_sent_by_default(self):
+    def test_kept_out_by_default(self):
+        from apps.tenant.core.models import SystemSetting
         from apps.tenant.einvoicing.models import EInvoiceLog
+        self.assertFalse(SystemSetting.get_settings().einvoice_rep_shortage)         # off unless turned on
+        self.assertFalse(EInvoiceLog.objects.filter(invoice=self.shortage_sale()).exists())
+
+    def test_sent_when_turned_on(self):
+        from apps.tenant.core.tests.factories import system_settings
+        from apps.tenant.einvoicing.models import EInvoiceLog
+        system_settings(einvoice_rep_shortage=True)
         self.assertTrue(EInvoiceLog.objects.filter(invoice=self.shortage_sale()).exists())
 
     def test_kept_out_when_the_setting_is_off(self):
@@ -216,4 +224,42 @@ class ShortageInvoiceTests(VanBase):
                                    'qty': ['2'], 'price': ['15']})
         self.assertEqual(r.status_code, 302)
         self.assertEqual(self.in_van(), D('3'))
+        assertInventoryMatchesLedger(self)
+
+
+class CancelAfterHandOverTests(VanBase):
+    """A cash invoice of the rep is not cancelled once he handed cash over after it — whatever his box holds now."""
+
+    def test_shortage_handover_then_a_sale_still_refuses(self):
+        from apps.tenant.accounting.models import Treasury
+        from apps.tenant.invoicing.rep_shortage import create_shortage_invoice
+        from apps.tenant.services.invoice_service import cancel_invoice
+        self.load(30, cost=10)
+        inv = create_shortage_invoice(self.rep, 'VAN', [{'product_id': self.w.product.id, 'qty': 5, 'price': 15}],
+                                      self.w.admin)                                        # 75
+        main = Treasury.objects.exclude(pk=self.rep.treasury_id).first()
+        van.post_handover(self.rep, 75, self.w.admin, treasury=main)
+        van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 20}])   # 200 back in the box
+        self.assertGreaterEqual(van.cash_balance(self.rep), D('200'))
+        with self.assertRaisesMessage(ValueError, 'اتعمل توريد بعدها'):
+            cancel_invoice(inv.id, user=self.w.admin)
+        inv.refresh_from_db()
+        self.assertEqual(inv.status, 'POSTED')
+        assertInventoryMatchesLedger(self)
+
+    def test_the_rep_own_cancel_uses_the_same_rule(self):
+        from apps.tenant.accounting.models import Treasury
+        from apps.tenant.core.tests.factories import system_settings
+        system_settings(rep_allow_cancel_invoice=True)
+        self.load(30, cost=10)
+        first = van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 5}])
+        main = Treasury.objects.exclude(pk=self.rep.treasury_id).first()
+        van.post_handover(self.rep, 10, self.w.admin, treasury=main)
+        van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 20}])   # refills the box
+        with self.assertRaisesMessage(ValidationError, 'ورّدت فلوس بعدها'):
+            van.rep_cancel(self.rep, self.rep_user, first, 'غلط')
+        later = van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 1}])
+        van.rep_cancel(self.rep, self.rep_user, later, 'غلط')                              # no hand-over since
+        later.refresh_from_db()
+        self.assertEqual(later.status, 'CANCELLED')
         assertInventoryMatchesLedger(self)

@@ -13,6 +13,6 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='systemsetting',
             name='einvoice_rep_shortage',
-            field=models.BooleanField(default=True, help_text='لو مقفول: فواتير عجز المناديب مش بتتبعت للضرايب (لا تلقائي ولا يدوي) وبتظهر «مستثناة».', verbose_name='فواتير «عجز مبيعات» (عجز المناديب) تتبعت للفاتورة الإلكترونية'),
+            field=models.BooleanField(default=False, help_text='فواتير العجز بتتعمل من غير ضريبة. لو اتفعّلت الضريبة عليها، فعّل الإرسال.', verbose_name='فواتير «عجز مبيعات» (عجز المناديب) تتبعت للفاتورة الإلكترونية'),
         ),
     ]

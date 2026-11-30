@@ -670,7 +670,7 @@ class RepSellScreenTests(TestCase):
         main = make_treasury(self.w.branch, 'خزنة رئيسية')
         van.post_handover(self.rep, '57', self.w.admin, treasury=main)                 # money already handed over
         self.assertContains(self.client.post(url, {'action': 'cancel', 'reason': 'العميل رجع في كلامه'}, follow=True),
-                            'ورّدت الفلوس')
+                            'ورّدت فلوس بعدها')
         main2 = make_treasury(self.w.branch, 'خزنة 2')
         sale2 = Invoice.objects.get(pk=self.post(cart=[{'product_id': self.w.product.id, 'qty': '2'}], partner_id=cust.id,
                                                  payment='CREDIT').json()['invoice_id'])
