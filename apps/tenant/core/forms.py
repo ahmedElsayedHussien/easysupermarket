@@ -213,8 +213,10 @@ class BranchForm(forms.ModelForm):
         fields = ['name', 'code', 'address', 'phone', 'is_active',
                   'default_pos_treasury', 'default_pos_bank_account',
                   'default_pos_instapay_account', 'default_pos_ewallet',
-                  'eta_branch_code', 'eta_governate', 'eta_region_city', 'eta_street', 'eta_building_number']
+                  'eta_branch_code', 'eta_governate', 'eta_region_city', 'eta_street', 'eta_building_number',
+                  'damaged_warehouse']
         widgets = {
+            'damaged_warehouse': forms.Select(attrs=_SELECT),
             'name': forms.TextInput(attrs={'class': 'form-control'}),
             'code': forms.TextInput(attrs={'class': 'form-control'}),
             'address': forms.Textarea(attrs={'class': 'form-control', 'rows': 2}),
@@ -244,6 +246,11 @@ class BranchForm(forms.ModelForm):
             treasury.help_text = 'احفظ الفرع أولاً ثم أضف خزينته'
         for name in self.POS_FIELDS[1:]:
             self.fields[name].help_text = 'اتركه فارغاً لاستخدام الافتراضي العام من إعدادات النظام.'
+        from apps.tenant.inventory.models import damaged_warehouses_of
+        dmg = self.fields['damaged_warehouse']
+        dmg.queryset = damaged_warehouses_of(self.instance.pk) if self.instance.pk else dmg.queryset.none()
+        dmg.help_text = ('المرتجع التالف (من نقطة البيع والفواتير) بيروح له. فاضي: لو الفرع فيه مخزن توالف واحد بس '
+                         'بيتستخدم، ولو أكتر لازم تحدده هنا.')
 
     @property
     def general_fields(self):

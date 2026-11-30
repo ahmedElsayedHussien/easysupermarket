@@ -11,7 +11,7 @@ from apps.tenant.core.tests.factories import (assertInventoryMatchesLedger, buil
 from apps.tenant.invoicing.models import Invoice
 
 
-class PosDamagedReturnTests(TestCase):
+class _ReturnBase(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.w = build_world()
@@ -31,6 +31,9 @@ class PosDamagedReturnTests(TestCase):
 
     def stock(self, product, warehouse):
         return product.get_stock(warehouse)
+
+
+class PosDamagedReturnTests(_ReturnBase):
 
     def test_sound_back_to_sell_damaged_to_the_branch_damaged_warehouse(self):
         dmg = make_warehouse(self.w.branch, 'توالف الفرع', is_damaged=True)
@@ -70,3 +73,30 @@ class PosDamagedReturnTests(TestCase):
         r = self.client.get(reverse('invoicing:invoice_detail', args=[self.sale.id]))
         self.assertContains(r, 'return-condition')
         self.assertContains(r, 'تالف — لمخزن التوالف')
+
+
+class BranchDefaultDamagedWarehouseTests(_ReturnBase):
+    """Several damaged warehouses in a branch: the default (Branch.damaged_warehouse) decides — never the oldest."""
+
+    def test_two_damaged_warehouses_need_a_default(self):
+        first = make_warehouse(self.w.branch, 'توالف 1', is_damaged=True)
+        second = make_warehouse(self.w.branch, 'توالف 2', is_damaged=True)
+        line = {'line_id': self.lines[self.w.product2.id].id, 'quantity': 2, 'condition': 'DAMAGED'}
+        data = self.give_back([line])
+        self.assertEqual(data.get('status'), 'error')
+        self.assertIn('حدد مخزن التوالف الافتراضي للفرع', data['message'])
+        self.assertFalse(Invoice.objects.filter(invoice_type=Invoice.RETURN_SALE).exists())
+        self.w.branch.damaged_warehouse = second
+        self.w.branch.save(update_fields=['damaged_warehouse'])
+        self.assertEqual(self.give_back([line]).get('status'), 'success')
+        self.assertEqual((self.w.product2.get_stock(second), self.w.product2.get_stock(first)), (D('2'), D('0')))
+        assertInventoryMatchesLedger(self)
+
+    def test_the_branch_screen_offers_only_its_damaged_warehouses(self):
+        from apps.tenant.core.forms import BranchForm
+        own = make_warehouse(self.w.branch, 'توالف الفرع', is_damaged=True)
+        from apps.tenant.core.tests.factories import make_branch
+        other_branch = make_branch('فرع تاني')
+        make_warehouse(other_branch, 'توالف فرع تاني', is_damaged=True)
+        choices = list(BranchForm(instance=self.w.branch).fields['damaged_warehouse'].queryset)
+        self.assertEqual(choices, [own])                     # not the sound one, not another branch's

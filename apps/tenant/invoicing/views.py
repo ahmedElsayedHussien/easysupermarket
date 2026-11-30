@@ -1973,8 +1973,13 @@ def process_invoice_return(request, invoice_id):
                 return JsonResponse({'status': 'error', 'message': 'الأصناف بالسيريال مالهاش «تالف» هنا.'})
             rep = original_invoice.sales_rep
             on_van = rep is not None and rep.van_warehouse_id == original_invoice.warehouse_id
+            from django.core.exceptions import ValidationError
             from apps.tenant.inventory.models import branch_damaged_warehouse
-            if not on_van and branch_damaged_warehouse(original_invoice.branch_id) is None:
+            try:
+                target = None if on_van else branch_damaged_warehouse(original_invoice.branch_id)
+            except ValidationError as e:
+                return JsonResponse({'status': 'error', 'message': ' '.join(e.messages)})
+            if not on_van and target is None:
                 return JsonResponse({'status': 'error', 'message':
                     f'الفرع "{original_invoice.branch}" مالوش مخزن توالف — المرتجع التالف مش هيدخل المخزن العادي. '
                     'اعمل مخزن للفرع وعلّمه «مخزن توالف» من شاشة المخازن، أو رجّعه «سليم».'})

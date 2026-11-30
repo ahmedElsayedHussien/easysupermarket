@@ -97,6 +97,10 @@ class Branch(models.Model):
                                                      related_name='default_instapay_for_branch_pos', verbose_name=_('حساب إنستاباي الافتراضي بالفرع'))
     default_pos_ewallet = models.ForeignKey('accounting.EWallet', on_delete=models.SET_NULL, null=True, blank=True,
                                             related_name='default_for_branch_pos', verbose_name=_('المحفظة الافتراضية بالفرع'))
+    # where damaged customer returns of this branch go (a damaged-goods warehouse of the branch). Empty: the only
+    # damaged warehouse of the branch, if there is exactly one; with several, a damaged return is refused.
+    damaged_warehouse = models.ForeignKey('inventory.Warehouse', on_delete=models.SET_NULL, null=True, blank=True,
+                                          related_name='+', verbose_name=_('مخزن التوالف الافتراضي للفرع'))
 
     # The branch as registered at the Tax Authority (e-invoice issuer). Empty = the main settings.
     eta_branch_code = models.CharField(max_length=20, blank=True, default='', verbose_name=_('كود الفرع لدى الضرائب'),

@@ -22,12 +22,28 @@ from apps.tenant.core.money import unit
 # Warehouse
 # ---------------------------------------------------------------------------
 
-def branch_damaged_warehouse(branch_id):
-    """The branch's damaged-goods warehouse (is_damaged, active, not a rep's «توالف العربية»), or None."""
+def damaged_warehouses_of(branch_id):
+    """The branch's damaged-goods warehouses (is_damaged, active) — never a rep's «توالف العربية»."""
     from apps.tenant.invoicing.models import SalesRep
     van_stores = SalesRep.objects.exclude(van_damaged_warehouse=None).values('van_damaged_warehouse')
-    return (Warehouse.objects.filter(branch_id=branch_id, is_damaged=True, is_active=True)
-            .exclude(pk__in=van_stores).order_by('pk').first())
+    return Warehouse.objects.filter(branch_id=branch_id, is_damaged=True, is_active=True).exclude(pk__in=van_stores)
+
+
+def branch_damaged_warehouse(branch_id):
+    """Where a damaged return of the branch goes: Branch.damaged_warehouse; else the branch's only damaged
+    warehouse; None when it has none. Several and no default -> refused (never picked automatically)."""
+    from django.core.exceptions import ValidationError
+    from apps.tenant.core.models import Branch
+    candidates = damaged_warehouses_of(branch_id)
+    chosen = Branch.objects.filter(pk=branch_id).values_list('damaged_warehouse_id', flat=True).first()
+    if chosen:
+        hit = candidates.filter(pk=chosen).first()
+        if hit is not None:
+            return hit
+    found = list(candidates.order_by('pk')[:2])
+    if len(found) > 1:
+        raise ValidationError('الفرع فيه أكتر من مخزن توالف — حدد مخزن التوالف الافتراضي للفرع من شاشة الفرع.')
+    return found[0] if found else None
 
 
 class Warehouse(models.Model):
