@@ -1965,6 +1965,20 @@ def process_invoice_return(request, invoice_id):
                 return JsonResponse({'status': 'error', 'message':
                     'الخزينة المختارة لا تتبع الفرع الحالي. اختر خزينة من خزائن الفرع لصرف النقدية.'})
 
+        damaged_items = [it for it in items if it.get('condition') == 'DAMAGED']
+        if damaged_items:
+            if return_type != Invoice.RETURN_SALE:
+                return JsonResponse({'status': 'error', 'message': '«تالف» للمرتجع من فاتورة بيع بس.'})
+            if any(it.get('serial_id') for it in damaged_items):
+                return JsonResponse({'status': 'error', 'message': 'الأصناف بالسيريال مالهاش «تالف» هنا.'})
+            rep = original_invoice.sales_rep
+            on_van = rep is not None and rep.van_warehouse_id == original_invoice.warehouse_id
+            from apps.tenant.inventory.models import branch_damaged_warehouse
+            if not on_van and branch_damaged_warehouse(original_invoice.branch_id) is None:
+                return JsonResponse({'status': 'error', 'message':
+                    f'الفرع "{original_invoice.branch}" مالوش مخزن توالف — المرتجع التالف مش هيدخل المخزن العادي. '
+                    'اعمل مخزن للفرع وعلّمه «مخزن توالف» من شاشة المخازن، أو رجّعه «سليم».'})
+
         with transaction.atomic():
             # Lock the original invoice so concurrent returns against it are serialized
             original_invoice = Invoice.objects.select_for_update(of=('self',)).get(id=original_invoice.id)
@@ -2026,6 +2040,9 @@ def process_invoice_return(request, invoice_id):
                     uom=original_line.uom,
                     tax_rate=original_line.tax_rate,
                     wht_rate=original_line.wht_rate,
+                    # SOUND goes back to be sold; DAMAGED to the damaged-goods warehouse (invoice_service)
+                    return_condition=(InvoiceLine.DAMAGED if item.get('condition') == 'DAMAGED'
+                                      and return_type == Invoice.RETURN_SALE else InvoiceLine.SOUND),
                 )
             
             # Recalculate Totals

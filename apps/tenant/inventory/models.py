@@ -22,6 +22,14 @@ from apps.tenant.core.money import unit
 # Warehouse
 # ---------------------------------------------------------------------------
 
+def branch_damaged_warehouse(branch_id):
+    """The branch's damaged-goods warehouse (is_damaged, active, not a rep's «توالف العربية»), or None."""
+    from apps.tenant.invoicing.models import SalesRep
+    van_stores = SalesRep.objects.exclude(van_damaged_warehouse=None).values('van_damaged_warehouse')
+    return (Warehouse.objects.filter(branch_id=branch_id, is_damaged=True, is_active=True)
+            .exclude(pk__in=van_stores).order_by('pk').first())
+
+
 class Warehouse(models.Model):
     """
     A physical storage location within a Branch.

@@ -406,10 +406,19 @@ def _process_purchase_invoice(invoice, lines):
         stock_warehouse = invoice.warehouse
         damaged_return = is_return_sale and getattr(line, 'return_condition', 'SOUND') == 'DAMAGED'
         if damaged_return:
+            # a rep's return on his van -> his «توالف العربية»; any other return -> the branch's damaged-goods
+            # warehouse. Never silently back into the sellable warehouse.
             rep = getattr(invoice, 'sales_rep', None)
-            if rep is None or not rep.van_damaged_warehouse_id:
-                raise ValidationError(f'سطر "{line.product.name}" مرتجع تالف ومفيش «توالف عربية» يدخل فيها.')
-            stock_warehouse = rep.van_damaged_warehouse
+            if rep is not None and rep.van_warehouse_id and rep.van_warehouse_id == invoice.warehouse_id:
+                if not rep.van_damaged_warehouse_id:
+                    raise ValidationError(f'سطر "{line.product.name}" مرتجع تالف ومفيش «توالف عربية» يدخل فيها.')
+                stock_warehouse = rep.van_damaged_warehouse
+            else:
+                from apps.tenant.inventory.models import branch_damaged_warehouse
+                stock_warehouse = branch_damaged_warehouse(invoice.branch_id)
+                if stock_warehouse is None:
+                    raise ValidationError(f'سطر "{line.product.name}" مرتجع تالف والفرع مالوش مخزن توالف — '
+                                          'اعمل مخزن للفرع وعلّمه «مخزن توالف» الأول.')
         add_inventory_batch(
             product=line.product,
             warehouse=stock_warehouse,
