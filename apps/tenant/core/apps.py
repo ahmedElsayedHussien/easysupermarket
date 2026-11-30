@@ -14,3 +14,6 @@ class CoreConfig(AppConfig):
         # سجل التعديلات (apps.tenant.core.audit)
         from apps.tenant.core.audit import connect as connect_audit
         connect_audit()
+        # the machine's clock vs Cairo time: a log warning only (never stops startup, no database)
+        from apps.tenant.core.clock_check import check_machine_clock
+        check_machine_clock()
