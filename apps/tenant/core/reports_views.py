@@ -1527,7 +1527,7 @@ class ProductExpiryReportView(CsvExportMixin, CustomPermissionRequiredMixin, Lis
         return ['الباركود', 'اسم الصنف', 'تاريخ الصلاحية', 'المخزن', 'الكمية المتبقية', 'الحالة']
 
     def get_csv_row(self, obj):
-        today = timezone.now().date()
+        today = timezone.localdate()
         status = "منتهي" if obj.expiry_date and obj.expiry_date <= today else "قارب على الانتهاء"
         return [
             obj.product.barcode or '-',
@@ -1553,7 +1553,7 @@ class ProductExpiryReportView(CsvExportMixin, CustomPermissionRequiredMixin, Lis
         except ValueError:
             days_int = 30
             
-        target_date = timezone.now().date() + timedelta(days=days_int)
+        target_date = timezone.localdate() + timedelta(days=days_int)
         qs = qs.filter(expiry_date__lte=target_date).order_by('expiry_date')
 
         search_query = self.request.GET.get('search_query')
@@ -1567,7 +1567,7 @@ class ProductExpiryReportView(CsvExportMixin, CustomPermissionRequiredMixin, Lis
         context['title'] = 'تقرير صلاحيات المنتجات'
         context['search_query'] = self.request.GET.get('search_query', '')
         context['days'] = self.request.GET.get('days', '30')
-        context['today'] = timezone.now().date()
+        context['today'] = timezone.localdate()
         return context
 
 class InventoryValuationReportView(CsvExportMixin, CustomPermissionRequiredMixin, ListView):
@@ -1899,7 +1899,7 @@ class SlowMovingReportView(CsvExportMixin, CustomPermissionRequiredMixin, ListVi
     def get_csv_row(self, obj):
         from django.utils import timezone
         if obj.last_sale:
-            days = (timezone.now().date() - obj.last_sale.date()).days
+            days = (timezone.localdate() - obj.last_sale.date()).days
             last_sale_str = obj.last_sale.strftime('%Y-%m-%d')
         else:
             days = 'لم يُباع أبداً'
@@ -1925,7 +1925,7 @@ class SlowMovingReportView(CsvExportMixin, CustomPermissionRequiredMixin, ListVi
         except (TypeError, ValueError):
             days_inactive = 30
         days_inactive = max(0, min(days_inactive, 3650))
-        threshold_date = timezone.now().date() - datetime.timedelta(days=days_inactive)
+        threshold_date = timezone.localdate() - datetime.timedelta(days=days_inactive)
 
         # Current stock subquery
         stock_subquery = filter_by_branch(InventoryBatch.objects.filter(
@@ -1964,7 +1964,7 @@ class SlowMovingReportView(CsvExportMixin, CustomPermissionRequiredMixin, ListVi
         context['days'] = self.request.GET.get('days', '30')
         
         from django.utils import timezone
-        today = timezone.now().date()
+        today = timezone.localdate()
         for p in context['products']:
             if p.last_sale:
                 p.days_inactive = (today - p.last_sale.date()).days
@@ -2020,7 +2020,7 @@ class IncomeStatementReportView(BranchRestrictedDenyMixin, CustomPermissionRequi
         date_from = _date_param(self.request, 'date_from')
         date_to = _date_param(self.request, 'date_to')
         
-        today = timezone.now().date()
+        today = timezone.localdate()
         if date_from:
             try:
                 date_from_obj = datetime.datetime.strptime(date_from, '%Y-%m-%d').date()
@@ -2159,7 +2159,7 @@ class IncomeStatementDetailView(BranchRestrictedDenyMixin, CustomPermissionRequi
         date_from = _date_param(self.request, 'date_from')
         date_to = _date_param(self.request, 'date_to')
 
-        today = timezone.now().date()
+        today = timezone.localdate()
         if not date_from:
             date_from_obj = today.replace(day=1)
             date_from = date_from_obj.strftime('%Y-%m-%d')
@@ -2392,7 +2392,7 @@ class ExpenseReportView(BranchRestrictedDenyMixin, CustomPermissionRequiredMixin
         date_from = _date_param(self.request, 'date_from')
         date_to = _date_param(self.request, 'date_to')
         
-        today = timezone.now().date()
+        today = timezone.localdate()
         if not date_from:
             date_from_obj = today.replace(day=1)
             date_from = date_from_obj.strftime('%Y-%m-%d')
@@ -2527,7 +2527,7 @@ class TreasuryStatementReportView(CustomPermissionRequiredMixin, TemplateView):
         date_from = _date_param(self.request, 'date_from')
         date_to = _date_param(self.request, 'date_to')
         
-        today = timezone.now().date()
+        today = timezone.localdate()
         if not date_from:
             date_from_obj = today.replace(day=1)
             date_from = date_from_obj.strftime('%Y-%m-%d')
@@ -2747,7 +2747,7 @@ class CashVouchersReportView(CustomPermissionRequiredMixin, TemplateView):
         payment_method = self.request.GET.get('payment_method')
         account_filter = self.request.GET.get('account')
 
-        today = timezone.now().date()
+        today = timezone.localdate()
         if not date_from:
             date_from_obj = today.replace(day=1)
             date_from = date_from_obj.strftime('%Y-%m-%d')
@@ -2852,7 +2852,7 @@ class InternalTransfersReportView(CustomPermissionRequiredMixin, TemplateView):
         date_to = _date_param(self.request, 'date_to')
         status = self.request.GET.get('status')
 
-        today = timezone.now().date()
+        today = timezone.localdate()
         if not date_from:
             date_from_obj = today.replace(day=1)
             date_from = date_from_obj.strftime('%Y-%m-%d')
@@ -3028,7 +3028,7 @@ class ShiftReportView(CustomPermissionRequiredMixin, TemplateView):
         if selected_user_id and not str(selected_user_id).isdigit():
             selected_user_id = ''
 
-        today = timezone.now().date()
+        today = timezone.localdate()
         date_to_obj = self._parse_date(self.request.GET.get('date_to'), 'تاريخ النهاية') or today
         date_from_obj = self._parse_date(self.request.GET.get('date_from'), 'تاريخ البداية')             or (date_to_obj - datetime.timedelta(days=self.DEFAULT_RANGE_DAYS))
         if date_from_obj > date_to_obj:
@@ -4351,7 +4351,7 @@ class CashFlowReportView(BranchRestrictedDenyMixin, CustomPermissionRequiredMixi
         import datetime
         from apps.tenant.accounting.cash_flow import cash_flow
         context = super().get_context_data(**kwargs)
-        today = timezone.now().date()
+        today = timezone.localdate()
         date_from = _date_param(self.request, 'date_from') or today.replace(day=1)
         date_to = _date_param(self.request, 'date_to') or today
         if isinstance(date_from, str):

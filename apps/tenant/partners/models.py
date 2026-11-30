@@ -276,7 +276,7 @@ class Partner(models.Model):
         equity_acc = (_get_system_account('3999') or _get_system_account('3100')) if wanted else None
         if wanted and not equity_acc:
             return
-        op_date = self.opening_balance_date or (self.created_at.date() if self.created_at else timezone.now().date())
+        op_date = self.opening_balance_date or (self.created_at.date() if self.created_at else timezone.localdate())
         if self.opening_balance_type == self.OPENING_DEBIT:
             lines = [(partner_acc, amt, Decimal('0'), f"رصيد افتتاحي مدين - {self.name}"),
                      (equity_acc, Decimal('0'), amt, f"تسوية رصيد افتتاحي - {self.name}")]

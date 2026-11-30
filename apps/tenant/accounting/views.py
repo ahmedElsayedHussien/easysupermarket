@@ -2966,7 +2966,7 @@ class LoanListView(CustomPermissionRequiredMixin, ListView):
         total_remaining_principal = max(loans_agg['active_principal'] - paid_agg['active_paid_principal'], Decimal('0.00'))
 
         # الأقساط المتأخرة
-        today = timezone.now().date()
+        today = timezone.localdate()
         total_overdue = LoanInstallment.objects.filter(
             loan__status=Loan.LoanStatus.ACTIVE,
             is_paid=False,

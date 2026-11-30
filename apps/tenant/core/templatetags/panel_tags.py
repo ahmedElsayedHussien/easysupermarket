@@ -48,7 +48,7 @@ def render_right_panel(context):
         
     elif app_name == 'invoicing':
         template_name = 'panels/invoicing_panel.html'
-        today = timezone.now().date()
+        today = timezone.localdate()
         from django.db.models import Count, Q
         # count, revenue and the cash / card split in ONE query
         today_stats = Invoice.objects.filter(date=today, invoice_type=Invoice.SALE).aggregate(
@@ -68,7 +68,7 @@ def render_right_panel(context):
         template_name = 'panels/default_panel.html'
         User = get_user_model()
         new_context['active_users'] = User.objects.filter(is_active=True).count()
-        today = timezone.now().date()
+        today = timezone.localdate()
         new_context['today_invoices'] = Invoice.objects.filter(date=today, invoice_type=Invoice.SALE).count()
         new_context['low_stock_count'] = Product.objects.filter(min_stock_level__gte=1).count()
 

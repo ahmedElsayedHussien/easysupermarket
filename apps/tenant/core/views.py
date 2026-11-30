@@ -188,7 +188,7 @@ def admin_dashboard(request):
     from apps.tenant.inventory.models import InventoryBatch, Product
     from django.contrib.auth.models import User
 
-    today = timezone.now().date()
+    today = timezone.localdate()
     branches = Branch.objects.filter(is_active=True)
 
     # --- Sales and Profit for the last 7 days (for chart) ---

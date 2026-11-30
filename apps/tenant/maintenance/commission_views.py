@@ -86,7 +86,7 @@ def commission_report(request):
     try:
         target_date = datetime.date.fromisoformat(date_str)
     except (ValueError, TypeError):
-        target_date = timezone.now().date()
+        target_date = timezone.localdate()
 
     branch = get_branch_scope(request)
     report, start_date, end_date = calculate_commissions(period, target_date, branch=branch)

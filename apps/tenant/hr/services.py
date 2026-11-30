@@ -51,7 +51,7 @@ def post_payroll(payroll):
     if payroll.net_salary > 0:
         lines.append((accrued_salaries_acc, 0, payroll.net_salary, f"استحقاق راتب لشهر {month}"))
     from apps.tenant.accounting.posting import post_entry
-    entry = post_entry(date=timezone.now().date(), reference=_next_reference('PR-'),
+    entry = post_entry(date=timezone.localdate(), reference=_next_reference('PR-'),
                        description=f"استحقاق راتب {display_username(payroll.employee.user)} لشهر {month}",
                        lines=lines, source=payroll)
 

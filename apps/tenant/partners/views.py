@@ -97,7 +97,7 @@ def partner_create(request):
     from django.utils import timezone
     import datetime
 
-    today_date = timezone.now().date().strftime('%Y-%m-%d')
+    today_date = timezone.localdate().strftime('%Y-%m-%d')
     sectors = CustomerSector.objects.filter(is_active=True).order_by('name')
 
     if request.method == 'POST':
@@ -134,9 +134,9 @@ def partner_create(request):
             try:
                 op_date = datetime.datetime.strptime(opening_balance_date_str, '%Y-%m-%d').date()
             except ValueError:
-                op_date = timezone.now().date()
+                op_date = timezone.localdate()
         elif op_balance > 0:
-            op_date = timezone.now().date()
+            op_date = timezone.localdate()
 
         taxes = _tax_fields(request)
         if taxes is None:
@@ -185,7 +185,7 @@ def partner_edit(request, pk):
     import datetime
 
     partner = get_object_or_404(Partner, pk=pk)
-    today_date = timezone.now().date().strftime('%Y-%m-%d')
+    today_date = timezone.localdate().strftime('%Y-%m-%d')
     sectors = CustomerSector.objects.filter(Q(is_active=True) | Q(id=partner.sector_id if partner.sector_id else 0)).order_by('name')
 
     if request.method == 'POST':
@@ -211,9 +211,9 @@ def partner_edit(request, pk):
             try:
                 op_date = datetime.datetime.strptime(opening_balance_date_str, '%Y-%m-%d').date()
             except ValueError:
-                op_date = timezone.now().date()
+                op_date = timezone.localdate()
         elif op_balance > 0:
-            op_date = partner.opening_balance_date or timezone.now().date()
+            op_date = partner.opening_balance_date or timezone.localdate()
 
         partner.name = request.POST.get('name')
         partner.phone = request.POST.get('phone')

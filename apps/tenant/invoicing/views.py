@@ -623,7 +623,7 @@ def purchase_invoice_view(request):
                     partner=supplier,
                     warehouse=warehouse,
                     branch=branch,
-                    date=timezone.now().date(),
+                    date=timezone.localdate(),
                     payment_type=payment_type,
                     treasury_id=treasury_id,
                     bank_account_id=bank_account_id,
@@ -1517,7 +1517,7 @@ def complete_sale(request):
                     branch=branch,
                     warehouse=warehouse,
                     partner=partner,
-                    date=timezone.now().date(),
+                    date=timezone.localdate(),
                     payment_type=payment_type,
                     treasury_id=treasury_id if treasury_id else None,
                     ewallet_id=ewallet_id if ewallet_id else None,
@@ -2189,7 +2189,7 @@ def sales_return_no_invoice(request):
                     invoice_type=Invoice.RETURN_SALE, partner=partner, branch=branch, warehouse=warehouse,
                     treasury=treasury if payment_type == Invoice.CASH else None,
                     bank_account=bank_account, ewallet=ewallet, payment_type=payment_type,
-                    status=Invoice.DRAFT, cashier=request.user, date=timezone.now().date(),
+                    status=Invoice.DRAFT, cashier=request.user, date=timezone.localdate(),
                     notes=(request.POST.get('notes', '') + ' — مرتجع بدون فاتورة (رصيد أول المدة)').strip(' —'),
                 )
                 lines = 0
@@ -2468,7 +2468,7 @@ def quotation_create(request):
         form = QuotationForm(initial={
             'branch': initial_branch,
             'warehouse': initial_warehouse,
-            'date': timezone.now().date(),
+            'date': timezone.localdate(),
         })
         formset = QuotationLineFormSet()
 

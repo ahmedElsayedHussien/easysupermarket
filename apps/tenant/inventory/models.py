@@ -499,7 +499,7 @@ class InventoryBatch(models.Model):
     def fifo_age_days(self):
         """Returns how many days old this batch is."""
         from django.utils import timezone
-        now = timezone.now().date()
+        now = timezone.localdate()
         return (now - self.created_at.date()).days
 
     @property
