@@ -9,7 +9,9 @@ def create_van_damaged_warehouses(apps, schema_editor):
     for rep in SalesRep.objects.filter(van_warehouse__isnull=False, van_damaged_warehouse__isnull=True).select_related(
             'van_warehouse', 'employee__user'):
         user = rep.employee.user if rep.employee_id else None
-        name = ((user.get_full_name() or user.username) if user else '') or f'#{rep.pk}'
+        # historical models have no methods (no get_full_name): build the name from the fields
+        full = f'{user.first_name} {user.last_name}'.strip() if user else ''
+        name = (full or (user.username if user else '')) or f'#{rep.pk}'
         if '__' in name:
             name = name.split('__', 1)[1]          # the internal tenant prefix is never shown
         code, n = f'VDMG-{rep.pk}', 1

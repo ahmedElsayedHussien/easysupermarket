@@ -8,6 +8,9 @@ def auto_populate_chart_of_accounts(sender, **kwargs):
     whenever migrations are applied, so no new installation or machine
     is ever left with an empty chart of accounts.
     """
+    from django.db import connection
+    if getattr(connection, 'schema_name', None) == 'public':
+        return                      # the chart of accounts lives in each tenant schema, never in public
     try:
         from apps.tenant.core.management.commands.setup_chart_of_accounts import setup_chart_of_accounts_data
         setup_chart_of_accounts_data()

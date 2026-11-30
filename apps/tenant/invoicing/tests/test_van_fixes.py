@@ -308,10 +308,18 @@ class VanDamagedWarehouseTests(VanBase):
         van.ensure_rep_setup(rep, create_van=True)
         SalesRep.objects.filter(pk=rep.pk).update(van_damaged_warehouse=None)     # as before the migration
         mig = importlib.import_module('apps.tenant.invoicing.migrations.0038_rep_van_damaged_warehouse')
-        mig.create_van_damaged_warehouses(apps, None)
+        # with the HISTORICAL models, as migrate runs it (they have no methods: no get_full_name)
+        from django.db import connection
+        from django.db.migrations.executor import MigrationExecutor
+        historical = MigrationExecutor(connection).loader.project_state(
+            ('invoicing', '0038_rep_van_damaged_warehouse')).apps
+        other.first_name, other.last_name = 'سعيد', 'علي'
+        other.save()
+        mig.create_van_damaged_warehouses(historical, None)
         rep.refresh_from_db()
         self.assertTrue(rep.van_damaged_warehouse.is_damaged)
         self.assertNotIn('__', rep.van_damaged_warehouse.name)
+        self.assertEqual(rep.van_damaged_warehouse.name, 'توالف عربية سعيد علي')
 
 
 class DamagedCustomerReturnTests(VanBase):
