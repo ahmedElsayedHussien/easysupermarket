@@ -1189,10 +1189,34 @@ class SalesRep(models.Model):
         verbose_name_plural = 'مناديب المبيعات'
         permissions = [('use_rep_app', 'واجهة المندوب على الموبايل (بيع، تحصيل، طلب تحميل وتفريغ)'),
                        ('set_rep_credit_limit', 'تحديد حد الآجل للمناديب'),
-                       ('view_rep_aging', 'تقرير أعمار ديون المناديب')]
+                       ('view_rep_aging', 'تقرير أعمار ديون المناديب'),
+                       ('manage_rep_routes', 'تخصيص العملاء للمناديب وخطوط السير')]
 
     def __str__(self):
         return self.employee.user.get_full_name() or self.employee.user.username
+
+
+class RouteStop(models.Model):
+    """خط السير: the customer the rep visits on a weekday, in ``sequence`` order. Weekdays in the Egyptian order
+    (0 = السبت … 6 = الجمعة; route_services.route_weekday converts a date). The customer is the rep's
+    (partner.sales_rep) and active — route_services keeps it so."""
+    SATURDAY, SUNDAY, MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY = range(7)
+    WEEKDAY_CHOICES = [(0, 'السبت'), (1, 'الأحد'), (2, 'الاتنين'), (3, 'التلات'), (4, 'الأربع'), (5, 'الخميس'),
+                       (6, 'الجمعة')]
+    rep = models.ForeignKey(SalesRep, on_delete=models.CASCADE, related_name='route_stops', verbose_name='المندوب')
+    partner = models.ForeignKey('partners.Partner', on_delete=models.CASCADE, related_name='route_stops',
+                                verbose_name='العميل')
+    weekday = models.PositiveSmallIntegerField(choices=WEEKDAY_CHOICES, verbose_name='اليوم')
+    sequence = models.PositiveIntegerField(default=0, verbose_name='الترتيب')
+
+    class Meta:
+        verbose_name = 'زيارة في خط السير'
+        verbose_name_plural = 'خطوط السير'
+        ordering = ['rep', 'weekday', 'sequence', 'id']
+        constraints = [models.UniqueConstraint(fields=['rep', 'weekday', 'partner'], name='uniq_route_stop')]
+
+    def __str__(self):
+        return f'{self.rep} — {self.get_weekday_display()} — {self.partner}'
 
 
 class RepCommission(models.Model):

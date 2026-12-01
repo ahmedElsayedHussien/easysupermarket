@@ -3,6 +3,7 @@ from . import views
 from . import po_views
 from . import rep_views
 from . import rep_app, van_views
+from . import route_views
 
 app_name = 'invoicing'
 urlpatterns = [
@@ -16,6 +17,8 @@ urlpatterns = [
     path('sales-reps/', rep_views.rep_list, name='rep_list'),
     path('sales-reps/<int:pk>/', rep_views.rep_detail, name='rep_detail'),
     path('sales-reps/aging/', rep_views.rep_aging, name='rep_aging'),
+    path('sales-reps/customers/', route_views.customer_assignment, name='rep_customer_assignment'),
+    path('sales-reps/<int:pk>/route/', route_views.rep_route, name='rep_route'),
     path('loading-orders/', van_views.loading_list, name='loading_list'),
     path('loading-orders/<int:pk>/', van_views.loading_detail, name='loading_detail'),
     path('loading-orders/<int:pk>/print/', van_views.loading_print, name='loading_print'),

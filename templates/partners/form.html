@@ -53,6 +53,17 @@
                 </div>
             </div>
 
+            {% if can_assign_rep %}
+            <div class="form-group mb-3" id="salesRepContainer">
+                <label class="form-label" style="font-weight: 600;">🚚 المندوب المسؤول</label>
+                <select name="sales_rep" class="form-select form-control">
+                    <option value="">— من غير مندوب —</option>
+                    {% for r in sales_reps %}<option value="{{ r.id }}" {% if partner.sales_rep_id == r.id %}selected{% endif %}>{{ r }}</option>{% endfor %}
+                </select>
+                <div style="font-size: 0.78rem; color: var(--text-muted); margin-top: 0.35rem;">للعملاء بس. لما يتغير، زيارات العميل في خط السير بتتنقل للمندوب الجديد.</div>
+            </div>
+            {% endif %}
+
             <!-- Basic Info -->
             <div class="form-group mb-3">
                 <label class="form-label" style="font-weight: 600;">الاسم <span class="text-danger">*</span></label>

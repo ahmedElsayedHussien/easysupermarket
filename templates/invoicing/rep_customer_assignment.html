@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% load idempotency_tags %}
+{% block title %}{{ title }}{% endblock %}
+{% block extra_css %}{% include "invoicing/_van_css.html" %}{% endblock %}
+{% block content %}
+<div class="vn">
+    <div class="vn-panel">
+        <div class="vn-head"><h1>🗺️ تخصيص العملاء للمناديب</h1></div>
+        <p class="note">كل عميل ليه مندوب مسؤول واحد. لما المندوب يتغير، زيارات العميل في خط سير المندوب القديم بتتنقل لآخر نفس الأيام عند الجديد، والتغيير بيتسجل في سجل التعديلات. نقطة البيع والبيع من المحل مش متأثرين.</p>
+        <form method="get" class="frm" style="margin-top:.6rem;">
+            <label>المندوب الحالي<select name="rep"><option value="">الكل</option><option value="none" {% if rep_filter == 'none' %}selected{% endif %}>من غير مندوب</option>{% for r in reps %}<option value="{{ r.id }}" {% if rep_filter == r.id|stringformat:'d' %}selected{% endif %}>{{ r }}</option>{% endfor %}</select></label>
+            <label>المدينة / المنطقة<input name="city" list="cities" value="{{ city }}"><datalist id="cities">{% for c in cities %}<option value="{{ c }}">{% endfor %}</datalist></label>
+            <label>بحث<input name="q" value="{{ q }}" placeholder="اسم أو موبايل"></label>
+            <div class="actions"><button class="vn-btn">🔎 عرض</button>
+                <button class="vn-btn" name="suggest" value="1">💡 اقتراح التخصيص</button></div>
+        </form>
+    </div>
+
+    <form method="post" class="vn-panel" id="assignForm">
+        {% csrf_token %} {% idempotency_input %}
+        <h2>👥 العملاء ({{ total }}{% if total > page %} — أول {{ page }}{% endif %})</h2>
+        {% if rows %}
+        <table class="tbl">
+            <thead><tr><th><input type="checkbox" onclick="document.querySelectorAll('.pick').forEach(function(c){c.checked=this.checked}.bind(this))"></th><th>العميل</th><th>المدينة</th><th>المندوب المسؤول</th>{% if suggesting %}<th>الاقتراح (آخر 90 يوم)</th>{% endif %}</tr></thead>
+            <tbody>
+            {% for p in rows %}
+                <tr><td><input type="checkbox" class="pick" name="partner" value="{{ p.id }}"></td>
+                    <td>{{ p.name }}</td><td>{{ p.eta_region_city|default:"—" }}</td>
+                    <td>{{ p.sales_rep|default:"—" }}</td>
+                    {% if suggesting %}<td>{% if p.suggestion %}<label style="display:flex; gap:.3rem; align-items:center; justify-content:center;"><input type="checkbox" name="apply" value="{{ p.id }}:{{ p.suggestion.0.id }}"> {{ p.suggestion.0 }} <span class="sub">({{ p.suggestion.1|floatformat:"2g" }})</span></label>{% else %}—{% endif %}</td>{% endif %}</tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        <div class="frm" style="margin-top:.6rem;">
+            <label>خصّص المختارين لـ<select name="rep"><option value="">— اختار —</option><option value="none">من غير مندوب</option>{% for r in reps %}<option value="{{ r.id }}">{{ r }}</option>{% endfor %}</select></label>
+            <div class="actions"><button class="vn-btn primary" name="action" value="assign">✔ تخصيص</button>
+                {% if has_suggestions %}<button class="vn-btn" name="action" value="apply_suggestions">💡 طبّق الاقتراحات المختارة</button>{% endif %}</div>
+        </div>
+        {% else %}<p class="note">مفيش عملاء بالفلتر ده.</p>{% endif %}
+    </form>
+
+    <form method="post" class="vn-panel">
+        {% csrf_token %} {% idempotency_input %}
+        <h2>🔁 نقل كل عملاء مندوب لمندوب تاني</h2>
+        <div class="frm">
+            <label>من المندوب<select name="from_rep" required><option value="">— اختار —</option>{% for r in reps %}<option value="{{ r.id }}">{{ r }}</option>{% endfor %}</select></label>
+            <label>للمندوب<select name="to_rep" required><option value="">— اختار —</option>{% for r in reps %}<option value="{{ r.id }}">{{ r }}</option>{% endfor %}</select></label>
+            <div class="actions"><button class="vn-btn" name="action" value="move_all" onclick="return confirm('نقل كل العملاء وخطوط سيرهم؟');">🔁 نقل</button></div>
+        </div>
+    </form>
+</div>
+{% endblock %}

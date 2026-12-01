@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% load idempotency_tags %}
+{% block title %}{{ title }}{% endblock %}
+{% block extra_css %}{% include "invoicing/_van_css.html" %}
+<style>
+    .days { display:grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap:.7rem; }
+    .day h3 { margin:0 0 .4rem; font-size:1rem; }
+    .stop { display:flex; gap:.3rem; align-items:center; padding:.3rem 0; border-bottom:1px solid var(--border-default); font-size:.85rem; }
+    .stop .nm { flex:1; }
+    .stop form { display:inline; margin:0; }
+    .stop button, .stop input { font-size:.75rem; padding:.15rem .35rem; }
+    .pos { width:3rem; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="vn">
+    <div class="vn-panel">
+        <div class="vn-head"><h1>🗓️ خط سير {{ rep }}</h1>
+            <a class="vn-btn" href="{% url 'invoicing:rep_customer_assignment' %}?rep={{ rep.id }}" style="margin-inline-start:auto;">🗺️ عملاء المندوب</a></div>
+        <p class="note">كل يوم فيه عملاء المندوب اللي بيزورهم بالترتيب. العميل لازم يكون من عملاء المندوب (المندوب المسؤول) ونشط.</p>
+    </div>
+
+    <div class="days">
+        {% for d in days %}
+        <div class="vn-panel day" id="day{{ d.weekday }}">
+            <h3>{{ d.name }} <span class="sub">({{ d.stops|length }})</span></h3>
+            {% for s in d.stops %}
+            <div class="stop">
+                <span class="nm">{{ forloop.counter }}. {{ s.partner.name }}</span>
+                <form method="post">{% csrf_token %}{% idempotency_input %}<input type="hidden" name="stop" value="{{ s.id }}"><button name="action" value="up" title="لفوق">▲</button><button name="action" value="down" title="لتحت">▼</button></form>
+                <form method="post">{% csrf_token %}{% idempotency_input %}<input type="hidden" name="stop" value="{{ s.id }}"><input class="pos" type="number" name="position" min="1" value="{{ forloop.counter }}"><button name="action" value="position">↵</button></form>
+                <form method="post">{% csrf_token %}{% idempotency_input %}<input type="hidden" name="stop" value="{{ s.id }}"><button name="action" value="remove" title="شيل">✖</button></form>
+            </div>
+            {% empty %}<p class="note">مفيش زيارات.</p>{% endfor %}
+            <form method="post" style="margin-top:.4rem; display:flex; gap:.3rem;">{% csrf_token %}{% idempotency_input %}
+                <input type="hidden" name="weekday" value="{{ d.weekday }}">
+                <select name="partner" required style="flex:1;"><option value="">+ عميل</option>{% for c in customers %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select>
+                <button class="vn-btn" name="action" value="add">➕</button>
+            </form>
+        </div>
+        {% endfor %}
+    </div>
+
+    <form method="post" class="vn-panel">{% csrf_token %}{% idempotency_input %}
+        <h2>📋 نسخ يوم ليوم</h2>
+        <div class="frm">
+            <label>من<select name="from_weekday">{% for n, nm in weekdays %}<option value="{{ n }}">{{ nm }}</option>{% endfor %}</select></label>
+            <label>إلى<select name="to_weekday">{% for n, nm in weekdays %}<option value="{{ n }}">{{ nm }}</option>{% endfor %}</select></label>
+            <div class="actions"><button class="vn-btn" name="action" value="copy">📋 نسخ</button></div>
+        </div>
+    </form>
+
+    <div class="vn-panel" id="offRoute">
+        <h2>🚫 عملاء المندوب اللي مش في أي يوم</h2>
+        {% if off_route %}<ul>{% for c in off_route %}<li>{{ c.name }}</li>{% endfor %}</ul>{% else %}<p class="note">كل عملاءه في خط السير.</p>{% endif %}
+    </div>
+</div>
+{% endblock %}

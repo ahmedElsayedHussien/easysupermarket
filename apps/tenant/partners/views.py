@@ -89,6 +89,35 @@ def _identity_fields(request):
             'eta_building_number': g('eta_building_number', 50)}
 
 
+def _rep_field_context(request):
+    """«المندوب المسؤول» on the partner screen: shown to invoicing.manage_rep_routes only."""
+    if not request.user.has_perm('invoicing.manage_rep_routes'):
+        return {'can_assign_rep': False}
+    from apps.tenant.core.access import filter_by_branch
+    from apps.tenant.invoicing.models import SalesRep
+    reps = filter_by_branch(SalesRep.objects.filter(is_active=True).select_related('employee__user'), request,
+                            'employee__branch')
+    return {'can_assign_rep': True, 'sales_reps': reps}
+
+
+def _assign_rep_from_form(request, partner):
+    """Set the responsible rep posted on the partner screen (route_services.transfer_customers: the route stops
+    move and it is audited). Without the permission, or without the field, nothing changes."""
+    if 'sales_rep' not in request.POST or not request.user.has_perm('invoicing.manage_rep_routes'):
+        return
+    from django.core.exceptions import ValidationError
+    from apps.tenant.invoicing.models import SalesRep
+    from apps.tenant.invoicing.route_services import transfer_customers
+    rep_id = request.POST.get('sales_rep') or ''
+    rep = SalesRep.objects.filter(pk=rep_id).first() if rep_id else None
+    if (rep.pk if rep else None) == partner.sales_rep_id:
+        return
+    try:
+        transfer_customers([partner], rep, user=request.user)
+    except ValidationError as e:
+        messages.error(request, 'اتحفظ الشريك، بس المندوب المسؤول ما اتغيرش: ' + ' '.join(e.messages))
+
+
 @login_required
 @custom_permission_required('partners.add_partner', redirect_url='core:main_screen')
 def partner_create(request):
@@ -153,7 +182,7 @@ def partner_create(request):
         try:
             # the partner, its accounts and its opening entry in one transaction (Partner.save): a ledger error
             # (missing parent account, closed period…) is shown here, never a server error, nothing half-saved
-            Partner.objects.create(
+            created = Partner.objects.create(
                 name=name,
                 phone=phone,
                 mobile=mobile,
@@ -169,6 +198,7 @@ def partner_create(request):
         except (ValidationError, ValueError) as e:
             messages.error(request, 'لم يتم حفظ الشريك: ' + ' '.join(getattr(e, 'messages', None) or [str(e)]))
             return redirect(request.path)
+        _assign_rep_from_form(request, created)
         messages.success(request, 'تم إضافة الشريك وتسجيل رصيد أول مدة بنجاح!')
         if partner_type == 'SUPPLIER':
             return redirect('partners:supplier_list')
@@ -178,7 +208,8 @@ def partner_create(request):
     return render(request, 'partners/form.html', {
         'title': 'إضافة شريك جديد',
         'today_date': today_date,
-        'sectors': sectors
+        'sectors': sectors,
+        **_rep_field_context(request),
     })
 
 @login_required
@@ -222,9 +253,9 @@ def partner_edit(request, pk):
             op_date = partner.opening_balance_date or timezone.localdate()
 
         partner.name = request.POST.get('name')
-        partner.phone = request.POST.get('phone')
-        partner.mobile = request.POST.get('mobile')
-        partner.email = request.POST.get('email')
+        partner.phone = (request.POST.get('phone') or '').strip()       # never None: the column is NOT NULL
+        partner.mobile = (request.POST.get('mobile') or '').strip()
+        partner.email = (request.POST.get('email') or '').strip() or None
         try:
             identity = _identity_fields(request)
         except ValidationError as e:
@@ -257,6 +288,7 @@ def partner_edit(request, pk):
         except (ValidationError, ValueError) as e:
             messages.error(request, 'لم يتم حفظ التعديل: ' + ' '.join(getattr(e, 'messages', None) or [str(e)]))
             return redirect(request.path)
+        _assign_rep_from_form(request, partner)
         messages.success(request, 'تم تحديث بيانات الشريك والرصيد الافتتاحي بنجاح!')
         if partner.partner_type == 'SUPPLIER':
             return redirect('partners:supplier_list')
@@ -267,7 +299,8 @@ def partner_edit(request, pk):
         'partner': partner,
         'title': 'تعديل الشريك',
         'today_date': today_date,
-        'sectors': sectors
+        'sectors': sectors,
+        **_rep_field_context(request),
     })
 
 

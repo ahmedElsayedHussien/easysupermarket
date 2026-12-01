@@ -59,6 +59,10 @@ class Partner(models.Model):
     # it, the money becomes the rep's to hand over). Never deleted, the flag never removed; its invoices never
     # count in a rep's sales, commission or target. See rep_shortage_partner().
     is_rep_shortage = models.BooleanField(default=False, db_index=True, verbose_name='عميل عجز المناديب')
+    # the rep responsible for this customer (route, «زيارات النهارده»); changed through
+    # invoicing.route_services.transfer_customers so his route stops move with him
+    sales_rep = models.ForeignKey('invoicing.SalesRep', on_delete=models.SET_NULL, null=True, blank=True,
+                                  related_name='customers', verbose_name='المندوب المسؤول')
     sector = models.ForeignKey(
         'pricing.CustomerSector',
         on_delete=models.SET_NULL,
@@ -158,8 +162,22 @@ class Partner(models.Model):
             raise ValidationError('الرقم القومي لازم يكون 14 رقم.')
         return tax_id, national_id
 
+    def rep_assignment_error(self):
+        """Why this partner cannot have a responsible rep (None = it can): customers only, never the walk-in
+        «عميل نقدي» nor the reps' shortage customer."""
+        if self.partner_type not in (self.CUSTOMER, self.BOTH):
+            return f'"{self.name}" مش عميل — المندوب المسؤول للعملاء بس.'
+        if self.is_rep_shortage:
+            return '«عجز مبيعات» مالوش مندوب مسؤول.'
+        name = (self.name or '').strip()
+        if not name or name in ('عميل نقدي', 'نقدي', 'طياري') or 'عميل نقدي' in name:
+            return '«عميل نقدي» مالوش مندوب مسؤول.'
+        return None
+
     def save(self, *args, **kwargs):
         created = self._state.adding
+        if self.sales_rep_id and self.rep_assignment_error():
+            raise ValidationError(self.rep_assignment_error())
         if not created and not self.is_rep_shortage and \
                 Partner.objects.filter(pk=self.pk, is_rep_shortage=True).exists():
             raise ValidationError('عميل «عجز مبيعات» مينفعش يتشال منه إنه عميل عجز المناديب.')
