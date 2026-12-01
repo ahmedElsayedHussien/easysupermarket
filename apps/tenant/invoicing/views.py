@@ -1969,8 +1969,6 @@ def process_invoice_return(request, invoice_id):
         if damaged_items:
             if return_type != Invoice.RETURN_SALE:
                 return JsonResponse({'status': 'error', 'message': '«تالف» للمرتجع من فاتورة بيع بس.'})
-            if any(it.get('serial_id') for it in damaged_items):
-                return JsonResponse({'status': 'error', 'message': 'الأصناف بالسيريال مالهاش «تالف» هنا.'})
             rep = original_invoice.sales_rep
             on_van = rep is not None and rep.van_warehouse_id == original_invoice.warehouse_id
             from django.core.exceptions import ValidationError

@@ -100,3 +100,89 @@ class BranchDefaultDamagedWarehouseTests(_ReturnBase):
         make_warehouse(other_branch, 'توالف فرع تاني', is_damaged=True)
         choices = list(BranchForm(instance=self.w.branch).fields['damaged_warehouse'].queryset)
         self.assertEqual(choices, [own])                     # not the sound one, not another branch's
+
+
+class SerialDamagedReturnTests(TestCase):
+    """A serial-numbered unit returned «تالف» goes to the branch's damaged-goods warehouse (like any damaged line),
+    is never sellable from the shop, and cancelling the return takes it out of there."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.w = build_world()
+
+    def setUp(self):
+        from apps.tenant.core.tests.factories import make_product
+        from apps.tenant.inventory.models import SerialItem
+        from apps.tenant.invoicing.models import InvoiceLine
+        from apps.tenant.services.invoice_service import confirm_invoice
+        self.phone = make_product(self.w.category, 'موبايل سيريال', barcode='6221000000932', product_type='SERIALIZED')
+        self.serial = SerialItem.objects.create(product=self.phone, imei_1='356938035643828', actual_cost=D('5000'))
+        for kind, price in (('PURCHASE', '5000'), ('SALE', '6000')):
+            inv = make_invoice(self.w, invoice_type=kind, lines=[], confirm=False)
+            InvoiceLine.objects.create(invoice=inv, product=self.phone, quantity=D('1'), unit_price=D(price),
+                                       serial_item=self.serial)
+            inv.recalculate_totals()
+            Invoice.objects.filter(pk=inv.pk).update(paid_cash=inv.total_amount)
+            confirm_invoice(inv.id)
+        self.sale = inv
+        self.line = inv.lines.get()
+        login(self.client, self.w.admin)
+
+    def give_back(self, condition):
+        return self.client.post(reverse('invoicing:process_invoice_return', args=[self.sale.id]),
+                                data=json.dumps({'items': [{'line_id': self.line.id, 'quantity': 1,
+                                                            'serial_id': self.serial.id, 'condition': condition}],
+                                                 'payment_type': 'CREDIT'}),
+                                content_type='application/json').json()
+
+    def test_damaged_serial_goes_to_the_damaged_warehouse_and_cannot_be_sold_from_the_shop(self):
+        from apps.tenant.invoicing.models import InvoiceLine
+        from apps.tenant.services.invoice_service import confirm_invoice
+        dmg = make_warehouse(self.w.branch, 'توالف الفرع', is_damaged=True)
+        data = self.give_back('DAMAGED')
+        self.assertEqual(data.get('status'), 'success', data)
+        self.serial.refresh_from_db()
+        self.assertEqual((self.serial.warehouse_id, self.serial.is_sold), (dmg.id, False))
+        self.assertEqual(Invoice.objects.get(invoice_type=Invoice.RETURN_SALE).lines.get().return_condition, 'DAMAGED')
+        assertInventoryMatchesLedger(self)
+        resale = make_invoice(self.w, lines=[], confirm=False)                    # from the shop: not there
+        InvoiceLine.objects.create(invoice=resale, product=self.phone, quantity=D('1'), unit_price=D('6000'),
+                                   serial_item=self.serial)
+        resale.recalculate_totals()
+        with self.assertRaisesRegex(Exception, "المتاح: 0"):            # the shop does not count it at all
+            confirm_invoice(resale.id)
+        self.serial.refresh_from_db()
+        self.assertEqual(self.serial.warehouse_id, dmg.id)
+
+    def test_cancelling_the_damaged_return_takes_it_out_of_the_damaged_warehouse(self):
+        from apps.tenant.inventory.models import StockMovement
+        from apps.tenant.services.invoice_service import cancel_invoice
+        dmg = make_warehouse(self.w.branch, 'توالف الفرع', is_damaged=True)
+        self.give_back('DAMAGED')
+        cancel_invoice(Invoice.objects.get(invoice_type=Invoice.RETURN_SALE).id, user=self.w.admin)
+        self.serial.refresh_from_db()
+        self.assertEqual((self.serial.warehouse_id, self.serial.is_sold), (None, True))
+        self.assertTrue(StockMovement.objects.filter(product=self.phone, warehouse=dmg,
+                                                     movement_type='CANCEL_OUT').exists())
+        assertInventoryMatchesLedger(self)
+
+    def test_sound_serial_goes_back_to_the_shop(self):
+        make_warehouse(self.w.branch, 'توالف الفرع', is_damaged=True)
+        self.assertEqual(self.give_back('SOUND').get('status'), 'success')
+        self.serial.refresh_from_db()
+        self.assertEqual((self.serial.warehouse_id, self.serial.is_sold), (self.w.warehouse.id, False))
+        assertInventoryMatchesLedger(self)
+
+    def test_refused_without_a_damaged_warehouse(self):
+        data = self.give_back('DAMAGED')
+        self.assertEqual(data.get('status'), 'error')
+        self.assertIn('مالوش مخزن توالف', data['message'])
+        self.assertFalse(Invoice.objects.filter(invoice_type=Invoice.RETURN_SALE).exists())
+        self.serial.refresh_from_db()
+        self.assertTrue(self.serial.is_sold)
+        assertInventoryMatchesLedger(self)
+
+    def test_the_window_offers_the_choice_on_a_serial_line(self):
+        r = self.client.get(reverse('invoicing:invoice_detail', args=[self.sale.id]))
+        self.assertContains(r, 'return-toggle-btn')
+        self.assertContains(r, 'تالف — لمخزن التوالف')

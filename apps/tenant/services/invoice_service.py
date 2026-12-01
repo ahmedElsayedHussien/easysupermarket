@@ -359,6 +359,33 @@ def _consume_from_source_batches(product, warehouse, original_line, quantity, re
     return consumptions, remaining
 
 
+def _damaged_return_warehouse(invoice, line):
+    """Where a damaged customer-return line goes: a rep's return on his van -> his «توالف العربية»; any other
+    return -> the branch's damaged-goods warehouse. Never silently back into the sellable warehouse."""
+    rep = getattr(invoice, 'sales_rep', None)
+    if rep is not None and rep.van_warehouse_id and rep.van_warehouse_id == invoice.warehouse_id:
+        if not rep.van_damaged_warehouse_id:
+            raise ValidationError(f'سطر "{line.product.name}" مرتجع تالف ومفيش «توالف عربية» يدخل فيها.')
+        return rep.van_damaged_warehouse
+    from apps.tenant.inventory.models import branch_damaged_warehouse
+    warehouse = branch_damaged_warehouse(invoice.branch_id)
+    if warehouse is None:
+        raise ValidationError(f'سطر "{line.product.name}" مرتجع تالف والفرع مالوش مخزن توالف — '
+                              'اعمل مخزن للفرع وعلّمه «مخزن توالف» الأول.')
+    return warehouse
+
+
+def _serial_return_warehouse_id(invoice, line):
+    """The warehouse a returned serial was put in: the one its RETURN_IN movement of this return names (the
+    damaged-goods warehouse for a damaged line — even if the branch's default changed since)."""
+    from apps.tenant.inventory.models import StockMovement
+    wid = (StockMovement.objects.filter(product_id=line.product_id, reference=invoice.invoice_number[:100],
+                                        movement_type='RETURN_IN',
+                                        notes=f'سيريال {line.serial_item.serial_number}')
+           .order_by('-id').values_list('warehouse_id', flat=True).first())
+    return wid or invoice.warehouse_id
+
+
 def _process_purchase_invoice(invoice, lines):
     """
     Internal handler for PURCHASE invoice confirmation.
@@ -376,10 +403,14 @@ def _process_purchase_invoice(invoice, lines):
             # For SERIALIZED, the SerialItem is created from the frontend with the serial number.
             # Here we just ensure the serial is assigned to the correct warehouse.
             if line.serial_item:
-                line.serial_item.warehouse = invoice.warehouse
+                # a damaged customer return: the unit goes to the damaged-goods warehouse, like any damaged line
+                target = (_damaged_return_warehouse(invoice, line)
+                          if invoice.invoice_type == Invoice.RETURN_SALE
+                          and getattr(line, 'return_condition', 'SOUND') == 'DAMAGED' else invoice.warehouse)
+                line.serial_item.warehouse = target
                 line.serial_item.is_sold = False
                 line.serial_item.save()
-                _serial_movement(line.serial_item, invoice.warehouse,
+                _serial_movement(line.serial_item, target,
                                  'RETURN_IN' if invoice.invoice_type == Invoice.RETURN_SALE else 'IN',
                                  invoice.invoice_number)
             continue
@@ -406,19 +437,7 @@ def _process_purchase_invoice(invoice, lines):
         stock_warehouse = invoice.warehouse
         damaged_return = is_return_sale and getattr(line, 'return_condition', 'SOUND') == 'DAMAGED'
         if damaged_return:
-            # a rep's return on his van -> his «توالف العربية»; any other return -> the branch's damaged-goods
-            # warehouse. Never silently back into the sellable warehouse.
-            rep = getattr(invoice, 'sales_rep', None)
-            if rep is not None and rep.van_warehouse_id and rep.van_warehouse_id == invoice.warehouse_id:
-                if not rep.van_damaged_warehouse_id:
-                    raise ValidationError(f'سطر "{line.product.name}" مرتجع تالف ومفيش «توالف عربية» يدخل فيها.')
-                stock_warehouse = rep.van_damaged_warehouse
-            else:
-                from apps.tenant.inventory.models import branch_damaged_warehouse
-                stock_warehouse = branch_damaged_warehouse(invoice.branch_id)
-                if stock_warehouse is None:
-                    raise ValidationError(f'سطر "{line.product.name}" مرتجع تالف والفرع مالوش مخزن توالف — '
-                                          'اعمل مخزن للفرع وعلّمه «مخزن توالف» الأول.')
+            stock_warehouse = _damaged_return_warehouse(invoice, line)
         add_inventory_batch(
             product=line.product,
             warehouse=stock_warehouse,
@@ -751,7 +770,7 @@ def _cancel_invoice_core(invoice_id: int, user=None):
                 if line.product.product_type == 'SERIALIZED' and line.serial_item:
                     from apps.tenant.inventory.models import SerialItem
                     serial = SerialItem.objects.select_for_update(of=('self',)).get(pk=line.serial_item_id)
-                    if serial.is_sold or serial.warehouse_id != invoice.warehouse_id:
+                    if serial.is_sold or serial.warehouse_id != _serial_return_warehouse_id(invoice, line):
                         raise ValueError(
                             f'لا يمكن إلغاء المرتجع: السيريال الخاص بالمنتج "{line.product.name}" لم يعد في المستودع.'
                         )
@@ -775,10 +794,11 @@ def _cancel_invoice_core(invoice_id: int, user=None):
                 if line.product.product_type == 'SERIALIZED' and line.serial_item:
                     from apps.tenant.inventory.models import SerialItem
                     serial = SerialItem.objects.select_for_update(of=('self',)).get(pk=line.serial_item_id)
+                    left_from = serial.warehouse          # the damaged-goods warehouse for a damaged return
                     serial.is_sold = True
                     serial.warehouse = None
                     serial.save(update_fields=['is_sold', 'warehouse', 'updated_at'])
-                    _serial_movement(serial, invoice.warehouse, 'CANCEL_OUT', f'إلغاء مرتجع {invoice.invoice_number}')
+                    _serial_movement(serial, left_from, 'CANCEL_OUT', f'إلغاء مرتجع {invoice.invoice_number}')
                     continue
 
                 conv = line.factor

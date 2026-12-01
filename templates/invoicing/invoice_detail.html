@@ -277,12 +277,13 @@
               <input type="number" class="return-qty-input" min="0" max="{{ line.available_return_qty }}" step="any" value="0" oninput="calculateReturnItemsTotal()"
                 style="background:transparent; border:none; color:#f1f5f9; width:65px; font-size:1rem; font-weight:bold; text-align:center; outline:none;">
             </div>
+            {% endif %}
             {% if invoice.invoice_type == 'SALE' %}
+            {# a serial-numbered unit too: «تالف» sends it to the damaged-goods warehouse #}
             <select class="return-condition" title="حالة المرتجع" style="margin-top:6px; background:rgba(0,0,0,0.3); color:#f1f5f9; border:1px solid rgba(255,255,255,0.15); border-radius:8px; padding:4px 6px; font-family:'Tajawal',sans-serif;">
               <option value="SOUND">سليم — يتباع تاني</option>
               <option value="DAMAGED">تالف — لمخزن التوالف</option>
             </select>
-            {% endif %}
             {% endif %}
           </div>
         </div>
