@@ -257,3 +257,104 @@ class DueForCollectionTests(VanBase):
         with self.assertNumQueries(len(one)):    # six customers: the same queries as one
             r = self.client.get(url)
         self.assertEqual(len(r.context['due']['rows']), 6)
+
+
+class RepAgingTests(VanBase):
+    """Phase 4: أعمار ديون المناديب — each rep's buckets add up to his «used» of rep_credit_exposure."""
+
+    def setUp(self):
+        from apps.tenant.core.tests.factories import login
+        from apps.tenant.inventory.models import Product
+        from apps.tenant.invoicing import van_services as van
+        from apps.tenant.invoicing.models import SalesRep
+        Product.objects.filter(pk=self.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
+        self.w.product.refresh_from_db()
+        self.load(100, cost=1)
+        user2 = make_user('aging_rep2', role='SALES_REP', branch=self.w.branch)
+        self.rep2 = SalesRep.objects.create(employee=user2.employee_profile, source_warehouse=self.w.warehouse)
+        van.ensure_rep_setup(self.rep2, create_van=True, create_treasury=True)
+        self.rep2.refresh_from_db()
+        self.rep2_user = user2
+        make_invoice(self.w, invoice_type='PURCHASE', lines=[(self.w.product, 50, 1)], payment_type='CREDIT')
+        order = van.create_loading_request(self.rep2, [{'product_id': self.w.product.id, 'qty': 50}], user2)
+        van.approve_loading(order, {l.id: l.requested_qty for l in order.lines.all()}, self.w.admin)
+        van.issue_loading(order, self.w.admin)
+        login(self.client, self.w.admin)
+
+    def sell(self, rep, user, partner, qty, days_late=None):
+        from apps.tenant.invoicing import van_services as van
+        from apps.tenant.invoicing.models import Invoice
+        inv = van.rep_sale(rep, user, [{'product_id': self.w.product.id, 'qty': qty}], partner=partner,
+                           payment='CREDIT')
+        if days_late is not None:
+            Invoice.objects.filter(pk=inv.pk).update(
+                due_date=datetime.date.today() - datetime.timedelta(days=days_late))
+        return inv
+
+    def test_buckets_add_up_to_used_for_every_rep(self):
+        from apps.tenant.invoicing.rep_services import rep_aging, rep_credit_exposure
+        a, b = make_partner('عميل الأعمار أ'), make_partner('عميل الأعمار ب')
+        self.sell(self.rep, self.rep_user, a, 1)                    # not due yet -> 0-30
+        self.sell(self.rep, self.rep_user, a, 2, days_late=10)      # 0-30
+        self.sell(self.rep, self.rep_user, b, 3, days_late=45)      # 31-60
+        self.sell(self.rep, self.rep_user, b, 4, days_late=75)      # 61-90
+        self.sell(self.rep2, self.rep2_user, a, 5, days_late=120)   # > 90, the other rep
+        data = {r['rep'].pk: r for r in rep_aging([self.rep, self.rep2])}
+        used = rep_credit_exposure([self.rep, self.rep2])
+        for rep in (self.rep, self.rep2):
+            self.assertEqual(sum(data[rep.pk]['buckets'], D('0')), used[rep.pk]['used'])
+            self.assertEqual(data[rep.pk]['total'], used[rep.pk]['used'])
+        self.assertEqual(data[self.rep.pk]['buckets'], [D('300'), D('300'), D('400'), D('0')])
+        self.assertEqual(data[self.rep2.pk]['buckets'], [D('0'), D('0'), D('0'), D('500')])
+        detail = {c['partner'].pk: c for c in data[self.rep.pk]['customers']}
+        self.assertEqual((detail[a.pk]['buckets'], detail[a.pk]['oldest']), ([D('300'), D('0'), D('0'), D('0')], 10))
+        self.assertEqual((detail[b.pk]['total'], detail[b.pk]['oldest']), (D('700'), 75))
+        self.assertEqual([c['partner'].pk for c in data[self.rep.pk]['customers']], [b.pk, a.pk])   # most late first
+        r = self.client.get(reverse('invoicing:rep_aging'))
+        page = {x['rep'].pk: x for x in r.context['rows']}
+        self.assertEqual(page[self.rep.pk]['buckets'], data[self.rep.pk]['buckets'])
+        self.assertEqual(r.context['grand_total'], D('1500'))
+        assertInventoryMatchesLedger(self)
+
+    def test_excel_export(self):
+        import io
+        import openpyxl
+        a = make_partner('عميل الإكسل')
+        self.sell(self.rep, self.rep_user, a, 2, days_late=40)
+        r = self.client.get(reverse('invoicing:rep_aging') + '?export=xlsx')
+        self.assertEqual(r['Content-Type'], 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        wb = openpyxl.load_workbook(io.BytesIO(r.content))
+        self.assertEqual(wb.sheetnames, ['ملخص المناديب', 'تفاصيل العملاء'])
+        summary = {row[0]: row for row in wb['ملخص المناديب'].iter_rows(min_row=2, values_only=True)}
+        self.assertEqual(summary[str(self.rep)][1:], (0, 200, 0, 0, 200))
+        details = list(wb['تفاصيل العملاء'].iter_rows(min_row=2, values_only=True))
+        self.assertEqual(details, [(str(self.rep), 'عميل الإكسل', 0, 200, 0, 0, 200, 40)])
+        assertInventoryMatchesLedger(self)
+
+    def test_permission_accountant_and_manager_only(self):
+        from apps.tenant.core.permission_catalog import ALL_PERMS, ROLE_DEFAULTS
+        from apps.tenant.core.tests.factories import login
+        self.assertIn('invoicing.view_rep_aging', ALL_PERMS)
+        self.assertEqual(sorted(role for role, codes in ROLE_DEFAULTS.items() if 'invoicing.view_rep_aging' in codes),
+                         ['ACCOUNTANT', 'MANAGER'])
+        login(self.client, make_user('aging_cashier', branch=self.w.branch, perms=('invoicing.view_salesrep',)))
+        self.assertEqual(self.client.get(reverse('invoicing:rep_aging')).status_code, 302)
+        login(self.client, make_user('aging_acc', role='ACCOUNTANT', branch=self.w.branch,
+                                     perms=('invoicing.view_rep_aging',)))
+        self.assertEqual(self.client.get(reverse('invoicing:rep_aging')).status_code, 200)
+
+    def test_the_rep_list_links_to_it(self):
+        self.assertContains(self.client.get(reverse('invoicing:rep_list')), reverse('invoicing:rep_aging'))
+
+    def test_no_n_plus_one(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        url = reverse('invoicing:rep_aging')
+        self.sell(self.rep, self.rep_user, make_partner('عميل ن 0'), 1, days_late=5)
+        self.client.get(url)                                        # warm-up
+        with CaptureQueriesContext(connection) as one:
+            self.client.get(url)
+        for i in range(4):
+            self.sell(self.rep2, self.rep2_user, make_partner(f'عميل ن {i + 1}'), 1, days_late=40 * i)
+        with self.assertNumQueries(len(one)):
+            self.client.get(url)

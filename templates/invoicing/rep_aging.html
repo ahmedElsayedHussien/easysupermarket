@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block extra_css %}{% include "invoicing/_van_css.html" %}
+<style>
+    .age-late { color: var(--neon-red); font-weight: 700; }
+    details > summary { cursor: pointer; }
+    .sub-tbl td, .sub-tbl th { font-size: .8rem; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="vn">
+    <div class="vn-panel">
+        <div class="vn-head"><h1>⏳ أعمار ديون المناديب</h1>
+            <a class="vn-btn" href="?export=xlsx" style="margin-inline-start:auto;">📥 تصدير Excel</a></div>
+        <p class="note">الباقي على فواتير كل مندوب الآجلة، مقسّم بعدد الأيام بعد تاريخ الاستحقاق (اللي لسه ماستحقش في أول شريحة). نفس أرقام «حد الآجل»: إجمالي المندوب هنا = المستخدم من حده.</p>
+    </div>
+    <div class="vn-panel">
+        {% if rows %}
+        <table class="tbl" id="agingTable">
+            <thead><tr><th>المندوب</th>{% for l in labels %}<th>{{ l }}</th>{% endfor %}<th>الإجمالي</th></tr></thead>
+            <tbody>
+            {% for r in rows %}
+                <tr>
+                    <td><details><summary>{{ r.rep }}{% if r.customers %} <span class="sub">({{ r.customers|length }} عميل)</span>{% endif %}</summary>
+                        {% if r.customers %}
+                        <table class="tbl sub-tbl">
+                            <thead><tr><th>العميل</th>{% for l in labels %}<th>{{ l }}</th>{% endfor %}<th>الإجمالي</th><th>أقدم تأخير</th></tr></thead>
+                            <tbody>{% for c in r.customers %}<tr><td>{{ c.partner.name }}</td>{% for b in c.buckets %}<td>{{ b|floatformat:"2g" }}</td>{% endfor %}<td><strong>{{ c.total|floatformat:"2g" }}</strong></td><td>{% if c.oldest %}<span class="age-late">{{ c.oldest }} يوم</span>{% else %}—{% endif %}</td></tr>{% endfor %}</tbody>
+                        </table>
+                        {% else %}<p class="note">مفيش فلوس مستحقة.</p>{% endif %}
+                    </details></td>
+                    {% for b in r.buckets %}<td{% if not forloop.first and b %} class="age-late"{% endif %}>{{ b|floatformat:"2g" }}</td>{% endfor %}
+                    <td><strong>{{ r.total|floatformat:"2g" }}</strong></td>
+                </tr>
+            {% endfor %}
+            </tbody>
+            <tfoot><tr><td><strong>الإجمالي</strong></td>{% for t in totals %}<td><strong>{{ t|floatformat:"2g" }}</strong></td>{% endfor %}<td><strong>{{ grand_total|floatformat:"2g" }}</strong></td></tr></tfoot>
+        </table>
+        {% else %}<p class="note">مفيش مناديب في فروعك.</p>{% endif %}
+    </div>
+</div>
+{% endblock %}

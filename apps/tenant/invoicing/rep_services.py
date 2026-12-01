@@ -79,6 +79,43 @@ def rep_receivables(rep):
             'overdue': money(sum((c['overdue'] for c in rows), ZERO))}
 
 
+def rep_aging(reps):
+    """أعمار ديون المناديب: per rep, what his credit sales still owe split on AGE_BUCKETS (days past the due date;
+    not yet due counts in the first bucket), with the detail per customer. From rep_open_rows (one open_invoices
+    call), so the buckets of a rep always add up to his «used» of rep_credit_exposure."""
+    from apps.tenant.accounting.allocation_services import AGE_BUCKETS
+    reps = list(reps)
+    open_rows = rep_open_rows(reps)
+
+    def bucket(days):
+        for i, (lo, hi, _) in enumerate(AGE_BUCKETS):
+            if days >= lo and (hi is None or days <= hi):
+                return i
+        return 0
+
+    result = []
+    for rep in reps:
+        rep_b = [ZERO] * len(AGE_BUCKETS)
+        customers = {}
+        for row in open_rows[rep.pk]:
+            i = bucket(row['days_overdue'])
+            rep_b[i] += row['outstanding']
+            c = customers.setdefault(row['partner'].pk, {'partner': row['partner'],
+                                                         'buckets': [ZERO] * len(AGE_BUCKETS), 'oldest': 0})
+            c['buckets'][i] += row['outstanding']
+            c['oldest'] = max(c['oldest'], row['days_overdue'])
+        detail = []
+        for c in customers.values():
+            c['buckets'] = [money(x) for x in c['buckets']]
+            c['total'] = money(sum(c['buckets'], ZERO))
+            detail.append(c)
+        detail.sort(key=lambda c: (-c['oldest'], -c['total'], c['partner'].name))
+        rep_b = [money(x) for x in rep_b]
+        result.append({'rep': rep, 'buckets': rep_b, 'total': money(sum(rep_b, ZERO)), 'customers': detail})
+    result.sort(key=lambda r: (-r['total'], str(r['rep'])))
+    return result
+
+
 def credit_part(invoice):
     """The part of a sale left on credit: the whole total for CREDIT, paid_credit for SPLIT, 0 otherwise."""
     if invoice.payment_type == Invoice.CREDIT:

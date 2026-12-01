@@ -1188,7 +1188,8 @@ class SalesRep(models.Model):
         verbose_name = 'مندوب مبيعات'
         verbose_name_plural = 'مناديب المبيعات'
         permissions = [('use_rep_app', 'واجهة المندوب على الموبايل (بيع، تحصيل، طلب تحميل وتفريغ)'),
-                       ('set_rep_credit_limit', 'تحديد حد الآجل للمناديب')]
+                       ('set_rep_credit_limit', 'تحديد حد الآجل للمناديب'),
+                       ('view_rep_aging', 'تقرير أعمار ديون المناديب')]
 
     def __str__(self):
         return self.employee.user.get_full_name() or self.employee.user.username

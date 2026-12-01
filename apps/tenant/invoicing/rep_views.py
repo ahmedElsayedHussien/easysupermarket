@@ -286,3 +286,50 @@ def rep_credit_limits(request):
         rows.append({'rep': rep, 'limit': e['limit'], 'used': e['used'], 'available': e['available'],
                      'pct': pct, 'level': level})
     return render(request, 'invoicing/rep_credit_limits.html', {'title': 'حدود آجل المناديب', 'rows': rows})
+
+
+# ---------------------------------------------------------------------------- أعمار ديون المناديب
+def _rep_aging_excel(data, labels):
+    import openpyxl
+    from django.http import HttpResponse
+    from openpyxl.styles import Font
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = 'ملخص المناديب'
+    ws.sheet_view.rightToLeft = True
+    ws.append(['المندوب', *labels, 'الإجمالي'])
+    for r in data:
+        ws.append([str(r['rep']), *[float(x) for x in r['buckets']], float(r['total'])])
+    ws.append(['الإجمالي', *[float(sum((r['buckets'][i] for r in data), Decimal('0'))) for i in range(len(labels))],
+               float(sum((r['total'] for r in data), Decimal('0')))])
+    for cell in list(ws[1]) + list(ws[ws.max_row]):
+        cell.font = Font(bold=True)
+    detail = wb.create_sheet('تفاصيل العملاء')
+    detail.sheet_view.rightToLeft = True
+    detail.append(['المندوب', 'العميل', *labels, 'الإجمالي', 'أقدم تأخير (يوم)'])
+    for cell in detail[1]:
+        cell.font = Font(bold=True)
+    for r in data:
+        for c in r['customers']:
+            detail.append([str(r['rep']), c['partner'].name, *[float(x) for x in c['buckets']], float(c['total']),
+                           c['oldest']])
+    resp = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    resp['Content-Disposition'] = 'attachment; filename="rep_aging.xlsx"'
+    wb.save(resp)
+    return resp
+
+
+@login_required
+@custom_permission_required('invoicing.view_rep_aging', redirect_url='core:main_screen')
+def rep_aging(request):
+    """أعمار ديون المناديب: what every rep's credit sales still owe, split by days past the due date, with the detail
+    per customer; ?export=xlsx downloads it. One rep_aging() call (one open_invoices) for the whole page."""
+    from apps.tenant.accounting.allocation_services import AGE_BUCKETS
+    labels = [label for _, _, label in AGE_BUCKETS]
+    data = svc.rep_aging(_reps(request).order_by('pk'))
+    if request.GET.get('export') == 'xlsx':
+        return _rep_aging_excel(data, labels)
+    totals = [sum((r['buckets'][i] for r in data), Decimal('0')) for i in range(len(labels))]
+    return render(request, 'invoicing/rep_aging.html', {
+        'title': 'أعمار ديون المناديب', 'rows': data, 'labels': labels, 'totals': totals,
+        'grand_total': sum(totals, Decimal('0'))})

@@ -27,6 +27,7 @@ SECTIONS = [
         ('invoicing.change_salesrep', 'تعديل إعدادات المندوب (العربية، الخزنة، العمولة، التارجت)'),
         ('invoicing.add_repcommission', 'اعتماد عمولة المندوب الشهرية (بتتضاف للمسير)'),
         ('invoicing.set_rep_credit_limit', 'حدود آجل المناديب: تحديد أقصى مبلغ آجل مفتوح لكل مندوب'),
+        ('invoicing.view_rep_aging', 'تقرير أعمار ديون المناديب (الباقي على فواتير كل مندوب حسب التأخير)'),
         ('invoicing.use_rep_app', 'واجهة المندوب على الموبايل: البيع من العربية، التحصيل، طلب تحميل وتفريغ'),
         ('invoicing.view_loadingorder', 'عرض طلبات تحميل المناديب'),
         ('invoicing.approve_loadingorder', 'اعتماد طلب التحميل (وتعديل الكميات المعتمدة)'),
@@ -248,7 +249,8 @@ _ACCOUNTANT = ([p for p in ALL_PERMS if p.startswith('accounting.') and '.delete
                   'core.view_sales_reports', 'core.view_purchases_reports', 'core.view_accounting_reports',
                   'hr.view_payroll', 'hr.view_attendance', 'hr.view_employeeloan', 'hr.add_employeeloan',
                   'invoicing.view_salesrep', 'invoicing.view_repcashhandover', 'invoicing.add_repcashhandover',
-                  'invoicing.add_rep_shortage_invoice', 'invoicing.view_rep_shortage_report'])
+                  'invoicing.add_rep_shortage_invoice', 'invoicing.view_rep_shortage_report',
+                  'invoicing.view_rep_aging'])
 # A sales rep works only from his phone screen (invoicing.rep_app) and may add a customer there.
 _SALES_REP = ['invoicing.use_rep_app', 'partners.add_partner']
 _ADMIN_ONLY = {'core.view_systemsetting', 'core.view_auditlog', 'accounting.add_fiscalyearclose',
