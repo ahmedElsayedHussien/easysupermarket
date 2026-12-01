@@ -15,7 +15,7 @@ class Attendance(models.Model):
         ('leave', _('إجازة')),
     )
 
-    employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name='attendances', verbose_name=_('الموظف'))
+    employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name='attendances', verbose_name=_('الموظف'))
     date = models.DateField(default=timezone.localdate, verbose_name=_('التاريخ'))
     check_in = models.DateTimeField(null=True, blank=True, verbose_name=_('وقت الحضور'))
     check_out = models.DateTimeField(null=True, blank=True, verbose_name=_('وقت الانصراف'))
@@ -199,7 +199,7 @@ class LeaveType(models.Model):
 
 class LeaveAllocation(models.Model):
     """رصيد خاص لموظف في سنة (لو مختلف عن أيام النوع، أو رصيد مرحّل)."""
-    employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name='leave_allocations',
+    employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name='leave_allocations',
                                  verbose_name=_('الموظف'))
     leave_type = models.ForeignKey(LeaveType, on_delete=models.CASCADE, related_name='allocations',
                                    verbose_name=_('النوع'))
@@ -221,7 +221,7 @@ class LeaveRequest(models.Model):
     STATUS_CHOICES = ((PENDING, _('مستني الاعتماد')), (APPROVED, _('معتمدة')), (REJECTED, _('مرفوضة')),
                       (CANCELLED, _('ملغاة')))
 
-    employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name='leave_requests',
+    employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name='leave_requests',
                                  verbose_name=_('الموظف'))
     leave_type = models.ForeignKey(LeaveType, on_delete=models.PROTECT, related_name='requests', verbose_name=_('النوع'))
     start_date = models.DateField(verbose_name=_('من'))
@@ -370,7 +370,7 @@ class EmployeeProfile(models.Model):
 class EmployeeDocument(models.Model):
     TYPE_CHOICES = (('ID', _('بطاقة رقم قومي')), ('CONTRACT', _('عقد عمل')), ('HEALTH', _('شهادة صحية')),
                     ('CRIMINAL', _('فيش جنائي')), ('INSURANCE', _('برنت تأمينات')), ('OTHER', _('أخرى')))
-    employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name='documents', verbose_name=_('الموظف'))
+    employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name='documents', verbose_name=_('الموظف'))
     doc_type = models.CharField(max_length=10, choices=TYPE_CHOICES, default='OTHER', verbose_name=_('النوع'))
     title = models.CharField(max_length=150, blank=True, default="", verbose_name=_('الوصف'))
     number = models.CharField(max_length=60, blank=True, default="", verbose_name=_('الرقم'))
@@ -390,7 +390,7 @@ class EmployeeDocument(models.Model):
 
 class EmployeeAsset(models.Model):
     """عهدة عينية مع الموظف (لابتوب، يونيفورم، مفاتيح...)."""
-    employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name='assets', verbose_name=_('الموظف'))
+    employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name='assets', verbose_name=_('الموظف'))
     item = models.CharField(max_length=150, verbose_name=_('الصنف'))
     serial = models.CharField(max_length=80, blank=True, default="", verbose_name=_('السيريال / الكود'))
     value = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal('0'), verbose_name=_('القيمة'))
@@ -411,7 +411,7 @@ class LoanRequest(models.Model):
     """طلب سلفة من الموظف (الخدمة الذاتية) — الاعتماد بيصرفها من شاشة السلف."""
     PENDING, APPROVED, REJECTED = 'PENDING', 'APPROVED', 'REJECTED'
     STATUS_CHOICES = ((PENDING, _('مستني الاعتماد')), (APPROVED, _('اتصرفت')), (REJECTED, _('مرفوضة')))
-    employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name='loan_requests', verbose_name=_('الموظف'))
+    employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name='loan_requests', verbose_name=_('الموظف'))
     amount = models.DecimalField(max_digits=18, decimal_places=2, verbose_name=_('المبلغ'))
     installments_count = models.PositiveIntegerField(default=1, verbose_name=_('عدد الأقساط'))
     reason = models.CharField(max_length=255, blank=True, default="", verbose_name=_('السبب'))

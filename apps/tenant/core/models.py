@@ -19,7 +19,7 @@ class Role(models.TextChoices):
 
 
 class Employee(models.Model):
-    user = models.OneToOneField('auth.User', on_delete=models.CASCADE, related_name='employee_profile', verbose_name=_('المستخدم'))
+    user = models.OneToOneField('auth.User', on_delete=models.PROTECT, related_name='employee_profile', verbose_name=_('المستخدم'))
     role = models.CharField(max_length=20, choices=Role.choices, default=Role.CASHIER, verbose_name=_('الدور'))
     branch = models.ForeignKey('Branch', on_delete=models.SET_NULL, null=True, blank=True, verbose_name=_('الفرع'))
 
