@@ -30,9 +30,14 @@ CASHIER_PASSWORD = 'cashier-pass-123'
 _counter = {'n': 0}
 
 
+# a token per test process: rows a TransactionTestCase leaves in the tenant schema (its flush clears the PUBLIC schema
+# only) — and every row kept by --keepdb — never clash with the names of a later run
+_RUN = __import__('uuid').uuid4().hex[:5]
+
+
 def _uid(prefix):
     _counter['n'] += 1
-    return f'{prefix}{_counter["n"]}'
+    return f'{prefix}{_RUN}{_counter["n"]}'
 
 
 # ---------------------------------------------------------------------------
