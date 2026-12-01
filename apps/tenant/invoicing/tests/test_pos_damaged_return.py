@@ -186,3 +186,45 @@ class SerialDamagedReturnTests(TestCase):
         r = self.client.get(reverse('invoicing:invoice_detail', args=[self.sale.id]))
         self.assertContains(r, 'return-toggle-btn')
         self.assertContains(r, 'تالف — لمخزن التوالف')
+
+    def test_the_line_records_the_warehouse_the_unit_really_went_to(self):
+        dmg = make_warehouse(self.w.branch, 'توالف الفرع', is_damaged=True)
+        self.give_back('DAMAGED')
+        self.line.refresh_from_db()
+        self.assertEqual(self.line.stock_warehouse_id, self.w.warehouse.id)                 # the sale: from the shop
+        ret_line = Invoice.objects.get(invoice_type=Invoice.RETURN_SALE).lines.get()
+        self.assertEqual(ret_line.stock_warehouse_id, dmg.id)                               # the return: damaged
+
+    def test_cancel_reads_the_line_and_an_old_line_falls_back_to_the_movement(self):
+        from apps.tenant.invoicing.models import InvoiceLine
+        from apps.tenant.services.invoice_service import cancel_invoice
+        dmg = make_warehouse(self.w.branch, 'توالف الفرع', is_damaged=True)
+        self.give_back('DAMAGED')
+        ret = Invoice.objects.get(invoice_type=Invoice.RETURN_SALE)
+        InvoiceLine.objects.filter(invoice=ret).update(stock_warehouse=None)               # as confirmed before
+        other = make_warehouse(self.w.branch, 'توالف تاني', is_damaged=True)                # the default changes
+        self.w.branch.damaged_warehouse = other
+        self.w.branch.save(update_fields=['damaged_warehouse'])
+        cancel_invoice(ret.id, user=self.w.admin)
+        self.serial.refresh_from_db()
+        self.assertEqual((self.serial.warehouse_id, self.serial.is_sold), (None, True))
+        assertInventoryMatchesLedger(self)
+
+    def test_the_pos_refuses_to_sell_a_damaged_serial(self):
+        from apps.tenant.invoicing.models import POSSession
+        dmg = make_warehouse(self.w.branch, 'توالف الفرع', is_damaged=True)
+        self.give_back('DAMAGED')
+        POSSession.objects.create(branch=self.w.branch, treasury=self.w.treasury, user=self.w.admin)
+        sales = Invoice.objects.filter(invoice_type=Invoice.SALE).count()
+        for warehouse in (self.w.warehouse, dmg):                     # from the shop, or straight from damaged
+            with self.subTest(warehouse=warehouse.name):
+                r = self.client.post(reverse('invoicing:complete_sale'), content_type='application/json', data=json.dumps({
+                    'idempotency_key': str(__import__('uuid').uuid4()),
+                    'cart': [{'product_id': self.phone.id, 'quantity': 1, 'serial_item_id': self.serial.id}],
+                    'payment_type': 'CASH', 'warehouse_id': warehouse.id, 'branch_id': self.w.branch.id,
+                    'treasury_id': self.w.treasury.id, 'invoice_type': 'SALE', 'discount_percentage': 0}))
+                self.assertFalse(r.json().get('success'), r.json())
+        self.assertEqual(Invoice.objects.filter(invoice_type=Invoice.SALE, status=Invoice.POSTED).count(), sales)
+        self.serial.refresh_from_db()
+        self.assertEqual((self.serial.warehouse_id, self.serial.is_sold), (dmg.id, False))
+        assertInventoryMatchesLedger(self)

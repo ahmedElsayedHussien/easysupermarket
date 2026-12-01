@@ -266,7 +266,8 @@ def _process_sale_invoice(invoice, lines):
                              invoice.invoice_number)
             line.serial_item = serial
             line.cogs_amount = serial.actual_cost
-            line.save(update_fields=['cogs_amount'])
+            line.stock_warehouse = invoice.warehouse
+            line.save(update_fields=['cogs_amount', 'stock_warehouse'])
             total_cogs += line.cogs_amount
             continue
 
@@ -297,7 +298,8 @@ def _process_sale_invoice(invoice, lines):
         # Sum COGS from all consumed batches for this line
         line_cogs = sum(c['total_cost'] for c in consumptions)
         line.cogs_amount = unit(Decimal(str(line_cogs)))
-        line.save(update_fields=['cogs_amount'])
+        line.stock_warehouse = invoice.warehouse
+        line.save(update_fields=['cogs_amount', 'stock_warehouse'])
         total_cogs += line.cogs_amount
 
     # --- Recalculate invoice totals (in case they drifted) ---
@@ -377,7 +379,10 @@ def _damaged_return_warehouse(invoice, line):
 
 def _serial_return_warehouse_id(invoice, line):
     """The warehouse a returned serial was put in: the one its RETURN_IN movement of this return names (the
-    damaged-goods warehouse for a damaged line — even if the branch's default changed since)."""
+    damaged-goods warehouse for a damaged line — even if the branch's default changed since). The line keeps it
+    (stock_warehouse); lines confirmed before that field existed are looked up from the movement."""
+    if line.stock_warehouse_id:
+        return line.stock_warehouse_id
     from apps.tenant.inventory.models import StockMovement
     wid = (StockMovement.objects.filter(product_id=line.product_id, reference=invoice.invoice_number[:100],
                                         movement_type='RETURN_IN',
@@ -410,6 +415,8 @@ def _process_purchase_invoice(invoice, lines):
                 line.serial_item.warehouse = target
                 line.serial_item.is_sold = False
                 line.serial_item.save()
+                line.stock_warehouse = target
+                line.save(update_fields=['stock_warehouse'])
                 _serial_movement(line.serial_item, target,
                                  'RETURN_IN' if invoice.invoice_type == Invoice.RETURN_SALE else 'IN',
                                  invoice.invoice_number)
@@ -456,9 +463,12 @@ def _process_purchase_invoice(invoice, lines):
             update_last_purchase_price=not is_return_sale,
         )
 
+        line.stock_warehouse = stock_warehouse
         if invoice.invoice_type == Invoice.RETURN_SALE:
             line.cogs_amount = unit(unit_cost * base_quantity)
-            line.save(update_fields=['cogs_amount'])
+            line.save(update_fields=['cogs_amount', 'stock_warehouse'])
+        else:
+            line.save(update_fields=['stock_warehouse'])
 
     # --- Recalculate invoice totals ---
     invoice.recalculate_totals()

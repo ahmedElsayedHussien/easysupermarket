@@ -575,6 +575,10 @@ class InvoiceLine(models.Model):
     CONDITION_CHOICES = [(SOUND, 'سليم — يتباع تاني'), (DAMAGED, 'تالف')]
     return_condition = models.CharField(max_length=10, choices=CONDITION_CHOICES, default=SOUND,
                                         verbose_name='حالة المرتجع')
+    # the warehouse the goods of this line really entered (a return) or left (a sale) — for a damaged return
+    # the damaged-goods warehouse, not the invoice's; a cancel undoes the move there. Null on old lines.
+    stock_warehouse = models.ForeignKey('inventory.Warehouse', on_delete=models.PROTECT, null=True, blank=True,
+                                        related_name='+', verbose_name='المخزن الفعلي للحركة')
 
     # Filled by FIFO engine during invoice confirmation
     cogs_amount = models.DecimalField(
