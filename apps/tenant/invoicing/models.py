@@ -1219,6 +1219,32 @@ class RouteStop(models.Model):
         return f'{self.rep} — {self.get_weekday_display()} — {self.partner}'
 
 
+class RepVisit(models.Model):
+    """A visit with NO sale and NO collection: why («مفيش بيع»). One per rep, customer and day (editable that day).
+    A sale or a collection is never stored here — route_services.visit_status reads them from the invoices and
+    receipts, so cancelling an invoice updates the status by itself."""
+    CLOSED, OWNER_AWAY, NO_NEED, REFUSED, OTHER = 'CLOSED', 'OWNER_AWAY', 'NO_NEED', 'REFUSED', 'OTHER'
+    REASON_CHOICES = [(CLOSED, 'المحل مقفول'), (OWNER_AWAY, 'صاحبه مش موجود'), (NO_NEED, 'مش محتاج'),
+                      (REFUSED, 'رفض'), (OTHER, 'سبب تاني')]
+    rep = models.ForeignKey(SalesRep, on_delete=models.CASCADE, related_name='visits', verbose_name='المندوب')
+    partner = models.ForeignKey('partners.Partner', on_delete=models.CASCADE, related_name='rep_visits',
+                                verbose_name='العميل')
+    date = models.DateField(verbose_name='التاريخ')
+    reason = models.CharField(max_length=12, choices=REASON_CHOICES, verbose_name='السبب')
+    note = models.CharField(max_length=255, blank=True, default='', verbose_name='ملاحظة')
+    created_at = models.DateTimeField(auto_now_add=True)
+    created_by = models.ForeignKey('auth.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+                                   verbose_name='سجّلها')
+
+    class Meta:
+        verbose_name = 'زيارة من غير بيع'
+        verbose_name_plural = 'زيارات من غير بيع'
+        constraints = [models.UniqueConstraint(fields=['rep', 'partner', 'date'], name='uniq_rep_visit_day')]
+
+    def __str__(self):
+        return f'{self.rep} — {self.partner} — {self.date} — {self.get_reason_display()}'
+
+
 class RepCommission(models.Model):
     """عمولة مندوب عن شهر (بعد الاعتماد بتتضاف لمرتبه في المسير)."""
     rep = models.ForeignKey(SalesRep, on_delete=models.CASCADE, related_name='commissions', verbose_name='المندوب')

@@ -102,6 +102,8 @@ def home(request):
         n=Count('id'), total=Sum('total_amount'), credit=Sum('paid_credit'))
     stock = van.van_stock(rep.van_warehouse)
     open_rows = rep_open_rows([rep])
+    from . import route_services as routes
+    visits_today = routes.todays_visits(rep, today, open_rows=open_rows)
     return render(request, 'rep_app/home.html', _ctx(
         request, 'home', title='الرئيسية', day=day, cash=van.cash_balance(rep), items_in_van=len(stock),
         pending_loading=LoadingOrder.objects.filter(rep=rep, status__in=[LoadingOrder.PENDING, LoadingOrder.APPROVED]).count(),
@@ -110,7 +112,7 @@ def home(request):
                               .select_related('partner')
                               .order_by('-id')[:6])),
         handovers=RepCashHandover.objects.filter(rep=rep).order_by('-id')[:3],
-        ready=bool(rep.van_warehouse_id and rep.treasury_id),
+        ready=bool(rep.van_warehouse_id and rep.treasury_id), visits=visits_today,
         # one open_invoices read for both cards (حد الآجل and مستحق التحصيل)
         credit=rep_credit_exposure([rep], open_rows=open_rows)[rep.pk], due=rep_receivables(rep, open_rows=open_rows)))
 
@@ -304,6 +306,26 @@ def customers(request):
     return render(request, 'rep_app/customers.html', _ctx(
         request, 'customers', title='العملاء', rows=rows, q=q, total=total,
         can_add=request.user.has_perm('partners.add_partner')))
+
+
+@rep_app_view
+def visits(request):
+    """زيارات النهارده: today's route with each customer's status and what he owes; «مفيش بيع» records why."""
+    from . import route_services as routes
+    from .models import RepVisit
+    today = timezone.localdate()
+    if request.method == 'POST':
+        from apps.tenant.partners.models import Partner
+        try:
+            routes.record_no_sale(request.rep, Partner.objects.filter(pk=request.POST.get('partner') or 0).first(),
+                                  today, request.POST.get('reason'), request.POST.get('note'), user=request.user)
+            messages.success(request, 'اتسجلت الزيارة.')
+        except ValidationError as e:
+            messages.error(request, _err(e))
+        return redirect('invoicing:rep_app_visits')
+    return render(request, 'rep_app/visits.html', _ctx(request, 'visits', title='زيارات النهارده',
+                                                       v=routes.todays_visits(request.rep, today),
+                                                       reasons=RepVisit.REASON_CHOICES, today=today))
 
 
 @rep_app_view

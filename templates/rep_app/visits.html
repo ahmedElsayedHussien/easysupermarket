@@ -1,0 +1,40 @@
+{% extends "rep_app/base.html" %}
+{% block heading %}🗓️ زيارات النهارده — {{ v.weekday_name }}{% endblock %}
+{% block content %}
+{% if not v.total %}
+<div class="msg info" id="noRoute">مفيش خط سير النهارده. التطبيق شغّال عادي — بيع وحصّل من أي عميل.</div>
+{% else %}
+<div class="grid2">
+    <div class="kpi"><small>اتزار</small><b class="num" id="visitsDone">{{ v.done }} من {{ v.total }}</b></div>
+    <div class="kpi"><small>اليوم</small><b class="num">{{ today|date:"j/n/Y" }}</b></div>
+</div>
+{% endif %}
+
+{% for r in v.planned %}
+<div class="card visit" data-status="{{ r.status }}">
+    <div class="row" style="align-items:center;">
+        <div class="grow"><div class="t">{{ forloop.counter }}. {{ r.partner.name }}</div>
+            <div class="muted"><span class="tag">{{ r.label }}</span>{% if r.visit.note %} — {{ r.visit.note }}{% endif %}{% if r.owed %} — عليه {{ r.owed|floatformat:"2g" }}{% endif %}</div></div>
+    </div>
+    <div class="row" style="gap:.4rem; margin-top:.4rem; flex-wrap:wrap;">
+        <a class="btn sm" href="{% url 'invoicing:rep_app_sell' %}?customer={{ r.partner.id }}">🛒 بيع</a>
+        <a class="btn sm ghost" href="{% url 'invoicing:rep_app_customer' r.partner.id %}">💰 تحصيل</a>
+        {% if not r.sold and not r.collected %}
+        <form method="post" style="display:flex; gap:.3rem; flex-wrap:wrap; margin:0;">{% csrf_token %}
+            <input type="hidden" name="partner" value="{{ r.partner.id }}">
+            <select name="reason" required><option value="">مفيش بيع —</option>{% for k, label in reasons %}<option value="{{ k }}" {% if r.visit.reason == k %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+            <input name="note" maxlength="255" placeholder="ملاحظة" value="{{ r.visit.note|default:'' }}">
+            <button class="btn sm ghost">✔</button>
+        </form>
+        {% endif %}
+    </div>
+</div>
+{% endfor %}
+
+{% if v.outside %}
+<div class="card" id="outside">
+    <h2>📍 زيارات خارج الخط</h2>
+    <div class="list">{% for r in v.outside %}<a class="item" href="{% url 'invoicing:rep_app_customer' r.partner.id %}"><div class="grow"><div class="t">{{ r.partner.name }}</div><div class="muted">{{ r.label }}{% if r.owed %} — عليه {{ r.owed|floatformat:"2g" }}{% endif %}</div></div></a>{% endfor %}</div>
+</div>
+{% endif %}
+{% endblock %}

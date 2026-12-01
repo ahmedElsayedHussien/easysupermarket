@@ -116,6 +116,7 @@
     <nav class="bottom">
         <a href="{% url 'invoicing:rep_app_home' %}" class="{% if tab == 'home' %}on{% endif %}"><span>🏠</span>الرئيسية</a>
         <a href="{% url 'invoicing:rep_app_sell' %}" class="{% if tab == 'sell' %}on{% endif %}"><span>🛒</span>بيع</a>
+        <a href="{% url 'invoicing:rep_app_visits' %}" class="{% if tab == 'visits' %}on{% endif %}"><span>🗓️</span>زياراتي</a>
         <a href="{% url 'invoicing:rep_app_customers' %}" class="{% if tab == 'customers' %}on{% endif %}"><span>👥</span>العملاء</a>
         <a href="{% url 'invoicing:rep_app_stock' %}" class="{% if tab == 'van' %}on{% endif %}"><span>🚚</span>العربية</a>
         <a href="{% url 'invoicing:rep_app_loading' %}" class="{% if tab == 'orders' %}on{% endif %}"><span>📋</span>الطلبات</a>

@@ -220,3 +220,82 @@ def filter_customers(qs, rep=None, city='', q=''):
     if q:
         qs = qs.filter(Q(name__icontains=q) | Q(mobile__icontains=q) | Q(phone__icontains=q))
     return qs
+
+
+# ---------------------------------------------------------------- زيارات النهارده (the rep app)
+SOLD, COLLECTED, NOT_VISITED = 'SOLD', 'COLLECTED', 'NOT_VISITED'
+
+
+def touched_partner_ids(rep, date):
+    """(sold, collected): the customers the rep sold to (posted SALE, not a shortage invoice) and collected from
+    (posted receipt in his cash box) on ``date`` — two queries."""
+    from apps.tenant.accounting.models import Voucher
+    sold = set(Invoice.objects.filter(sales_rep=rep, status=Invoice.POSTED, invoice_type=Invoice.SALE, date=date,
+                                      partner__isnull=False)
+               .exclude(partner__is_rep_shortage=True).values_list('partner_id', flat=True))
+    collected = set(Voucher.objects.filter(voucher_type=Voucher.RECEIPT, status=Voucher.POSTED, date=date,
+                                           treasury_id=rep.treasury_id, partner__isnull=False)
+                    .values_list('partner_id', flat=True)) if rep.treasury_id else set()
+    return sold, collected
+
+
+def visit_status(rep, date, partners, touched=None):
+    """{partner_id: {'sold', 'collected', 'visit' (RepVisit|None), 'status', 'label'}} for ``partners`` on ``date``.
+    Computed when shown, never stored: «اتباع» = a posted sale of the rep to him that day (not a shortage invoice),
+    «اتحصّل» = a posted receipt from him in the rep's cash box that day (both may be true); else the reason of a
+    RepVisit, else «ما اتزارش». A fixed number of queries (3) whatever the number of customers."""
+    from .models import RepVisit
+    ids = [p.pk if hasattr(p, 'pk') else p for p in partners]
+    sold, collected = touched if touched is not None else touched_partner_ids(rep, date)
+    visits = {v.partner_id: v for v in RepVisit.objects.filter(rep=rep, date=date, partner_id__in=ids)}
+    out = {}
+    for pid in ids:
+        s, c, v = pid in sold, pid in collected, visits.get(pid)
+        if s or c:
+            status = SOLD if s else COLLECTED
+            label = 'اتباع واتحصّل' if s and c else ('اتباع' if s else 'اتحصّل')
+        elif v is not None:
+            status, label = v.reason, v.get_reason_display()
+        else:
+            status, label = NOT_VISITED, 'ما اتزارش'
+        out[pid] = {'sold': s, 'collected': c, 'visit': v, 'status': status, 'label': label}
+    return out
+
+
+def record_no_sale(rep, partner, date, reason, note='', user=None):
+    """«مفيش بيع»: the reason of a visit with no sale and no collection (once per day; that day it can be changed)."""
+    from .models import RepVisit
+    note = (note or '').strip()[:255]
+    if reason not in dict(RepVisit.REASON_CHOICES):
+        raise ValidationError('اختار السبب.')
+    if reason == RepVisit.OTHER and not note:
+        raise ValidationError('«سبب تاني» لازم تكتب ملاحظة.')
+    if partner is None or partner.rep_assignment_error():
+        raise ValidationError('اختار العميل.')
+    visit, _ = RepVisit.objects.update_or_create(rep=rep, partner=partner, date=date,
+                                                 defaults={'reason': reason, 'note': note, 'created_by': user})
+    return visit
+
+
+def todays_visits(rep, date, open_rows=None):
+    """The page «زيارات النهارده»: today's route in order and, below, the customers sold to / collected from today
+    who are not on it — each with his status and what he owes on the rep's invoices (rep_open_rows, the source of
+    «مستحق التحصيل»). A fixed number of queries."""
+    from apps.tenant.partners.models import Partner
+    from .rep_services import rep_open_rows
+    stops = list(RouteStop.objects.filter(rep=rep, weekday=route_weekday(date)).select_related('partner')
+                 .order_by('sequence', 'id'))
+    route_ids = [s.partner_id for s in stops]
+    sold, collected = touched_partner_ids(rep, date)
+    off_ids = (sold | collected) - set(route_ids)
+    off = list(Partner.objects.filter(pk__in=off_ids).order_by('name')) if off_ids else []
+    status = visit_status(rep, date, route_ids + [p.pk for p in off], touched=(sold, collected))
+    owed = {}
+    for row in (open_rows if open_rows is not None else rep_open_rows([rep]))[rep.pk]:   # reuse rows already read
+        owed[row['partner'].pk] = owed.get(row['partner'].pk, ZERO) + row['outstanding']
+    planned = [{'partner': s.partner, 'stop': s, **status[s.partner_id], 'owed': owed.get(s.partner_id, ZERO)}
+               for s in stops]
+    outside = [{'partner': p, **status[p.pk], 'owed': owed.get(p.pk, ZERO)} for p in off]
+    done = sum(1 for r in planned if r['status'] != NOT_VISITED)
+    return {'planned': planned, 'outside': outside, 'done': done, 'total': len(planned),
+            'weekday_name': dict(RouteStop.WEEKDAY_CHOICES)[route_weekday(date)]}

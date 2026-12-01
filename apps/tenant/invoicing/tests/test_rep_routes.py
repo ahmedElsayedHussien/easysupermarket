@@ -169,3 +169,110 @@ class AssignmentTests(TestCase):
         self.assertContains(self.client.get(reverse('invoicing:rep_list')), reverse('invoicing:rep_customer_assignment'))
         self.assertContains(self.client.get(reverse('invoicing:rep_detail', args=[self.a.pk])),
                             reverse('invoicing:rep_route', args=[self.a.pk]))
+
+
+from django.utils import timezone                                                         # noqa: E402
+
+from apps.tenant.invoicing.tests.test_van_fixes import VanBase                            # noqa: E402
+
+
+class TodaysVisitsTests(VanBase):
+    """Phase 2: «زيارات النهارده» — the status is computed from the day's invoices and receipts."""
+
+    def setUp(self):
+        from apps.tenant.inventory.models import Product
+        Product.objects.filter(pk=self.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
+        self.w.product.refresh_from_db()
+        self.load(100, cost=1)
+        self.today = timezone.localdate()
+        self.cs = [make_partner(f'عميل زيارة {i}') for i in range(5)]
+        svc.transfer_customers(self.cs, self.rep)
+        for c in self.cs:
+            c.refresh_from_db()
+            svc.add_stop(self.rep, c, svc.route_weekday(self.today))
+        login(self.client, self.rep_user)
+
+    def sell(self, partner, payment='CASH'):
+        from apps.tenant.invoicing import van_services as van
+        return van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 1}], partner=partner,
+                            payment=payment)
+
+    def collect(self, partner, amount='50'):
+        from apps.tenant.invoicing import van_services as van
+        return van.rep_collect(self.rep, self.rep_user, partner, D(amount))
+
+    def statuses(self):
+        return svc.visit_status(self.rep, self.today, self.cs)
+
+    def test_every_status(self):
+        c = self.cs
+        self.sell(c[0])
+        self.collect(c[1])
+        self.sell(c[2], payment='CREDIT')
+        self.collect(c[2])
+        svc.record_no_sale(self.rep, c[3], self.today, 'CLOSED', user=self.rep_user)
+        st = self.statuses()
+        self.assertEqual([st[p.pk]['label'] for p in c],
+                         ['اتباع', 'اتحصّل', 'اتباع واتحصّل', 'المحل مقفول', 'ما اتزارش'])
+        self.assertEqual((st[c[2].pk]['sold'], st[c[2].pk]['collected']), (True, True))
+        r = self.client.get(reverse('invoicing:rep_app_visits'))
+        self.assertEqual([x['label'] for x in r.context['v']['planned']],
+                         ['اتباع', 'اتحصّل', 'اتباع واتحصّل', 'المحل مقفول', 'ما اتزارش'])
+        self.assertEqual((r.context['v']['done'], r.context['v']['total']), (4, 5))
+        self.assertEqual(r.context['v']['planned'][2]['owed'], D('50'))           # 100 on credit - 50 collected
+        home = self.client.get(reverse('invoicing:rep_app_home'))
+        self.assertContains(home, '4 من 5')
+        assertInventoryMatchesLedger(self)
+
+    def test_cancelling_the_invoice_brings_the_status_back(self):
+        from apps.tenant.services.invoice_service import cancel_invoice
+        inv = self.sell(self.cs[0])
+        self.assertEqual(self.statuses()[self.cs[0].pk]['label'], 'اتباع')
+        cancel_invoice(inv.id, user=self.w.admin)
+        self.assertEqual(self.statuses()[self.cs[0].pk]['label'], 'ما اتزارش')
+        assertInventoryMatchesLedger(self)
+
+    def test_a_shortage_invoice_is_not_a_sale(self):
+        from apps.tenant.partners.models import rep_shortage_partner
+        shortage = rep_shortage_partner()
+        make_invoice(self.w, lines=[(self.w.product, 1, 15)], partner=shortage, sales_rep=self.rep,
+                     warehouse=self.rep.van_warehouse, treasury=self.rep.treasury)
+        self.assertEqual(svc.visit_status(self.rep, self.today, [shortage])[shortage.pk]['label'], 'ما اتزارش')
+        self.assertEqual(svc.todays_visits(self.rep, self.today)['outside'], [])
+        assertInventoryMatchesLedger(self)
+
+    def test_a_visit_off_the_route_is_listed_below(self):
+        stranger = make_partner('عميل خارج الخط')
+        self.sell(stranger)
+        v = svc.todays_visits(self.rep, self.today)
+        self.assertEqual([(x['partner'].pk, x['label']) for x in v['outside']], [(stranger.pk, 'اتباع')])
+        assertInventoryMatchesLedger(self)
+
+    def test_no_sale_reasons_from_the_page(self):
+        url = reverse('invoicing:rep_app_visits')
+        r = self.client.post(url, {'partner': self.cs[4].pk, 'reason': 'OTHER', 'note': ''}, follow=True)
+        self.assertContains(r, 'لازم تكتب ملاحظة')
+        self.client.post(url, {'partner': self.cs[4].pk, 'reason': 'REFUSED'})
+        self.client.post(url, {'partner': self.cs[4].pk, 'reason': 'OTHER', 'note': 'هيطلب بكرة'})   # same day: edited
+        from apps.tenant.invoicing.models import RepVisit
+        self.assertEqual(list(RepVisit.objects.filter(rep=self.rep, partner=self.cs[4]).values_list('reason', 'note')),
+                         [('OTHER', 'هيطلب بكرة')])
+
+    def test_no_route_today(self):
+        RouteStop.objects.filter(rep=self.rep).delete()
+        r = self.client.get(reverse('invoicing:rep_app_visits'))
+        self.assertContains(r, 'مفيش خط سير النهارده')
+        self.assertContains(self.client.get(reverse('invoicing:rep_app_home')), 'مفيش خط سير النهارده')
+
+    def test_a_fixed_number_of_queries(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        svc.visit_status(self.rep, self.today, self.cs[:1])                 # warm-up (one-time lookups)
+        with CaptureQueriesContext(connection) as one:
+            svc.visit_status(self.rep, self.today, self.cs[:1])
+        with self.assertNumQueries(len(one)):
+            svc.visit_status(self.rep, self.today, self.cs)
+
+    def test_the_bottom_bar_links_to_it(self):
+        self.assertContains(self.client.get(reverse('invoicing:rep_app_home')),
+                            f'href="{reverse("invoicing:rep_app_visits")}"')
