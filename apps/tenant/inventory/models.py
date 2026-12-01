@@ -415,6 +415,25 @@ class ProductUoM(models.Model):
     def __str__(self):
         return f"{self.product.name} - {self.uom.name}"
 
+    def is_used(self):
+        """True when an invoice, quotation, purchase / loading order, stock adjustment or transfer line uses this
+        unit — then it is never deleted (their quantities would lose their unit and factor)."""
+        from apps.tenant.invoicing.models import InvoiceLine, LoadingOrderLine, PurchaseOrderLine, QuotationLine
+        if not self.pk:
+            return False
+        for model in (InvoiceLine, QuotationLine, PurchaseOrderLine, LoadingOrderLine, StockAdjustmentLine,
+                      StockTransferLine):
+            if model.objects.filter(uom_id=self.pk).exists():
+                return True
+        return False
+
+    def delete(self, *args, **kwargs):
+        from django.core.exceptions import ValidationError
+        if self.is_used():
+            raise ValidationError(f'الوحدة «{self.uom.name}» مستخدمة في فواتير أو عروض أسعار أو حركات مخزون — '
+                                  'مينفعش تتمسح.')
+        return super().delete(*args, **kwargs)
+
 
 class ProductBranch(models.Model):
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name='branch_prices')

@@ -1026,6 +1026,8 @@ class QuotationLine(models.Model):
         on_delete=models.SET_NULL,
         verbose_name='وحدة القياس'
     )
+    conversion_factor = models.DecimalField(max_digits=18, decimal_places=4, null=True, blank=True,
+                                            verbose_name='معامل التحويل وقت العرض')
     discount_amount = MoneyField(
         default=Decimal('0'),
         verbose_name='قيمة الخصم'
@@ -1071,16 +1073,16 @@ class QuotationLine(models.Model):
         return 'قطعة'
 
     @property
-    def conversion_factor(self):
-        if self.uom and getattr(self.uom, 'conversion_factor', None):
-            return self.uom.conversion_factor
-        return Decimal('1')
-
-    @property
     def base_quantity(self):
-        return (self.quantity or Decimal('0')) * self.conversion_factor
+        return (self.quantity or Decimal('0')) * (self.conversion_factor or Decimal('1'))
 
     def save(self, *args, **kwargs):
+        # the unit's factor when the line was written (like InvoiceLine): the quotation keeps its quantities
+        # right even if the product's unit changes or is removed later
+        if self.uom_id and self.uom and self.uom.conversion_factor:
+            self.conversion_factor = self.uom.conversion_factor
+        elif not self.conversion_factor:
+            self.conversion_factor = Decimal('1')
         a = line_amounts(self.quantity, self.unit_price, discount_pct=self.discount_pct,
                          tax_rate=self.tax_rate, wht_rate=self.wht_rate)          # same rule as InvoiceLine
         self.discount_amount, self.subtotal = a['discount'], a['subtotal']

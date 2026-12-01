@@ -67,9 +67,23 @@ class ProductUoMForm(BaseGlassForm):
         model = ProductUoM
         fields = ['uom', 'conversion_factor', 'barcode', 'is_base']
 
+class BaseProductUoMFormSet(forms.BaseInlineFormSet):
+    """A unit used by invoices / quotations / stock moves cannot be deleted from the product screen."""
+
+    def clean(self):
+        super().clean()
+        used = [form.instance.uom.name for form in self.deleted_forms
+                if form.instance.pk and form.instance.is_used()]
+        if used:
+            raise forms.ValidationError(
+                'الوحدة ' + '، '.join(f'«{n}»' for n in used) + ' مستخدمة في فواتير أو عروض أسعار أو حركات مخزون — '
+                'مينفعش تتمسح. سيبها زي ما هي.')
+
+
 ProductUoMFormSet = inlineformset_factory(
     Product,
     ProductUoM,
+    formset=BaseProductUoMFormSet,
     form=ProductUoMForm,
     fields=['uom', 'conversion_factor', 'barcode', 'is_base'],
     extra=1,
