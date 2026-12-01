@@ -1171,6 +1171,8 @@ class SalesRep(models.Model):
                                           verbose_name='نسبة العمولة %')
     monthly_target = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal('0'),
                                          verbose_name='التارجت الشهري')
+    # the most the rep's credit sales may still owe at once (rep_services.rep_credit_exposure); blank = no limit
+    credit_limit = MoneyField(null=True, blank=True, verbose_name='حد الآجل')
     treasury = models.ForeignKey('accounting.Treasury', on_delete=models.SET_NULL, null=True, blank=True,
                                  related_name='sales_reps', verbose_name='خزنة المندوب')
     source_warehouse = models.ForeignKey('inventory.Warehouse', on_delete=models.SET_NULL, null=True, blank=True,

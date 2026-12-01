@@ -16,6 +16,38 @@ ZERO = Decimal('0')
 MONEY = DecimalField(max_digits=18, decimal_places=2)
 
 
+def rep_credit_exposure(reps):
+    """{rep_id: {'limit', 'used', 'available'}} for a list of reps at once.
+
+    used = what the rep's posted credit sales still owe: open_invoices() of every customer the reps sold to on
+    credit, keeping the rows whose invoice is the rep's — returns, allocated receipts and (oldest first) the
+    customer's unallocated payments already taken off. available = max(limit - used, 0); None when the rep has no
+    limit. A fixed number of queries whatever the number of reps or customers (rep shortage invoices are cash, so
+    they never count)."""
+    from apps.tenant.accounting.allocation_services import open_invoices
+    from apps.tenant.partners.models import Partner
+    reps = list(reps)
+    if not reps:
+        return {}
+    ids = [r.pk for r in reps]
+    on_credit = (Invoice.objects.filter(status=Invoice.POSTED, invoice_type=Invoice.SALE, sales_rep_id__in=ids)
+                 .filter(Q(payment_type=Invoice.CREDIT) | Q(payment_type=Invoice.SPLIT, paid_credit__gt=0)))
+    customers = Partner.objects.filter(pk__in=on_credit.values('partner_id'))
+    used = {i: ZERO for i in ids}
+    for data in open_invoices(customers, 'SALE').values():
+        for row in data['rows']:
+            rep_id = row['invoice'].sales_rep_id
+            if rep_id in used:
+                used[rep_id] += row['outstanding']
+    out = {}
+    for rep in reps:
+        limit = money(rep.credit_limit) if rep.credit_limit is not None else None
+        u = money(used[rep.pk])
+        out[rep.pk] = {'limit': limit, 'used': u,
+                       'available': None if limit is None else money(max(limit - u, ZERO))}
+    return out
+
+
 def rep_for_user(user):
     emp = getattr(user, 'employee_profile', None) if getattr(user, 'is_authenticated', False) else None
     if emp is None:
