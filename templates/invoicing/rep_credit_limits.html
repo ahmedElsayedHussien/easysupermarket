@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% load idempotency_tags %}
+
+{% block title %}{{ title }}{% endblock %}
+{% block extra_css %}{% include "invoicing/_van_css.html" %}
+<style>
+    .lvl { display:inline-block; min-width:3.2rem; padding:.15rem .5rem; border-radius:999px; font-weight:700; text-align:center; }
+    .lvl.green  { background:rgba(34,197,94,.15);  color:#22c55e; }
+    .lvl.yellow { background:rgba(234,179,8,.15);  color:#eab308; }
+    .lvl.red    { background:rgba(239,68,68,.15);  color:#ef4444; }
+    .limit-in { width:9rem; text-align:left; direction:ltr; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="vn">
+    <div class="vn-panel">
+        <div class="vn-head"><h1>🚚 حدود آجل المناديب</h1></div>
+        <p class="note">حد الآجل = أقصى مبلغ ممكن يكون مفتوح على فواتير المندوب الآجلة في نفس الوقت. لما يوصل للحد البيع الآجل بيقف، ولما يحصّل بيرجع يبيع آجل. البيع الكاش مش متأثر. الخانة الفاضية = مفيش حد.</p>
+    </div>
+
+    <form method="post" class="vn-panel">
+        {% csrf_token %} {% idempotency_input %}
+        {% if rows %}
+        <table class="tbl">
+            <thead><tr><th>المندوب</th><th>الفرع</th><th>الحد</th><th>المستخدم</th><th>المتاح</th><th>الاستخدام</th></tr></thead>
+            <tbody>
+            {% for r in rows %}
+                <tr>
+                    <td>{{ r.rep }}</td>
+                    <td>{{ r.rep.employee.branch.name|default:"—" }}</td>
+                    <td><input class="limit-in" type="number" name="limit_{{ r.rep.id }}" min="0" step="0.01"
+                               value="{% if r.limit is not None %}{{ r.limit|stringformat:'s' }}{% endif %}" placeholder="مفيش حد"></td>
+                    <td>{{ r.used|floatformat:"2g" }}</td>
+                    <td>{% if r.available is None %}مفيش حد{% else %}<strong>{{ r.available|floatformat:"2g" }}</strong>{% endif %}</td>
+                    <td>{% if r.pct is None %}—{% else %}<span class="lvl {{ r.level }}">{{ r.pct }}%</span>{% endif %}</td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        <div class="actions"><button class="vn-btn primary">💾 حفظ</button></div>
+        {% else %}
+        <p class="note">مفيش مناديب نشطين في فروعك.</p>
+        {% endif %}
+    </form>
+</div>
+{% endblock %}

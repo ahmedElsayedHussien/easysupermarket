@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from apps.tenant.core.access import allowed_branches, filter_by_branch
 from apps.tenant.core.decorators import custom_permission_required
+from apps.tenant.core.idempotency import idempotent_post
 from apps.tenant.core.models import Employee
 from apps.tenant.inventory.models import InventoryBatch, Warehouse
 
@@ -208,3 +209,76 @@ def rep_detail(request, pk):
         'can_change': request.user.has_perm('invoicing.change_salesrep'),
         'can_approve': request.user.has_perm('invoicing.add_repcommission'),
     })
+
+
+# ---------------------------------------------------------------------------- حدود آجل المناديب
+def _usage_level(e):
+    """(percent used, colour) — green under 80%, yellow 80-99%, red at 100% or more; no limit: (None, '')."""
+    if e['limit'] is None:
+        return None, ''
+    pct = Decimal('100') if e['limit'] <= 0 else (e['used'] / e['limit'] * 100).quantize(Decimal('1'))
+    if e['limit'] <= 0 and e['used'] <= 0:
+        pct = Decimal('100')                      # a zero limit: no credit at all
+    return pct, ('red' if pct >= 100 else 'yellow' if pct >= 80 else 'green')
+
+
+def _parse_limit(raw, rep):
+    """'' -> None (no limit); else a money amount >= 0."""
+    from apps.tenant.core.money import money
+    raw = (raw or '').strip().replace(',', '')
+    if raw == '':
+        return None
+    try:
+        value = money(Decimal(raw))
+    except (InvalidOperation, ValueError):
+        raise ValidationError(f'حد الآجل لـ {rep} مش رقم صحيح.')
+    if value < 0:
+        raise ValidationError(f'حد الآجل لـ {rep} لازم يكون صفر أو أكتر.')
+    return value
+
+
+@login_required
+@custom_permission_required('invoicing.set_rep_credit_limit', redirect_url='core:main_screen')
+@idempotent_post
+def rep_credit_limits(request):
+    """حدود آجل المناديب: every active rep of the user's branches, his limit (editable), what his credit sales owe
+    and what is left — one rep_credit_exposure() call for the whole table, one «حفظ» for all of it. Every change
+    is in the AuditLog (core.audit TRACKED); a limit under what is already used is saved with a warning."""
+    from django.db import transaction
+    reps = list(_reps(request).filter(is_active=True).order_by('employee__user__first_name', 'pk'))
+    if request.method == 'POST':
+        try:
+            changed = []
+            for rep in reps:
+                key = f'limit_{rep.pk}'
+                if key not in request.POST:
+                    continue
+                value = _parse_limit(request.POST.get(key), rep)
+                if value != rep.credit_limit:
+                    rep.credit_limit = value
+                    changed.append(rep)
+            with transaction.atomic():
+                for rep in changed:
+                    rep.save(update_fields=['credit_limit'])        # audited (old -> new, who)
+            if changed:
+                messages.success(request, f'اتحفظت حدود الآجل ({len(changed)} مندوب).')
+                exposure = svc.rep_credit_exposure(changed)
+                for rep in changed:
+                    e = exposure[rep.pk]
+                    if e['limit'] is not None and e['used'] > e['limit']:
+                        messages.warning(request, f'{rep}: المستخدم {e["used"]:,.2f} أكبر من الحد {e["limit"]:,.2f} — '
+                                                  'البيع الآجل للمندوب هيقف لحد ما يحصّل.')
+            else:
+                messages.info(request, 'مفيش تغيير في الحدود.')
+        except ValidationError as e:
+            messages.error(request, ' '.join(e.messages))
+        return redirect('core:rep_credit_limits')
+
+    exposure = svc.rep_credit_exposure(reps)
+    rows = []
+    for rep in reps:
+        e = exposure[rep.pk]
+        pct, level = _usage_level(e)
+        rows.append({'rep': rep, 'limit': e['limit'], 'used': e['used'], 'available': e['available'],
+                     'pct': pct, 'level': level})
+    return render(request, 'invoicing/rep_credit_limits.html', {'title': 'حدود آجل المناديب', 'rows': rows})

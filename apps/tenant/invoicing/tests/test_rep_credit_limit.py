@@ -230,3 +230,107 @@ class CreditLimitRaceTests(TransactionTestCase):
         self.assertEqual(sorted(outcomes), ['OK', 'REFUSED'])
         self.assertEqual(Invoice.objects.filter(sales_rep=rep, status=Invoice.POSTED).count(), 1)
         self.assertEqual(rep_credit_exposure([rep])[rep.pk]['used'], D('600'))
+
+
+from django.urls import reverse                                                          # noqa: E402
+
+
+class CreditLimitScreenTests(VanBase):
+    """Phase 3: «حدود آجل المناديب» — one table, one save, audited, refused without the permission."""
+
+    def setUp(self):
+        from apps.tenant.inventory.models import Product
+        from apps.tenant.core.tests.factories import login
+        Product.objects.filter(pk=self.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
+        self.w.product.refresh_from_db()
+        self.load(2000, cost=1)
+        self.c1 = make_partner('عميل الشاشة')
+        self.url = reverse('core:rep_credit_limits')
+        login(self.client, self.w.admin)
+
+    def save(self, value, follow=True):
+        import uuid
+        return self.client.post(self.url, {f'limit_{self.rep.pk}': value, 'idempotency_key': str(uuid.uuid4())},
+                                follow=follow)
+
+    def sell(self, amount):
+        return van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': amount / 100}],
+                            partner=self.c1, payment='CREDIT')
+
+    def msgs(self, r, level):
+        return [str(m) for m in r.context['messages'] if m.level_tag == level]
+
+    def test_the_admin_sets_a_limit_and_the_rep_is_checked_by_it_at_once(self):
+        r = self.save('100000')
+        self.assertTrue(self.msgs(r, 'success'))
+        self.rep.refresh_from_db()
+        self.assertEqual(self.rep.credit_limit, D('100000'))
+        self.sell(100000)
+        with self.assertRaisesMessage(ValidationError, 'حد الآجل'):
+            self.sell(100)
+        assertInventoryMatchesLedger(self)
+
+    def test_the_table_shows_the_figures_of_rep_credit_exposure(self):
+        self.save('100000')
+        self.rep.refresh_from_db()
+        self.sell(85000)
+        r = self.client.get(self.url)
+        row = next(x for x in r.context['rows'] if x['rep'].pk == self.rep.pk)
+        e = rep_credit_exposure([self.rep])[self.rep.pk]
+        self.assertEqual((row['limit'], row['used'], row['available']), (e['limit'], e['used'], e['available']))
+        self.assertEqual((row['pct'], row['level']), (D('85'), 'yellow'))
+        self.assertContains(r, 'lvl yellow')
+        assertInventoryMatchesLedger(self)
+
+    def test_the_change_is_in_the_audit_log(self):
+        from django.contrib.contenttypes.models import ContentType
+        from apps.tenant.core.models import AuditLog
+        self.save('100000')
+        self.save('50000')
+        logs = AuditLog.objects.filter(content_type=ContentType.objects.get_for_model(SalesRep),
+                                       object_id=str(self.rep.pk), action='UPDATE').order_by('id')
+        self.assertEqual(logs.count(), 2)
+        last = logs.last()
+        self.assertEqual(last.user, self.w.admin)
+        old, new = last.changes['حد الآجل']
+        self.assertEqual((D(str(old).replace(',', '')), D(str(new).replace(',', ''))), (D('100000'), D('50000')))
+
+    def test_a_limit_under_what_is_used_is_saved_with_a_warning_and_credit_stops(self):
+        self.sell(30000)                                     # no limit yet
+        r = self.save('20000')
+        self.assertTrue([m for m in self.msgs(r, 'warning') if 'البيع الآجل للمندوب هيقف' in m])
+        self.rep.refresh_from_db()
+        self.assertEqual(self.rep.credit_limit, D('20000'))
+        with self.assertRaisesMessage(ValidationError, 'المتاح 0.00'):
+            self.sell(100)
+        assertInventoryMatchesLedger(self)
+
+    def test_a_negative_limit_is_refused(self):
+        r = self.save('-5')
+        self.assertTrue([m for m in self.msgs(r, 'error') if 'صفر أو أكتر' in m])
+        self.rep.refresh_from_db()
+        self.assertIsNone(self.rep.credit_limit)
+
+    def test_a_blank_box_means_no_limit(self):
+        self.save('100000')
+        self.save('')
+        self.rep.refresh_from_db()
+        self.assertIsNone(self.rep.credit_limit)
+
+    def test_without_the_permission_no_screen_and_no_save(self):
+        from apps.tenant.core.tests.factories import login
+        clerk = make_user('credit_clerk', role='ACCOUNTANT', branch=self.w.branch, perms=('invoicing.view_salesrep',))
+        login(self.client, clerk)
+        self.assertEqual(self.client.get(self.url).status_code, 302)
+        self.save('100000', follow=False)
+        self.rep.refresh_from_db()
+        self.assertIsNone(self.rep.credit_limit)
+
+    def test_the_permission_is_in_the_catalog_for_the_manager_only_by_default(self):
+        from apps.tenant.core.permission_catalog import ALL_PERMS, ROLE_DEFAULTS
+        self.assertIn('invoicing.set_rep_credit_limit', ALL_PERMS)
+        self.assertEqual([role for role, codes in ROLE_DEFAULTS.items() if 'invoicing.set_rep_credit_limit' in codes],
+                         ['MANAGER'])
+
+    def test_the_admin_dashboard_links_to_it(self):
+        self.assertContains(self.client.get(reverse('core:admin_dashboard')), self.url)

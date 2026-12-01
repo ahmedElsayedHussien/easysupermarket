@@ -25,6 +25,7 @@ SECTIONS = [
         ('invoicing.add_salesrep', 'إضافة مندوب'),
         ('invoicing.change_salesrep', 'تعديل إعدادات المندوب (العربية، الخزنة، العمولة، التارجت)'),
         ('invoicing.add_repcommission', 'اعتماد عمولة المندوب الشهرية (بتتضاف للمسير)'),
+        ('invoicing.set_rep_credit_limit', 'حدود آجل المناديب: تحديد أقصى مبلغ آجل مفتوح لكل مندوب'),
         ('invoicing.use_rep_app', 'واجهة المندوب على الموبايل: البيع من العربية، التحصيل، طلب تحميل وتفريغ'),
         ('invoicing.view_loadingorder', 'عرض طلبات تحميل المناديب'),
         ('invoicing.approve_loadingorder', 'اعتماد طلب التحميل (وتعديل الكميات المعتمدة)'),

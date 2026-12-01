@@ -3,11 +3,13 @@ from . import views
 from . import reports_views
 from . import reports_extra
 from . import pwa
+from apps.tenant.invoicing.rep_views import rep_credit_limits
 
 app_name = 'core'
 urlpatterns = [
     path('', views.main_screen, name='main_screen'),
     path('dashboard/', views.admin_dashboard, name='admin_dashboard'),
+    path('admin/rep-credit-limits/', rep_credit_limits, name='rep_credit_limits'),
     path('settings/', views.settings_dashboard, name='settings_dashboard'),
     path('settings/branches/', views.BranchListView.as_view(), name='branch_list'),
     path('settings/branches/create/', views.BranchCreateView.as_view(), name='branch_create'),
