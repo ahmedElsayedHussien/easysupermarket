@@ -1,0 +1,77 @@
+"""Guard: every page of apps/tenant is closed to a visitor who is not logged in.
+
+Walks every URL pattern of the tenant site (config.urls) whose view lives in apps/tenant, fills the path converters
+(<int:…> = 1, <str:…> = 'x', …) and requests it anonymously. A page must answer with a redirect that ends on the
+login page, or 401 / 403. A 405 (POST only) is tried again as a POST. Anything else — a 200, or a 404 / 500 meaning
+the view ran before any check — fails, except the explicit OPEN list below. This replaces checking by hand that a
+helper inserted above a view did not steal its decorators."""
+import re
+import uuid
+
+from django.conf import settings
+from django.test import TestCase
+from django.urls import URLPattern, URLResolver, get_resolver
+
+from apps.tenant.core.tests.factories import build_world
+
+# pages that are meant to be open without logging in (url name or path)
+OPEN = {
+    'login', 'logout', 'pwa_manifest', 'pwa_sw',
+}
+
+CONVERTERS = {'int': '1', 'str': 'x', 'slug': 'x', 'path': 'x', 'uuid': str(uuid.uuid4())}
+
+
+def tenant_pages():
+    """(path, name, view module) of every non-regex URL pattern whose view is in apps/tenant."""
+    out = []
+
+    def walk(patterns, prefix, ns):
+        for p in patterns:
+            if isinstance(p, URLResolver):
+                walk(p.url_patterns, prefix + str(p.pattern), (ns + ':' if ns else '') + (p.namespace or '') if
+                     p.namespace else ns)
+            elif isinstance(p, URLPattern):
+                route = prefix + str(p.pattern)
+                if '^' in route or '(?' in route:                 # regex patterns: favicon / static helpers
+                    continue
+                view = p.callback
+                module = getattr(view, '__module__', '') or ''
+                if hasattr(view, 'view_class'):
+                    module = view.view_class.__module__
+                if not module.startswith('apps.tenant'):
+                    continue
+                path = '/' + re.sub(r'<(?:(\w+):)?\w+>', lambda m: CONVERTERS.get(m.group(1) or 'str', 'x'), route)
+                out.append((path, p.name or '', module))
+
+    walk(get_resolver('config.urls').url_patterns, '', '')
+    return out
+
+
+class AnonymousIsShutOutTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.w = build_world()
+
+    def verdict(self, path, method='get'):
+        r = getattr(self.client, method)(path, follow=True)
+        chain = [url for url, _ in r.redirect_chain]
+        if r.status_code in (401, 403):
+            return 'ok'
+        if chain and r.request['PATH_INFO'].startswith(settings.LOGIN_URL):
+            return 'ok'
+        if r.status_code == 405 and method == 'get':
+            return self.verdict(path, 'post')
+        return f'{method.upper()} {r.status_code} (redirects: {chain})'
+
+    def test_no_tenant_page_opens_without_logging_in(self):
+        pages = tenant_pages()
+        self.assertGreater(len(pages), 100)                       # really walking the site
+        leaks = []
+        for path, name, module in pages:
+            if name in OPEN or path in OPEN:
+                continue
+            v = self.verdict(path)
+            if v != 'ok':
+                leaks.append(f'{path} [{name}] {module}: {v}')
+        self.assertEqual(leaks, [], 'open without logging in:\n' + '\n'.join(leaks))

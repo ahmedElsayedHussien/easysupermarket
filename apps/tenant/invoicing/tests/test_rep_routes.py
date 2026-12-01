@@ -463,3 +463,65 @@ class VisitsReportTests(_VisitsBase):
         import datetime as dt
         with self.assertRaisesMessage(ValidationError, 'الفترة أطول'):
             svc.rep_visits_report([self.rep], self.today - dt.timedelta(days=200), self.today)
+
+
+class RouteReviewFixTests(_VisitsBase):
+    """After review: stopped customers are not planned; «مفيش بيع» only for a customer the rep is responsible for."""
+
+    def stop_customer(self, partner):
+        from apps.tenant.partners.models import Partner
+        Partner.objects.filter(pk=partner.pk).update(is_active=False)
+
+    def test_a_stopped_customer_is_not_planned_anywhere(self):
+        self.stop_customer(self.cs[0])
+        v = svc.todays_visits(self.rep, self.today)
+        self.assertNotIn(self.cs[0].pk, [x['partner'].pk for x in v['planned']])
+        self.assertEqual(v['total'], 4)
+        row = svc.rep_visits_report([self.rep], self.today, self.today)[0]
+        self.assertEqual((row['planned'], row['visited'], row['not_visited']), (4, 0, 4))
+        login(self.client, self.w.admin)
+        r = self.client.get(reverse('invoicing:rep_route', args=[self.rep.pk]))
+        day = r.context['days'][svc.route_weekday(self.today)]
+        self.assertEqual((len(day['stops']), day['active']), (5, 4))           # listed, not counted
+        self.assertContains(r, 'موقوف')
+
+    def test_no_sale_only_for_his_route_his_customers_or_unassigned(self):
+        from apps.tenant.invoicing.tests.test_rep_routes import set_assigned_only
+        other = make_rep(self.w, 'nosale_other_rep')
+        theirs, free = make_partner('عميل المندوب التاني'), make_partner('عميل من غير مندوب')
+        svc.transfer_customers([theirs], other)
+        theirs.refresh_from_db()
+        svc.record_no_sale(self.rep, self.cs[0], self.today, 'CLOSED')           # on his route today
+        svc.record_no_sale(self.rep, free, self.today, 'NO_NEED')               # unassigned
+        set_assigned_only(False)
+        with self.assertRaisesMessage(ValidationError, 'العميل ده مش في خط سيرك ولا من عملائك'):
+            svc.record_no_sale(self.rep, theirs, self.today, 'CLOSED')
+        set_assigned_only(True)
+        with self.assertRaisesMessage(ValidationError, f'العميل ده تبع المندوب {other}'):
+            svc.record_no_sale(self.rep, theirs, self.today, 'CLOSED')
+
+    def test_a_customer_moved_mid_day_leaves_the_old_reps_hands(self):
+        other = make_rep(self.w, 'nosale_new_rep')
+        svc.record_no_sale(self.rep, self.cs[1], self.today, 'CLOSED')
+        svc.transfer_customers([self.cs[1]], other)
+        self.cs[1].refresh_from_db()
+        with self.assertRaisesMessage(ValidationError, 'مش في خط سيرك ولا من عملائك'):
+            svc.record_no_sale(self.rep, self.cs[1], self.today, 'REFUSED')
+
+    def test_the_partner_screen_takes_the_rep_from_the_users_branches(self):
+        from apps.tenant.core.tests.factories import make_branch
+        far_user = make_user('far_branch_rep', role='SALES_REP', branch=make_branch('فرع بعيد'))
+        far = SalesRep.objects.create(employee=far_user.employee_profile, source_warehouse=self.w.warehouse)
+        manager = make_user('branch_manager', role='MANAGER', branch=self.w.branch,
+                            perms=('partners.change_partner', 'invoicing.manage_rep_routes'))
+        login(self.client, manager)
+        p = make_partner('عميل الفرع')
+        url = reverse('partners:partner_edit', args=[p.pk])
+        data = {'name': p.name, 'partner_type': 'CUSTOMER', 'opening_balance': '0', 'opening_balance_type': 'DEBIT'}
+        r = self.client.post(url, dict(data, sales_rep=far.pk), follow=True)
+        self.assertContains(r, 'مش من فروعك')
+        p.refresh_from_db()
+        self.assertIsNone(p.sales_rep_id)
+        self.client.post(url, dict(data, sales_rep=self.rep.pk))
+        p.refresh_from_db()
+        self.assertEqual(p.sales_rep_id, self.rep.pk)

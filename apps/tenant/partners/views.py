@@ -89,15 +89,19 @@ def _identity_fields(request):
             'eta_building_number': g('eta_building_number', 50)}
 
 
+def _assignable_reps(request):
+    """The reps offered on the partner screen: active, of the user's branches."""
+    from apps.tenant.core.access import filter_by_branch
+    from apps.tenant.invoicing.models import SalesRep
+    return filter_by_branch(SalesRep.objects.filter(is_active=True).select_related('employee__user'), request,
+                            'employee__branch')
+
+
 def _rep_field_context(request):
     """«المندوب المسؤول» on the partner screen: shown to invoicing.manage_rep_routes only."""
     if not request.user.has_perm('invoicing.manage_rep_routes'):
         return {'can_assign_rep': False}
-    from apps.tenant.core.access import filter_by_branch
-    from apps.tenant.invoicing.models import SalesRep
-    reps = filter_by_branch(SalesRep.objects.filter(is_active=True).select_related('employee__user'), request,
-                            'employee__branch')
-    return {'can_assign_rep': True, 'sales_reps': reps}
+    return {'can_assign_rep': True, 'sales_reps': _assignable_reps(request)}
 
 
 def _assign_rep_from_form(request, partner):
@@ -106,10 +110,12 @@ def _assign_rep_from_form(request, partner):
     if 'sales_rep' not in request.POST or not request.user.has_perm('invoicing.manage_rep_routes'):
         return
     from django.core.exceptions import ValidationError
-    from apps.tenant.invoicing.models import SalesRep
     from apps.tenant.invoicing.route_services import transfer_customers
     rep_id = request.POST.get('sales_rep') or ''
-    rep = SalesRep.objects.filter(pk=rep_id).first() if rep_id else None
+    rep = _assignable_reps(request).filter(pk=rep_id).first() if rep_id else None
+    if rep_id and rep is None:
+        messages.error(request, 'اتحفظ الشريك، بس المندوب المسؤول ما اتغيرش: المندوب ده مش من فروعك.')
+        return
     if (rep.pk if rep else None) == partner.sales_rep_id:
         return
     try:

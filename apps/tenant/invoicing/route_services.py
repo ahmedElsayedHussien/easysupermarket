@@ -192,10 +192,14 @@ def copy_day(rep, from_weekday, to_weekday):
 
 
 def route_days(rep):
-    """[{weekday, name, stops}] for the 7 days, stops in order (one query)."""
+    """[{weekday, name, stops, active}] for the 7 days, stops in order (one query). A stopped customer is still
+    listed (marked «موقوف», to be removed) but not counted in ``active``."""
     stops = list(RouteStop.objects.filter(rep=rep).select_related('partner').order_by('weekday', 'sequence', 'id'))
-    return [{'weekday': wd, 'name': name, 'stops': [s for s in stops if s.weekday == wd]}
-            for wd, name in RouteStop.WEEKDAY_CHOICES]
+    days = []
+    for wd, name in RouteStop.WEEKDAY_CHOICES:
+        day = [s for s in stops if s.weekday == wd]
+        days.append({'weekday': wd, 'name': name, 'stops': day, 'active': sum(1 for s in day if s.partner.is_active)})
+    return days
 
 
 def customers_off_route(rep):
@@ -273,6 +277,13 @@ def record_no_sale(rep, partner, date, reason, note='', user=None):
         raise ValidationError('«سبب تاني» لازم تكتب ملاحظة.')
     if partner is None or partner.rep_assignment_error():
         raise ValidationError('اختار العميل.')
+    on_route = RouteStop.objects.filter(rep=rep, partner=partner, weekday=route_weekday(date)).exists()
+    if not (on_route or partner.sales_rep_id in (None, rep.pk)):
+        # another rep's customer, setting on or off: a «no sale» there says nothing about this rep's route
+        from .van_services import _assigned_only
+        if _assigned_only():
+            raise ValidationError(f'العميل ده تبع المندوب {partner.sales_rep}.')      # = check_rep_customer
+        raise ValidationError('العميل ده مش في خط سيرك ولا من عملائك.')
     visit, _ = RepVisit.objects.update_or_create(rep=rep, partner=partner, date=date,
                                                  defaults={'reason': reason, 'note': note, 'created_by': user})
     return visit
@@ -284,8 +295,8 @@ def todays_visits(rep, date, open_rows=None):
     «مستحق التحصيل»). A fixed number of queries."""
     from apps.tenant.partners.models import Partner
     from .rep_services import rep_open_rows
-    stops = list(RouteStop.objects.filter(rep=rep, weekday=route_weekday(date)).select_related('partner')
-                 .order_by('sequence', 'id'))
+    stops = list(RouteStop.objects.filter(rep=rep, weekday=route_weekday(date), partner__is_active=True)
+                 .select_related('partner').order_by('sequence', 'id'))          # a stopped customer is not planned
     route_ids = [s.partner_id for s in stops]
     sold, collected = touched_partner_ids(rep, date)
     off_ids = (sold | collected) - set(route_ids)
@@ -315,7 +326,8 @@ def visit_activity(reps, date_from, date_to):
     reps = list(reps)
     ids = [r.pk for r in reps]
     stops = {r.pk: {wd: [] for wd in range(7)} for r in reps}
-    for s in RouteStop.objects.filter(rep_id__in=ids).select_related('partner').order_by('weekday', 'sequence', 'id'):
+    for s in (RouteStop.objects.filter(rep_id__in=ids, partner__is_active=True)          # stopped: not planned
+              .select_related('partner').order_by('weekday', 'sequence', 'id')):
         stops[s.rep_id][s.weekday].append(s)
     sold, collected, visits = {}, {}, {}
     for rep_id, pid, d in (Invoice.objects.filter(sales_rep_id__in=ids, status=Invoice.POSTED,
@@ -368,6 +380,7 @@ def rep_visits_report(reps, date_from, date_to):
                     row['reason'] += 1
                     row['reasons'][st['label']] += 1
             row['outside'] += len((day_sold | day_coll) - {s.partner_id for s in route})
+        row['visited'] = row['planned'] - row['not_visited']
         row['compliance'] = (round((row['planned'] - row['not_visited']) * 100 / row['planned'], 1)
                              if row['planned'] else None)
         row['reasons'] = sorted(row['reasons'].items(), key=lambda x: -x[1])

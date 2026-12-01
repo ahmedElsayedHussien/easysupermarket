@@ -23,10 +23,10 @@
     <div class="days">
         {% for d in days %}
         <div class="vn-panel day" id="day{{ d.weekday }}">
-            <h3>{{ d.name }} <span class="sub">({{ d.stops|length }})</span></h3>
+            <h3>{{ d.name }} <span class="sub">({{ d.active }})</span></h3>
             {% for s in d.stops %}
             <div class="stop">
-                <span class="nm">{{ forloop.counter }}. {{ s.partner.name }}</span>
+                <span class="nm">{{ forloop.counter }}. {{ s.partner.name }}{% if not s.partner.is_active %} <span class="sub stopped" style="color:var(--neon-red);">موقوف</span>{% endif %}</span>
                 <form method="post">{% csrf_token %}{% idempotency_input %}<input type="hidden" name="stop" value="{{ s.id }}"><button name="action" value="up" title="لفوق">▲</button><button name="action" value="down" title="لتحت">▼</button></form>
                 <form method="post">{% csrf_token %}{% idempotency_input %}<input type="hidden" name="stop" value="{{ s.id }}"><input class="pos" type="number" name="position" min="1" value="{{ forloop.counter }}"><button name="action" value="position">↵</button></form>
                 <form method="post">{% csrf_token %}{% idempotency_input %}<input type="hidden" name="stop" value="{{ s.id }}"><button name="action" value="remove" title="شيل">✖</button></form>

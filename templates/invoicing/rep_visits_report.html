@@ -19,7 +19,7 @@
     <div class="vn-panel">
         {% if rows %}
         <table class="tbl">
-            <thead><tr><th>المندوب</th><th>المخطط</th><th>اتباع</th><th>اتحصّل</th><th>بسبب</th><th>ما اتزارش</th><th>خارج الخط</th><th>الالتزام</th></tr></thead>
+            <thead><tr><th>المندوب</th><th>المخطط</th><th>اتزار</th><th>اتباع</th><th>اتحصّل</th><th>بسبب</th><th>ما اتزارش</th><th>خارج الخط</th><th>الالتزام</th></tr></thead>
             <tbody>
             {% for r in rows %}
             <tr>
@@ -27,7 +27,7 @@
                     {% if r.reasons %}<p class="note"><strong>أسباب «مفيش بيع»:</strong> {% for label, n in r.reasons %}{{ label }} ({{ n }}){% if not forloop.last %}، {% endif %}{% endfor %}</p>{% endif %}
                     {% if r.missed %}<table class="tbl"><thead><tr><th>اليوم</th><th>العميل اللي ما اتزارش</th></tr></thead><tbody>{% for m in r.missed %}<tr><td>{{ m.date|date:"D j/n" }}</td><td>{{ m.partner.name }}</td></tr>{% endfor %}</tbody></table>{% endif %}
                 </details></td>
-                <td>{{ r.planned }}</td><td>{{ r.sold }}</td><td>{{ r.collected }}</td><td>{{ r.reason }}</td>
+                <td>{{ r.planned }}</td><td>{{ r.visited }}</td><td>{{ r.sold }}</td><td>{{ r.collected }}</td><td>{{ r.reason }}</td>
                 <td{% if r.not_visited %} class="bad"{% endif %}>{{ r.not_visited }}</td><td>{{ r.outside }}</td>
                 <td>{% if r.compliance is None %}—{% else %}<strong>{{ r.compliance }}%</strong>{% endif %}</td>
             </tr>

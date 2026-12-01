@@ -135,10 +135,10 @@ def _visits_excel(data, date_from, date_to):
     ws = wb.active
     ws.title = 'الالتزام'
     ws.sheet_view.rightToLeft = True
-    ws.append(['المندوب', 'المخطط', 'اتباع', 'اتحصّل', 'بسبب', 'ما اتزارش', 'خارج الخط', 'الالتزام %'])
+    ws.append(['المندوب', 'المخطط', 'اتزار', 'اتباع', 'اتحصّل', 'بسبب', 'ما اتزارش', 'خارج الخط', 'الالتزام %'])
     for r in data:
-        ws.append([str(r['rep']), r['planned'], r['sold'], r['collected'], r['reason'], r['not_visited'],
-                   r['outside'], r['compliance']])
+        ws.append([str(r['rep']), r['planned'], r['visited'], r['sold'], r['collected'], r['reason'],
+                   r['not_visited'], r['outside'], r['compliance']])
     missed = wb.create_sheet('ما اتزارش')
     missed.sheet_view.rightToLeft = True
     missed.append(['المندوب', 'اليوم', 'العميل'])
