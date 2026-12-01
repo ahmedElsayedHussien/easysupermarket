@@ -352,6 +352,25 @@ class DocumentSequence(models.Model):
         return f'{self.key}{self.last_value}'
 
 
+class IdempotencyRecord(models.Model):
+    """One form submission done once: the key the form carried (hidden ``idempotency_key``), who posted it and
+    where its result is. A second POST with the same key by the same user is sent to that result instead of
+    running again (core.idempotency.idempotent_post)."""
+    key = models.UUIDField(unique=True, verbose_name='مفتاح العملية')
+    user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+                             verbose_name='المستخدم')
+    path = models.CharField(max_length=255, verbose_name='الشاشة')
+    response_url = models.CharField(max_length=500, blank=True, default='', verbose_name='النتيجة')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'عملية اتنفّذت (منع التكرار)'
+        verbose_name_plural = 'عمليات اتنفّذت (منع التكرار)'
+
+    def __str__(self):
+        return f'{self.path} — {self.key}'
+
+
 class AuditLogQuerySet(models.QuerySet):
     """منع التعديل والحذف الجماعي على سجل التعديلات (Append-Only)."""
     def update(self, **kwargs):

@@ -17,6 +17,7 @@ from apps.tenant.core.models import Employee
 from . import custody_services as svc
 from .forms import scoped_treasuries
 from .models import BankAccount, Custody
+from apps.tenant.core.idempotency import idempotent_post
 
 
 def _employees(request):
@@ -30,6 +31,7 @@ def _custodies(request):
 
 @login_required
 @custom_permission_required('accounting.view_custody', redirect_url='core:main_screen')
+@idempotent_post
 def custody_list(request):
     employees = list(_employees(request))
     if request.method == 'POST':
@@ -69,6 +71,7 @@ def custody_list(request):
 
 @login_required
 @custom_permission_required('accounting.view_custody', redirect_url='core:main_screen')
+@idempotent_post
 def custody_detail(request, pk):
     custody = get_object_or_404(_custodies(request), pk=pk)
     accounts = list(svc.expense_accounts())

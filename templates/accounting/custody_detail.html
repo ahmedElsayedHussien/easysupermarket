@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load idempotency_tags %}
 {% load i18n user_tags %}
 
 {% block title %}{{ title }}{% endblock %}
@@ -49,7 +50,7 @@
 
     {% if c.status == 'OPEN' and can_settle %}
     <form method="post" class="cd-panel" id="settleForm" onsubmit="return confirm('تسوية العهدة وعمل القيد؟');">
-        {% csrf_token %}
+        {% csrf_token %} {% idempotency_input %}
         <h2>🧾 تسوية العهدة</h2>
         <p class="note">اكتب المصروفات اللي اتصرفت من العهدة (بالفواتير)، والمبلغ اللي رجع للخزينة.</p>
         <div id="expRows" style="margin-top:.6rem;"></div>

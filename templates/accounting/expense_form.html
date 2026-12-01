@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% load idempotency_tags %}
 {% load static %}
 
 {% block content %}
@@ -14,7 +15,7 @@
 
             <div class="card p-4">
                 <form method="POST" class="needs-validation" novalidate>
-                    {% csrf_token %}
+                    {% csrf_token %} {% idempotency_input %}
         {% if form.non_field_errors %}
         <div class="alert alert-danger" role="alert">{% for error in form.non_field_errors %}<div>{{ error }}</div>{% endfor %}</div>
         {% endif %}

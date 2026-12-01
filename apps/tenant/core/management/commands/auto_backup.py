@@ -76,9 +76,10 @@ class Command(BaseCommand):
         from apps.tenant.core import backup_service
         from apps.tenant.core.settings_helpers import get_settings
 
+        purged = self._purge_idempotency()       # housekeeping, whether backups are on or not
         s = get_settings()
         if s is None or not getattr(s, 'auto_backup_enabled', False):
-            return 'disabled', ''
+            return 'disabled', purged
         keep = getattr(s, 'auto_backup_retention', 7) or 7
 
         try:
@@ -98,4 +99,15 @@ class Command(BaseCommand):
         removed = backup_service.prune_auto_backups(keep)
         if removed:
             detail += f' (pruned {len(removed)} old)'
-        return status, detail
+        return status, (detail + (f' {purged}' if purged else ''))
+
+    def _purge_idempotency(self):
+        """Old duplicate-submission keys (core.IdempotencyRecord) — never stops the backup."""
+        try:
+            from apps.tenant.core.management.commands.purge_idempotency_records import purge_idempotency_records
+            n = purge_idempotency_records(30)
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception('purge_idempotency_records failed')
+            return ''
+        return f'(idempotency records purged: {n})' if n else ''

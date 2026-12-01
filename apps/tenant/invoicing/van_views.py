@@ -12,6 +12,7 @@ from apps.tenant.inventory.models import Warehouse
 
 from . import van_services as van
 from .models import LoadingOrder, RepCashHandover, SalesRep, UnloadingOrder
+from apps.tenant.core.idempotency import idempotent_post
 
 
 def _scoped(qs, request):
@@ -223,6 +224,7 @@ def condition_changes(request):
 
 @login_required
 @custom_permission_required('invoicing.view_repcashhandover', redirect_url='core:main_screen')
+@idempotent_post
 def handover_list(request):
     from apps.tenant.accounting.models import BankAccount, Treasury
     reps = list(filter_by_branch(SalesRep.objects.select_related('employee__user', 'treasury__account'), request,

@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% load idempotency_tags %}
 {% block title %}مركز خدمات الدفع الإلكتروني{% endblock %}
 
 {% block content %}
@@ -40,7 +41,7 @@
             </h4>
             {% if is_admin or perms.accounting.add_eservicetransaction %}
             <form method="post" id="eserviceForm">
-                {% csrf_token %}
+                {% csrf_token %} {% idempotency_input %}
 
                 <div class="form-group">
                     <label class="form-label">نوع العملية *</label>

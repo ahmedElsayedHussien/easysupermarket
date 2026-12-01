@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load idempotency_tags %}
 {% load i18n user_tags %}
 
 {% block title %}{{ title }}{% endblock %}
@@ -23,7 +24,7 @@
 
     {% if can_add and balances %}
     <form method="post" class="vn-panel">
-        {% csrf_token %}
+        {% csrf_token %} {% idempotency_input %}
         <h2>➕ استلام توريد</h2>
         <div class="frm">
             <label>المندوب<select name="rep" required><option value="">— اختار —</option>{% for b in balances %}<option value="{{ b.rep.id }}">{{ b.rep }} (معاه {{ b.balance|floatformat:2 }})</option>{% endfor %}</select></label>

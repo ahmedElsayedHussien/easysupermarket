@@ -28,6 +28,8 @@ from .forms import (
 from django.db import transaction
 from django.core.exceptions import ValidationError
 from apps.tenant.core.money import money
+from django.utils.decorators import method_decorator
+from apps.tenant.core.idempotency import idempotent_post
 
 
 # ---------------------------------------------------------------------------
@@ -840,6 +842,7 @@ class ExpenseDetailView(CustomPermissionRequiredMixin, DetailView):
         context['title'] = f'تفاصيل المصروف {self.object.expense_number}'
         return context
 
+@method_decorator(idempotent_post, name='post')
 class ExpenseCreateView(CustomPermissionRequiredMixin, CreateView):
     permission_required = 'accounting.add_expense'
 
@@ -1551,6 +1554,7 @@ def _agents_qs():
 
 @login_required
 @custom_permission_required('accounting.view_eservicetransaction', redirect_url='core:main_screen')
+@idempotent_post
 def eservice_center(request):
     """Cash-in / cash-out for customers and machine recharge from an agent."""
     from .models import POSMachine, EWallet, Treasury, EServiceTransaction

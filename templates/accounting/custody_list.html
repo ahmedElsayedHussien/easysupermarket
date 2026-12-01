@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load idempotency_tags %}
 {% load i18n user_tags %}
 
 {% block title %}{{ title }}{% endblock %}
@@ -41,7 +42,7 @@
 
     {% if can_add %}
     <form method="post" class="cu-panel" onsubmit="return confirm('صرف العهدة وعمل قيدها من الخزينة؟');">
-        {% csrf_token %}
+        {% csrf_token %} {% idempotency_input %}
         <h2>➕ صرف عهدة</h2>
         <div class="frm">
             <label>الموظف<select name="employee" required><option value="">— اختار —</option>{% for e in employees %}<option value="{{ e.id }}">{{ e.user|display_name }}</option>{% endfor %}</select></label>

@@ -46,3 +46,59 @@ def run_idempotent(model, raw_key, create_fn, select_related=()):
             if existing is not None:
                 return existing, True
         raise
+
+
+def idempotent_post(view):
+    """A form POST runs ONCE per key: the page carries a hidden ``idempotency_key`` (new_form_key). The first
+    POST with a key records it (IdempotencyRecord) inside the same transaction as the operation; a second POST
+    with the same key by the same user — a double click, a refresh, a resend — is redirected to the first
+    result instead of running again. No key (an old form): runs as before. An exception rolls everything back,
+    the record too, so the same key can be tried again.
+
+    A guarded view MUST redirect after success (post / redirect / get): the redirect target is the result a
+    duplicate is sent to. A 200 response is taken as «the form shown again with errors» — the record is dropped
+    and the same key may run again — so a view that renders a receipt directly must redirect to the receipt page
+    instead. Old records are deleted by manage.py purge_idempotency_records (auto_backup runs it)."""
+    from functools import wraps
+
+    @wraps(view)
+    def wrapper(request, *args, **kwargs):
+        if request.method != 'POST':
+            return view(request, *args, **kwargs)
+        key = parse_idempotency_key(request.POST.get('idempotency_key'))
+        if key is None:
+            return view(request, *args, **kwargs)
+        from django.contrib import messages
+        from django.db import transaction
+        from django.shortcuts import redirect
+        from apps.tenant.core.models import IdempotencyRecord
+        user = request.user if getattr(request.user, 'is_authenticated', False) else None
+
+        def already(rec):
+            messages.info(request, 'العملية دي اتنفّذت قبل كده — مش هتتكرر.')
+            return redirect(rec.response_url or request.path)
+
+        done = IdempotencyRecord.objects.filter(key=key).first()
+        if done is not None:
+            if done.user_id != (user.pk if user else None):        # a key is never someone else's result
+                messages.error(request, 'مفتاح العملية مش صالح — افتح الشاشة من جديد.')
+                return redirect(request.path)
+            return already(done)
+        try:
+            with transaction.atomic():
+                # the record first: a concurrent POST with the same key waits on it, then finds it
+                rec = IdempotencyRecord.objects.create(key=key, user=user, path=request.path[:255])
+                response = view(request, *args, **kwargs)
+                if 300 <= response.status_code < 400 and response.get('Location'):
+                    rec.response_url = response['Location'][:500]
+                    rec.save(update_fields=['response_url'])
+                else:
+                    # the page was shown again (form errors) — nothing done: the same key may be posted again
+                    rec.delete()
+                return response
+        except IntegrityError:
+            done = IdempotencyRecord.objects.filter(key=key, user=user).first()
+            if done is not None:
+                return already(done)
+            raise
+    return wrapper
