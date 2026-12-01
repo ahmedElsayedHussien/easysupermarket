@@ -153,6 +153,10 @@ class SystemSetting(models.Model):
     rep_return_without_invoice_max = models.DecimalField(
         max_digits=18, decimal_places=2, default=Decimal('0'),
         verbose_name=_('أقصى قيمة لمرتجع المندوب بدون فاتورة — 0 = من غير حد'))
+    credit_overdue_block_days = models.PositiveIntegerField(
+        default=0, verbose_name=_('منع البيع الآجل لعميل عنده فاتورة متأخرة أكتر من (يوم) — 0 = مقفول'),
+        help_text=_('التأخير بيتحسب من تاريخ الاستحقاق. البيع الكاش مش متأثر، واللي معاه صلاحية «تجاوز منع الآجل» '
+                    'يقدر يعدّي (بيتسجل في سجل التعديلات) — إلا المندوب من التطبيق.'))
     max_pos_discount_percentage = models.DecimalField(
         max_digits=5, decimal_places=2, default=Decimal('100'),
         validators=[MinValueValidator(0), MaxValueValidator(100)],

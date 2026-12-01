@@ -83,6 +83,7 @@ class SystemSettingForm(forms.ModelForm):
         'pos_price_margin_percent': (0, 100),
         'rep_price_margin_percent': (0, 100),
         'rep_return_without_invoice_max': (0, None),
+        'credit_overdue_block_days': (0, 3650),
         'max_pos_discount_percentage': (0, 100),
         'large_amount_requires_customer': (0, None),
     }
@@ -121,6 +122,7 @@ class SystemSettingForm(forms.ModelForm):
             'rep_allow_cancel_invoice': forms.CheckboxInput(attrs=_CHECK),
             'einvoice_rep_shortage': forms.CheckboxInput(attrs=_CHECK),
             'rep_return_without_invoice_max': _num(step='0.01'),
+            'credit_overdue_block_days': _num(),
             'max_pos_discount_percentage': _num(step='0.01'),
             'apply_vat_by_default': forms.CheckboxInput(attrs=_CHECK),
             'pos_cash_rounding': forms.Select(attrs=_SELECT),

@@ -19,6 +19,7 @@ SECTIONS = [
         ('invoicing.correct_closed_shift_payment', 'تصحيح طريقة سداد فاتورة في وردية مقفولة (قيد بدل تعديل الفاتورة)'),
         ('invoicing.add_sales_return', 'عمل مرتجع مبيعات من الفاتورة'),
         ('invoicing.add_sales_return_no_invoice', 'مرتجع مبيعات بدون فاتورة (بضاعة اتباعت قبل البرنامج)'),
+        ('invoicing.override_overdue_block', 'البيع الآجل لعميل عنده فواتير متأخرة (تجاوز المنع — بيتسجل في سجل التعديلات)'),
     ]),
     ('🚚', 'مناديب المبيعات', [
         ('invoicing.view_salesrep', 'عرض المناديب وأدائهم ومخزون عرباتهم'),

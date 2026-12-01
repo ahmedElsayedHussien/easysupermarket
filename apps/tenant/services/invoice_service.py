@@ -112,6 +112,10 @@ def _confirm_invoice_core(invoice_id: int):
         # the rep's row is locked here, in this transaction
         from apps.tenant.invoicing.rep_services import check_rep_credit, credit_part
         check_rep_credit(invoice.sales_rep, credit_part(invoice))
+    if invoice.invoice_type == Invoice.SALE:
+        from apps.tenant.invoicing.credit_control import check_overdue_block
+        from apps.tenant.invoicing.rep_services import credit_part
+        check_overdue_block(invoice, invoice.cashier, credit_part(invoice))
     if invoice.invoice_type in (Invoice.SALE, Invoice.RETURN_PURCHASE):
         _process_sale_invoice(invoice, lines)
 
@@ -588,6 +592,13 @@ def update_invoice_payment_method(
         increase = money(new_credit) - credit_part(invoice)
         if increase > 0:
             check_rep_credit(invoice.sales_rep, increase)
+    if invoice.invoice_type == Invoice.SALE and invoice.status == Invoice.POSTED:
+        # منع الآجل لعميل متأخر: only when the credit part grows
+        from apps.tenant.invoicing.credit_control import check_overdue_block
+        from apps.tenant.invoicing.rep_services import credit_part as _credit_part
+        new_credit = (total if payment_type == 'CREDIT' else paid_credit if payment_type == 'SPLIT'
+                      else Decimal('0'))
+        check_overdue_block(invoice, user, money(new_credit) - _credit_part(invoice))
 
     # 1. If invoice is POSTED, reverse its active entries (audit trail: posted lines are never
     #    edited or deleted). The new entry posted in step 3 uses the (possibly new) partner's
