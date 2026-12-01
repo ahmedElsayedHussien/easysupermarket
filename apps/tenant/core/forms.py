@@ -123,6 +123,7 @@ class SystemSettingForm(forms.ModelForm):
             'einvoice_rep_shortage': forms.CheckboxInput(attrs=_CHECK),
             'rep_return_without_invoice_max': _num(step='0.01'),
             'credit_overdue_block_days': _num(),
+            'rep_sell_assigned_only': forms.CheckboxInput(attrs=_CHECK),
             'max_pos_discount_percentage': _num(step='0.01'),
             'apply_vat_by_default': forms.CheckboxInput(attrs=_CHECK),
             'pos_cash_rounding': forms.Select(attrs=_SELECT),

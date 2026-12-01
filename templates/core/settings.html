@@ -281,6 +281,11 @@
                             {{ form.rep_return_without_invoice_max }}
                             {% for err in form.rep_return_without_invoice_max.errors %}<small class="text-danger d-block field-error">{{ err }}</small>{% endfor %}
                         </div>
+                        <div class="form-check form-switch mb-3 custom-switch" id="repAssignedOnly">
+                            {{ form.rep_sell_assigned_only }}
+                            <label class="form-check-label ms-2" for="{{ form.rep_sell_assigned_only.id_for_label }}">{{ form.rep_sell_assigned_only.label }}</label>
+                            {% if form.rep_sell_assigned_only.help_text %}<small class="text-muted d-block mt-1 ms-4">{{ form.rep_sell_assigned_only.help_text }}</small>{% endif %}
+                        </div>
                         <div class="form-group mb-3" id="overdueBlock">
                             <label class="form-label text-muted" for="{{ form.credit_overdue_block_days.id_for_label }}">{{ form.credit_overdue_block_days.label }}</label>
                             {{ form.credit_overdue_block_days }}

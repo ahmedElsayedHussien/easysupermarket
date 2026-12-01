@@ -284,19 +284,25 @@ def customers(request):
             return redirect('invoicing:rep_app_customers')
         p = Partner.objects.create(name=name[:300], partner_type='CUSTOMER', is_active=True,
                                    mobile=(request.POST.get('mobile') or '').strip()[:30],
-                                   address=(request.POST.get('address') or '').strip())
+                                   address=(request.POST.get('address') or '').strip(),
+                                   sales_rep=request.rep)               # a customer the rep adds is his
         messages.success(request, f'اتضاف العميل {p.name}.')
         return redirect('invoicing:rep_app_customer', pk=p.pk)
     q = (request.GET.get('q') or '').strip()
     qs = Partner.objects.filter(is_active=True, partner_type__in=['CUSTOMER', 'BOTH']).exclude(name='عميل نقدي')
     if q:
         qs = qs.filter(Q(name__icontains=q) | Q(mobile__icontains=q) | Q(phone__icontains=q))
-    # every customer; the ones this rep already sold to come first
-    from django.db.models import Exists, OuterRef
+    # his customers first, then the unassigned ones, then (setting off) the other reps' customers; with
+    # «المندوب يبيع لعملائه بس» the other reps' customers are not listed
+    from django.db.models import Case, Exists, IntegerField, OuterRef, Value, When
+    if van._assigned_only():
+        qs = qs.filter(Q(sales_rep=request.rep) | Q(sales_rep__isnull=True))
     qs = qs.annotate(mine=Exists(Invoice.objects.filter(sales_rep=request.rep, status=Invoice.POSTED,
-                                                        partner=OuterRef('pk'))))
+                                                        partner=OuterRef('pk'))),
+                     owner=Case(When(sales_rep=request.rep, then=Value(0)), When(sales_rep__isnull=True, then=Value(1)),
+                                default=Value(2), output_field=IntegerField()))
     total = qs.count()
-    qs = list(qs.order_by('-mine', 'name')[:60])
+    qs = list(qs.order_by('owner', '-mine', 'name')[:60])
     balances = batch_get_partners_balances(partner_qs=Partner.objects.filter(pk__in=[p.pk for p in qs]))
     rows = [{'p': p, 'balance': (balances.get(p.id) or {}).get('final_balance', ZERO)} for p in qs]
     if request.GET.get('json'):

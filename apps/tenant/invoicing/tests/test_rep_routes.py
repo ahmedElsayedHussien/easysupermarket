@@ -276,3 +276,110 @@ class TodaysVisitsTests(VanBase):
     def test_the_bottom_bar_links_to_it(self):
         self.assertContains(self.client.get(reverse('invoicing:rep_app_home')),
                             f'href="{reverse("invoicing:rep_app_visits")}"')
+
+
+def set_assigned_only(on):
+    from apps.tenant.core.models import SystemSetting
+    s = SystemSetting.get_settings()
+    s.rep_sell_assigned_only = on
+    s.save()
+
+
+class AssignedOnlyTests(VanBase):
+    """Phase 3: «المندوب يبيع لعملائه بس» — the rep app only; the POS, the shop and the office never."""
+
+    def setUp(self):
+        from apps.tenant.inventory.models import Product
+        Product.objects.filter(pk=self.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
+        self.w.product.refresh_from_db()
+        self.load(100, cost=1)
+        self.other = make_rep(self.w, 'assigned_other_rep')
+        self.mine, self.theirs, self.free = make_partner('عميلي'), make_partner('عميل غيري'), make_partner('عميل حر')
+        svc.transfer_customers([self.mine], self.rep)
+        svc.transfer_customers([self.theirs], self.other)
+        for p in (self.mine, self.theirs):
+            p.refresh_from_db()
+        set_assigned_only(True)
+
+    def sell(self, partner, payment='CASH'):
+        from apps.tenant.invoicing import van_services as van
+        return van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 1}], partner=partner,
+                            payment=payment)
+
+    def test_selling(self):
+        for payment in ('CASH', 'CREDIT'):
+            with self.subTest(payment), self.assertRaisesMessage(ValidationError, 'العميل ده تبع المندوب'):
+                self.sell(self.theirs, payment)
+        self.sell(self.mine, 'CREDIT')
+        self.sell(self.free, 'CREDIT')
+        self.assertEqual(self.sell(None).payment_type, 'CASH')                  # «عميل نقدي»: always
+        assertInventoryMatchesLedger(self)
+
+    def test_setting_off_is_the_old_behaviour(self):
+        set_assigned_only(False)
+        self.assertEqual(self.sell(self.theirs, 'CREDIT').partner_id, self.theirs.pk)
+        assertInventoryMatchesLedger(self)
+
+    def test_collecting(self):
+        from apps.tenant.invoicing import van_services as van
+        van.rep_collect(self.rep, self.rep_user, self.mine, D('10'))
+        with self.assertRaisesMessage(ValidationError, 'العميل ده تبع المندوب'):
+            van.rep_collect(self.rep, self.rep_user, self.theirs, D('10'))
+        set_assigned_only(False)
+        self.sell(self.theirs, 'CREDIT')                                          # owes on MY invoice
+        set_assigned_only(True)
+        v = van.rep_collect(self.rep, self.rep_user, self.theirs, D('60'))
+        self.assertEqual(v.amount, D('60'))
+        assertInventoryMatchesLedger(self)
+
+    def test_returns(self):
+        from apps.tenant.invoicing import van_services as van
+        set_assigned_only(False)
+        self.sell(self.theirs, 'CREDIT')
+        set_assigned_only(True)
+        rows = [{'product_id': self.w.product.id, 'qty': 1}]
+        ret = van.rep_return(self.rep, self.rep_user, rows, self.theirs)          # his own invoice: allowed
+        self.assertEqual(ret.invoice_type, 'RETURN_SALE')
+        with self.assertRaisesMessage(ValidationError, 'العميل ده تبع المندوب'):
+            van.rep_return(self.rep, self.rep_user, rows, self.theirs, without_invoice=True)
+        assertInventoryMatchesLedger(self)
+
+    def test_a_customer_added_from_the_app_is_his(self):
+        from apps.tenant.partners.models import Partner
+        from apps.tenant.core.tests.factories import add_perms
+        set_assigned_only(False)
+        add_perms(self.rep_user, 'partners.add_partner')
+        login(self.client, self.rep_user)
+        self.client.post(reverse('invoicing:rep_app_customers'), {'name': 'عميل جديد من التطبيق'})
+        self.assertEqual(Partner.objects.get(name='عميل جديد من التطبيق').sales_rep_id, self.rep.pk)
+
+    def test_the_customers_list(self):
+        login(self.client, self.rep_user)
+        url = reverse('invoicing:rep_app_customers') + '?json=1'
+        set_assigned_only(False)
+        names = [x['name'] for x in self.client.get(url).json()['items']]
+        mine, free, theirs = names.index('عميلي'), names.index('عميل حر'), names.index('عميل غيري')
+        self.assertLess(mine, free)
+        self.assertLess(free, theirs)
+        set_assigned_only(True)
+        names = [x['name'] for x in self.client.get(url).json()['items']]
+        self.assertIn('عميلي', names)
+        self.assertIn('عميل حر', names)
+        self.assertNotIn('عميل غيري', names)
+
+    def test_guard_the_pos_and_the_office_are_never_affected(self):
+        import json
+        from apps.tenant.invoicing.models import Invoice, POSSession
+        make_invoice(self.w, invoice_type='PURCHASE', lines=[(self.w.product, 10, 1)], payment_type='CREDIT')
+        POSSession.objects.create(branch=self.w.branch, treasury=self.w.treasury, user=self.w.admin)
+        login(self.client, self.w.admin)
+        r = self.client.post(reverse('invoicing:complete_sale'), content_type='application/json', data=json.dumps({
+            'idempotency_key': str(uuid.uuid4()), 'partner_id': self.theirs.pk,
+            'cart': [{'product_id': self.w.product.id, 'quantity': 1}], 'payment_type': 'CASH',
+            'warehouse_id': self.w.warehouse.id, 'branch_id': self.w.branch.id, 'treasury_id': self.w.treasury.id,
+            'invoice_type': 'SALE', 'discount_percentage': 0}))
+        self.assertTrue(r.json().get('success'), r.json())
+        office = make_invoice(self.w, lines=[(self.w.product, 1, 100)], payment_type='CREDIT', partner=self.theirs,
+                              sales_rep=self.rep)                                 # an accountant's invoice tagged
+        self.assertEqual(office.status, Invoice.POSTED)
+        assertInventoryMatchesLedger(self)

@@ -715,6 +715,25 @@ def _new_invoice(rep, user, kind, partner, cart, notes, **extra):
     return invoice, confirm_invoice
 
 
+def _assigned_only():
+    from apps.tenant.core.models import SystemSetting
+    return bool(getattr(SystemSetting.get_settings(), 'rep_sell_assigned_only', False))
+
+
+def check_rep_customer(rep, partner, action='sale'):
+    """«المندوب يبيع لعملائه بس» (SystemSetting.rep_sell_assigned_only), for the rep app's services only — never the
+    POS, the shop or confirm_invoice. A customer of ANOTHER rep is refused; his own, an unassigned customer and the
+    walk-in «عميل نقدي» are allowed. A collection is also allowed from anyone owing on this rep's invoices."""
+    if partner is None or not partner.sales_rep_id or partner.sales_rep_id == rep.pk or not _assigned_only():
+        return
+    if action == 'collect':
+        from apps.tenant.accounting.allocation_services import open_invoices
+        rows = (open_invoices([partner], 'SALE').get(partner.pk) or {}).get('rows') or []
+        if any(r['invoice'].sales_rep_id == rep.pk and r['outstanding'] > 0 for r in rows):
+            return
+    raise ValidationError(f'العميل ده تبع المندوب {partner.sales_rep}.')
+
+
 def rep_sale(rep, user, rows, partner=None, payment='CASH', paid_amount=None, discount_pct=ZERO, notes='',
              due_date=None, discount_type='pct', idempotency_key=None):
     """Sell from the van. payment: CASH | CREDIT | PARTIAL (paid_amount cash, the rest on credit).
@@ -734,6 +753,8 @@ def rep_sale(rep, user, rows, partner=None, payment='CASH', paid_amount=None, di
     real_customer = partner is not None and not _is_generic_cash_customer(partner)
     if payment != 'CASH' and not real_customer:
         raise ValidationError('البيع الآجل لازم يكون لعميل مسجّل.')
+    if real_customer:
+        check_rep_customer(rep, partner, 'sale')
     partner = partner or _cash_customer()
     cart = price_cart(rep, user, rows, partner, discount_pct, discount_type)
     if not cart['lines']:
@@ -804,6 +825,9 @@ def rep_return(rep, user, rows, partner, refund='CREDIT', discount_pct=ZERO, not
     if any(l.get('condition') == 'DAMAGED' for l in cart['lines']) and not rep.van_damaged_warehouse_id:
         raise ValidationError('المندوب مالوش «توالف عربية» للمرتجع التالف — كلّم الإدارة تفتح شاشة المندوب وتحفظها.')
     if without_invoice:
+        # no original invoice to prove it is his: another rep's customer is refused (with an invoice,
+        # returnable_for already keeps to this rep's own invoices)
+        check_rep_customer(rep, partner, 'return')
         from apps.tenant.core.models import SystemSetting
         setting = SystemSetting.get_settings()
         if not getattr(setting, 'rep_allow_return_without_invoice', False):
@@ -871,6 +895,7 @@ def rep_collect(rep, user, partner, amount, notes='', idempotency_key=None):
         raise ValidationError('المندوب مالوش خزنة — كلّم الإدارة.')
     if partner is None or not partner.receivable_account_id:
         raise ValidationError('اختار العميل.')
+    check_rep_customer(rep, partner, 'collect')
 
     def _create_voucher(idem_key):
         with transaction.atomic():

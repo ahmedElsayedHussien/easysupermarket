@@ -153,6 +153,10 @@ class SystemSetting(models.Model):
     rep_return_without_invoice_max = models.DecimalField(
         max_digits=18, decimal_places=2, default=Decimal('0'),
         verbose_name=_('أقصى قيمة لمرتجع المندوب بدون فاتورة — 0 = من غير حد'))
+    rep_sell_assigned_only = models.BooleanField(
+        default=False, verbose_name=_('المندوب يبيع لعملائه بس (من تطبيق المندوب)'),
+        help_text=_('العميل اللي ليه مندوب تاني يترفض من التطبيق. العميل اللي من غير مندوب و«عميل نقدي» مسموحين. '
+                    'نقطة البيع والبيع من المحل مش متأثرين.'))
     credit_overdue_block_days = models.PositiveIntegerField(
         default=0, verbose_name=_('منع البيع الآجل لعميل عنده فاتورة متأخرة أكتر من (يوم) — 0 = مقفول'),
         help_text=_('التأخير بيتحسب من تاريخ الاستحقاق. البيع الكاش مش متأثر، واللي معاه صلاحية «تجاوز منع الآجل» '
