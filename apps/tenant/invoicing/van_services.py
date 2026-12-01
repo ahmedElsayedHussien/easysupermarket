@@ -763,6 +763,7 @@ def rep_sale(rep, user, rows, partner=None, payment='CASH', paid_amount=None, di
             SalesRep.objects.select_for_update().filter(pk=rep.pk).first()
             _check_stock(rep.van_warehouse, goods, 'رصيد العربية مش كفاية (بعد اللي محجوز في طلبات تفريغ مفتوحة)',
                          have=sellable_van_stock(rep, [p.id for p in goods]))
+            # حد الآجل: checked by confirm_invoice below (check_rep_credit), under this same lock
             invoice, confirm = _new_invoice(rep, user, Invoice.SALE, partner, cart, notes, treasury=rep.treasury,
                                             payment_type='CASH', due_date=due_date if credit > 0 else None,
                                             idempotency_key=idem_key)
@@ -835,6 +836,26 @@ def rep_return(rep, user, rows, partner, refund='CREDIT', discount_pct=ZERO, not
     return obj
 
 
+def _allocate_to_rep_invoices(voucher, rep):
+    """A rep's collection pays HIS open credit invoices of that customer, oldest first (VoucherAllocation) — so it
+    always frees his own credit limit, even when the customer also owes older shop invoices. What is left over the
+    rep's invoices stays unallocated (the usual oldest-first settlement)."""
+    from apps.tenant.accounting.allocation_services import open_invoices, save_allocations
+    rows = open_invoices([voucher.partner], 'SALE', exclude_voucher_id=voucher.pk,
+                         add_back=voucher.amount)[voucher.partner_id]['rows']
+    left, amounts = voucher.amount, {}
+    for row in rows:                                           # oldest first
+        if left <= 0:
+            break
+        if row['invoice'].sales_rep_id != rep.pk or row['outstanding'] <= 0:
+            continue
+        take = min(row['outstanding'], left)
+        amounts[row['invoice'].id] = take
+        left -= take
+    if amounts:
+        save_allocations(voucher, amounts)
+
+
 def rep_collect(rep, user, partner, amount, notes='', idempotency_key=None):
     """Cash collected from a customer by the rep (receipt voucher into the rep's cash box)."""
     from apps.tenant.accounting.models import Voucher
@@ -859,6 +880,7 @@ def rep_collect(rep, user, partner, amount, notes='', idempotency_key=None):
                 date=timezone.localdate(), idempotency_key=idem_key,
                 description=(f'تحصيل المندوب {rep_name(rep)} من {partner.name}' + (f' — {notes}' if notes else ''))[:500])
             v.confirm_voucher()
+            _allocate_to_rep_invoices(v, rep)
             return v
 
     obj, _ = run_idempotent(Voucher, parsed_key, _create_voucher)

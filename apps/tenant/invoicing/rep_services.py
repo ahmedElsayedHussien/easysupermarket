@@ -48,6 +48,31 @@ def rep_credit_exposure(reps):
     return out
 
 
+def credit_part(invoice):
+    """The part of a sale left on credit: the whole total for CREDIT, paid_credit for SPLIT, 0 otherwise."""
+    if invoice.payment_type == Invoice.CREDIT:
+        return money(invoice.total_amount or ZERO)
+    if invoice.payment_type == Invoice.SPLIT:
+        return money(invoice.paid_credit or ZERO)
+    return ZERO
+
+
+def check_rep_credit(rep, new_credit):
+    """Refuse a sale whose credit part would take the rep's open credit sales past his limit. Locks the rep's
+    row first (inside the caller's transaction): two credit sales of one rep at the same moment are counted one
+    after the other, never both against the same room. No limit, or nothing on credit: nothing to check."""
+    new_credit = money(new_credit or ZERO)
+    if new_credit <= 0:
+        return
+    rep = SalesRep.objects.select_for_update().get(pk=rep.pk)          # the lock, and the limit as it is now
+    if rep.credit_limit is None:
+        return
+    e = rep_credit_exposure([rep])[rep.pk]
+    if e['used'] + new_credit > e['limit']:
+        raise ValidationError(f'حد الآجل {e["limit"]:,.2f} — المستخدم {e["used"]:,.2f} — المتاح '
+                              f'{e["available"]:,.2f}. حصّل من العملاء الأول.')
+
+
 def rep_for_user(user):
     emp = getattr(user, 'employee_profile', None) if getattr(user, 'is_authenticated', False) else None
     if emp is None:

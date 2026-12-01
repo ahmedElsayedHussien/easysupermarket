@@ -106,6 +106,11 @@ def _confirm_invoice_core(invoice_id: int):
     # -------------------------------------------------------------------------
     # SALE and RETURN_PURCHASE invoice processing (Stock OUT)
     # -------------------------------------------------------------------------
+    if invoice.invoice_type == Invoice.SALE and invoice.sales_rep_id:
+        # حد الآجل للمندوب: any sale of a rep (his van, the shop, an ordinary invoice) with a credit part;
+        # the rep's row is locked here, in this transaction
+        from apps.tenant.invoicing.rep_services import check_rep_credit, credit_part
+        check_rep_credit(invoice.sales_rep, credit_part(invoice))
     if invoice.invoice_type in (Invoice.SALE, Invoice.RETURN_PURCHASE):
         _process_sale_invoice(invoice, lines)
 
