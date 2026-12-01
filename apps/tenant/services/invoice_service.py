@@ -565,6 +565,16 @@ def update_invoice_payment_method(
             raise ValueError(f'مجموع مبالغ الدفع المقسّم ({legs:.2f}) لا يساوي إجمالي الفاتورة '
                              f'({invoice.total_amount:.2f}).')
 
+    # حد الآجل للمندوب: a posted sale of a rep is already counted with its OLD credit part, so only an increase is
+    # checked (locks the rep's row in this transaction). Less credit (e.g. credit -> cash) needs no check.
+    if invoice.invoice_type == Invoice.SALE and invoice.sales_rep_id and invoice.status == Invoice.POSTED:
+        from apps.tenant.invoicing.rep_services import check_rep_credit, credit_part
+        new_credit = (total if payment_type == 'CREDIT' else paid_credit if payment_type == 'SPLIT'
+                      else Decimal('0'))
+        increase = money(new_credit) - credit_part(invoice)
+        if increase > 0:
+            check_rep_credit(invoice.sales_rep, increase)
+
     # 1. If invoice is POSTED, reverse its active entries (audit trail: posted lines are never
     #    edited or deleted). The new entry posted in step 3 uses the (possibly new) partner's
     #    receivable/payable account and the new payment destination.

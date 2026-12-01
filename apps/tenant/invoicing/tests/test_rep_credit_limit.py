@@ -332,6 +332,9 @@ class CreditLimitScreenTests(VanBase):
         self.assertEqual([role for role, codes in ROLE_DEFAULTS.items() if 'invoicing.set_rep_credit_limit' in codes],
                          ['MANAGER'])
 
+    def test_the_screen_explains_blank_and_zero(self):
+        self.assertContains(self.client.get(self.url), 'فاضي = مفيش حد، صفر = ممنوع الآجل')
+
     def test_the_admin_dashboard_links_to_it(self):
         self.assertContains(self.client.get(reverse('core:admin_dashboard')), self.url)
 
@@ -401,3 +404,51 @@ class CreditLimitShownTests(VanBase):
         self.assertContains(self.client.get(reverse('invoicing:rep_app_sell')), 'الآجل: مفيش حد')
         self.as_admin()
         self.assertContains(self.client.get(reverse('invoicing:rep_detail', args=[self.rep.pk])), 'مفيش حد')
+
+
+class CreditLimitOnPaymentChangeTests(VanBase):
+    """Changing a posted rep sale's payment method: more credit is checked against the limit (the increase only),
+    less credit never is."""
+
+    def setUp(self):
+        from apps.tenant.inventory.models import Product
+        Product.objects.filter(pk=self.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
+        self.w.product.refresh_from_db()
+        self.load(2000, cost=1)
+        SalesRep.objects.filter(pk=self.rep.pk).update(credit_limit=D('100000'))
+        self.rep.refresh_from_db()
+        self.c1, self.c2 = make_partner('عميل التغيير 1'), make_partner('عميل التغيير 2')
+
+    def sell(self, amount, partner, payment):
+        return van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': amount / 100}],
+                            partner=partner, payment=payment)
+
+    def test_cash_to_credit_over_the_limit_is_refused(self):
+        from apps.tenant.services.invoice_service import update_invoice_payment_method
+        self.sell(100000, self.c1, 'CREDIT')                                   # used = the whole limit
+        cash = self.sell(30000, self.c2, 'CASH')
+        with self.assertRaisesMessage(ValidationError, 'حد الآجل'):
+            update_invoice_payment_method(cash.id, 'CREDIT', user=self.w.admin)
+        cash.refresh_from_db()
+        self.assertEqual((cash.payment_type, cash.paid_credit), ('CASH', D('0')))
+        self.assertEqual(rep_credit_exposure([self.rep])[self.rep.pk]['used'], D('100000'))
+        assertInventoryMatchesLedger(self)
+
+    def test_only_the_increase_is_checked(self):
+        from apps.tenant.services.invoice_service import update_invoice_payment_method
+        self.sell(70000, self.c1, 'CREDIT')
+        split = self.sell(40000, self.c2, 'CASH')
+        update_invoice_payment_method(split.id, 'SPLIT', paid_cash=D('10000'), paid_credit=D('30000'),
+                                      treasury_id=self.rep.treasury_id, user=self.w.admin)   # +30,000: fits
+        self.assertEqual(rep_credit_exposure([self.rep])[self.rep.pk]['used'], D('100000'))
+        assertInventoryMatchesLedger(self)
+
+    def test_credit_to_cash_goes_through_even_over_the_limit(self):
+        from apps.tenant.services.invoice_service import update_invoice_payment_method
+        on_credit = self.sell(60000, self.c1, 'CREDIT')
+        SalesRep.objects.filter(pk=self.rep.pk).update(credit_limit=D('10000'))   # now over his limit
+        update_invoice_payment_method(on_credit.id, 'CASH', treasury_id=self.rep.treasury_id, user=self.w.admin)
+        on_credit.refresh_from_db()
+        self.assertEqual(on_credit.payment_type, 'CASH')
+        self.assertEqual(rep_credit_exposure([self.rep])[self.rep.pk]['used'], D('0'))
+        assertInventoryMatchesLedger(self)

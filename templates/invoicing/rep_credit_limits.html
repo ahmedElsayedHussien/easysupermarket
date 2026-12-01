@@ -30,7 +30,8 @@
                     <td>{{ r.rep }}</td>
                     <td>{{ r.rep.employee.branch.name|default:"—" }}</td>
                     <td><input class="limit-in" type="number" name="limit_{{ r.rep.id }}" min="0" step="0.01"
-                               value="{% if r.limit is not None %}{{ r.limit|stringformat:'s' }}{% endif %}" placeholder="مفيش حد"></td>
+                               value="{% if r.limit is not None %}{{ r.limit|stringformat:'s' }}{% endif %}" placeholder="مفيش حد">
+                        <div class="sub limit-hint">فاضي = مفيش حد، صفر = ممنوع الآجل</div></td>
                     <td>{{ r.used|floatformat:"2g" }}</td>
                     <td>{% if r.available is None %}مفيش حد{% else %}<strong>{{ r.available|floatformat:"2g" }}</strong>{% endif %}</td>
                     <td>{% if r.pct is None %}—{% else %}<span class="lvl {{ r.level }}">{{ r.pct }}%</span>{% endif %}</td>
