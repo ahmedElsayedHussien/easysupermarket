@@ -6,7 +6,8 @@ from decimal import Decimal as D
 from django.test import TestCase
 
 from apps.tenant.accounting.allocation_services import open_invoices
-from apps.tenant.core.tests.factories import assertInventoryMatchesLedger, build_world, make_invoice, make_partner
+from apps.tenant.core.tests.factories import (assertInventoryMatchesLedger, build_world, login, make_invoice,
+                                              make_partner)
 
 
 class DueDateTests(TestCase):
@@ -179,12 +180,16 @@ from django.urls import reverse                                                 
 class DueForCollectionTests(VanBase):
     """Phase 3: «مستحق التحصيل» in the rep app — the figures are those of open_invoices for the rep's invoices."""
 
-    def setUp(self):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
         from apps.tenant.core.tests.factories import login
         from apps.tenant.inventory.models import Product
-        Product.objects.filter(pk=self.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
-        self.w.product.refresh_from_db()
-        self.load(100, cost=1)
+        Product.objects.filter(pk=cls.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
+        cls.w.product.refresh_from_db()
+        cls.load(cls, 100, cost=1)
+
+    def setUp(self):
         login(self.client, self.rep_user)
 
     def sell(self, partner, qty, days_late=None):
@@ -276,23 +281,27 @@ class DueForCollectionTests(VanBase):
 class RepAgingTests(VanBase):
     """Phase 4: أعمار ديون المناديب — each rep's buckets add up to his «used» of rep_credit_exposure."""
 
-    def setUp(self):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
         from apps.tenant.core.tests.factories import login
         from apps.tenant.inventory.models import Product
         from apps.tenant.invoicing import van_services as van
         from apps.tenant.invoicing.models import SalesRep
-        Product.objects.filter(pk=self.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
-        self.w.product.refresh_from_db()
-        self.load(100, cost=1)
-        user2 = make_user('aging_rep2', role='SALES_REP', branch=self.w.branch)
-        self.rep2 = SalesRep.objects.create(employee=user2.employee_profile, source_warehouse=self.w.warehouse)
-        van.ensure_rep_setup(self.rep2, create_van=True, create_treasury=True)
-        self.rep2.refresh_from_db()
-        self.rep2_user = user2
-        make_invoice(self.w, invoice_type='PURCHASE', lines=[(self.w.product, 50, 1)], payment_type='CREDIT')
-        order = van.create_loading_request(self.rep2, [{'product_id': self.w.product.id, 'qty': 50}], user2)
-        van.approve_loading(order, {l.id: l.requested_qty for l in order.lines.all()}, self.w.admin)
-        van.issue_loading(order, self.w.admin)
+        Product.objects.filter(pk=cls.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
+        cls.w.product.refresh_from_db()
+        cls.load(cls, 100, cost=1)
+        user2 = make_user('aging_rep2', role='SALES_REP', branch=cls.w.branch)
+        cls.rep2 = SalesRep.objects.create(employee=user2.employee_profile, source_warehouse=cls.w.warehouse)
+        van.ensure_rep_setup(cls.rep2, create_van=True, create_treasury=True)
+        cls.rep2.refresh_from_db()
+        cls.rep2_user = user2
+        make_invoice(cls.w, invoice_type='PURCHASE', lines=[(cls.w.product, 50, 1)], payment_type='CREDIT')
+        order = van.create_loading_request(cls.rep2, [{'product_id': cls.w.product.id, 'qty': 50}], user2)
+        van.approve_loading(order, {l.id: l.requested_qty for l in order.lines.all()}, cls.w.admin)
+        van.issue_loading(order, cls.w.admin)
+
+    def setUp(self):
         login(self.client, self.w.admin)
 
     def sell(self, rep, user, partner, qty, days_late=None):

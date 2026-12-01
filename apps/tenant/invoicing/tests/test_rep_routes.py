@@ -179,17 +179,21 @@ from apps.tenant.invoicing.tests.test_van_fixes import VanBase                  
 class _VisitsBase(VanBase):
     """A rep with five customers on today's route (no tests here)."""
 
-    def setUp(self):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
         from apps.tenant.inventory.models import Product
-        Product.objects.filter(pk=self.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
-        self.w.product.refresh_from_db()
-        self.load(100, cost=1)
-        self.today = timezone.localdate()
-        self.cs = [make_partner(f'عميل زيارة {i}') for i in range(5)]
-        svc.transfer_customers(self.cs, self.rep)
-        for c in self.cs:
+        Product.objects.filter(pk=cls.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
+        cls.w.product.refresh_from_db()
+        cls.load(cls, 100, cost=1)
+        cls.today = timezone.localdate()
+        cls.cs = [make_partner(f'عميل زيارة {i}') for i in range(5)]
+        svc.transfer_customers(cls.cs, cls.rep)
+        for c in cls.cs:
             c.refresh_from_db()
-            svc.add_stop(self.rep, c, svc.route_weekday(self.today))
+            svc.add_stop(cls.rep, c, svc.route_weekday(cls.today))
+
+    def setUp(self):
         login(self.client, self.rep_user)
 
     def sell(self, partner, payment='CASH'):
@@ -293,17 +297,21 @@ def set_assigned_only(on):
 class AssignedOnlyTests(VanBase):
     """Phase 3: «المندوب يبيع لعملائه بس» — the rep app only; the POS, the shop and the office never."""
 
-    def setUp(self):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
         from apps.tenant.inventory.models import Product
-        Product.objects.filter(pk=self.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
-        self.w.product.refresh_from_db()
-        self.load(100, cost=1)
-        self.other = make_rep(self.w, 'assigned_other_rep')
-        self.mine, self.theirs, self.free = make_partner('عميلي'), make_partner('عميل غيري'), make_partner('عميل حر')
-        svc.transfer_customers([self.mine], self.rep)
-        svc.transfer_customers([self.theirs], self.other)
-        for p in (self.mine, self.theirs):
+        Product.objects.filter(pk=cls.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
+        cls.w.product.refresh_from_db()
+        cls.load(cls, 100, cost=1)
+        cls.other = make_rep(cls.w, 'assigned_other_rep')
+        cls.mine, cls.theirs, cls.free = make_partner('عميلي'), make_partner('عميل غيري'), make_partner('عميل حر')
+        svc.transfer_customers([cls.mine], cls.rep)
+        svc.transfer_customers([cls.theirs], cls.other)
+        for p in (cls.mine, cls.theirs):
             p.refresh_from_db()
+
+    def setUp(self):
         set_assigned_only(True)
 
     def sell(self, partner, payment='CASH'):

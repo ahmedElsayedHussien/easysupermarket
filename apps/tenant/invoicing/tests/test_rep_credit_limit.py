@@ -5,8 +5,8 @@ from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
-from apps.tenant.core.tests.factories import (assertInventoryMatchesLedger, build_world, make_invoice, make_partner,
-                                              make_user)
+from apps.tenant.core.tests.factories import (assertInventoryMatchesLedger, build_world, login, make_invoice,
+                                              make_partner, make_user)
 from apps.tenant.invoicing.models import SalesRep
 from apps.tenant.invoicing.rep_services import rep_credit_exposure
 
@@ -106,14 +106,17 @@ class CreditLimitAtSaleTests(VanBase):
     """Phase 2: the limit checked when the rep sells (and any sale tagged with him), his collections paying his
     own invoices first."""
 
-    def setUp(self):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
         from apps.tenant.inventory.models import Product
-        Product.objects.filter(pk=self.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
-        self.w.product.refresh_from_db()
-        self.load(2000, cost=1)
-        self.set_limit(D('100000'))
-        self.c1 = make_partner('عميل المندوب 1')
-        self.c2 = make_partner('عميل المندوب 2')
+        Product.objects.filter(pk=cls.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
+        cls.w.product.refresh_from_db()
+        cls.load(cls, 2000, cost=1)
+        SalesRep.objects.filter(pk=cls.rep.pk).update(credit_limit=D('100000'))
+        cls.rep.refresh_from_db()
+        cls.c1 = make_partner('عميل المندوب 1')
+        cls.c2 = make_partner('عميل المندوب 2')
 
     def set_limit(self, limit):
         SalesRep.objects.filter(pk=self.rep.pk).update(credit_limit=limit)
@@ -238,13 +241,18 @@ from django.urls import reverse                                                 
 class CreditLimitScreenTests(VanBase):
     """Phase 3: «حدود آجل المناديب» — one table, one save, audited, refused without the permission."""
 
-    def setUp(self):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
         from apps.tenant.inventory.models import Product
         from apps.tenant.core.tests.factories import login
-        Product.objects.filter(pk=self.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
-        self.w.product.refresh_from_db()
-        self.load(2000, cost=1)
-        self.c1 = make_partner('عميل الشاشة')
+        Product.objects.filter(pk=cls.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
+        cls.w.product.refresh_from_db()
+        cls.load(cls, 2000, cost=1)
+        cls.c1 = make_partner('عميل الشاشة')
+
+    def setUp(self):
+        from apps.tenant.core.tests.factories import login
         self.url = reverse('core:rep_credit_limits')
         login(self.client, self.w.admin)
 
@@ -348,16 +356,18 @@ def fmt(value):
 class CreditLimitShownTests(VanBase):
     """Phase 4: the rep's app and the supervisor's screens show the figures of rep_credit_exposure."""
 
-    def setUp(self):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
         from apps.tenant.inventory.models import Product
-        Product.objects.filter(pk=self.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
-        self.w.product.refresh_from_db()
-        self.load(2000, cost=1)
-        SalesRep.objects.filter(pk=self.rep.pk).update(credit_limit=D('100000'))
-        self.rep.refresh_from_db()
-        van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 600}],
+        Product.objects.filter(pk=cls.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
+        cls.w.product.refresh_from_db()
+        cls.load(cls, 2000, cost=1)
+        SalesRep.objects.filter(pk=cls.rep.pk).update(credit_limit=D('100000'))
+        cls.rep.refresh_from_db()
+        van.rep_sale(cls.rep, cls.rep_user, [{'product_id': cls.w.product.id, 'qty': 600}],
                      partner=make_partner('عميل العرض'), payment='CREDIT')            # 60,000 used
-        self.expected = rep_credit_exposure([self.rep])[self.rep.pk]
+        cls.expected = rep_credit_exposure([cls.rep])[cls.rep.pk]
 
     def as_rep(self):
         from apps.tenant.core.tests.factories import login
@@ -410,14 +420,16 @@ class CreditLimitOnPaymentChangeTests(VanBase):
     """Changing a posted rep sale's payment method: more credit is checked against the limit (the increase only),
     less credit never is."""
 
-    def setUp(self):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
         from apps.tenant.inventory.models import Product
-        Product.objects.filter(pk=self.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
-        self.w.product.refresh_from_db()
-        self.load(2000, cost=1)
-        SalesRep.objects.filter(pk=self.rep.pk).update(credit_limit=D('100000'))
-        self.rep.refresh_from_db()
-        self.c1, self.c2 = make_partner('عميل التغيير 1'), make_partner('عميل التغيير 2')
+        Product.objects.filter(pk=cls.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
+        cls.w.product.refresh_from_db()
+        cls.load(cls, 2000, cost=1)
+        SalesRep.objects.filter(pk=cls.rep.pk).update(credit_limit=D('100000'))
+        cls.rep.refresh_from_db()
+        cls.c1, cls.c2 = make_partner('عميل التغيير 1'), make_partner('عميل التغيير 2')
 
     def sell(self, amount, partner, payment):
         return van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': amount / 100}],

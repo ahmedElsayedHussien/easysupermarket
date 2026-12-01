@@ -122,9 +122,8 @@ class VanSalesScreenTests(TestCase):
         cls.rep = SalesRep.objects.create(employee=cls.rep_user.employee_profile, source_warehouse=cls.w.warehouse)
         van.ensure_rep_setup(cls.rep, create_van=True, create_treasury=True)
         cls.rep.refresh_from_db()
+        stock_in(cls.w.product, cls.w.warehouse, 100, D('5'))
 
-    def setUp(self):
-        stock_in(self.w.product, self.w.warehouse, 100, D('5'))
 
     def post_json(self, url, data):
         import json
@@ -367,9 +366,9 @@ class RepSellScreenTests(TestCase):
         cls.rep = SalesRep.objects.create(employee=cls.rep_user.employee_profile, source_warehouse=cls.w.warehouse)
         van.ensure_rep_setup(cls.rep, create_van=True, create_treasury=True)
         cls.rep.refresh_from_db()
+        stock_in(cls.w.product, cls.rep.van_warehouse, 50, D('5'))
 
     def setUp(self):
-        stock_in(self.w.product, self.rep.van_warehouse, 50, D('5'))
         login(self.client, self.rep_user)
         self.url = __import__('django.urls', fromlist=['reverse']).reverse('invoicing:rep_app_sell')
 
