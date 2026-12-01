@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block extra_css %}{% include "invoicing/_van_css.html" %}
+<style>.bad { color: var(--neon-red); font-weight: 700; } details > summary { cursor: pointer; }</style>
+{% endblock %}
+{% block content %}
+<div class="vn">
+    <div class="vn-panel">
+        <div class="vn-head"><h1>🧭 التزام زيارات المناديب</h1>
+            <a class="vn-btn" href="?from={{ date_from|date:'Y-m-d' }}&to={{ date_to|date:'Y-m-d' }}&rep={{ rep_filter }}&export=xlsx" style="margin-inline-start:auto;">📥 تصدير Excel</a></div>
+        <form method="get" class="frm" style="margin-top:.6rem;">
+            <label>من<input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></label>
+            <label>إلى<input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></label>
+            <label>المندوب<select name="rep"><option value="">الكل</option>{% for r in reps %}<option value="{{ r.id }}" {% if rep_filter == r.id|stringformat:'d' %}selected{% endif %}>{{ r }}</option>{% endfor %}</select></label>
+            <div class="actions"><button class="vn-btn">🔎 عرض</button></div>
+        </form>
+        <p class="note" id="routeNote">ملحوظة: الزيارات المخططة بتتحسب من خط السير بحالته الحالية لكل أيام الفترة — لو خط السير اتغير في نص الفترة، الأيام اللي قبل التغيير بتتحسب بالخط الجديد. الالتزام = (المخطط − ما اتزارش) ÷ المخطط.</p>
+    </div>
+    <div class="vn-panel">
+        {% if rows %}
+        <table class="tbl">
+            <thead><tr><th>المندوب</th><th>المخطط</th><th>اتباع</th><th>اتحصّل</th><th>بسبب</th><th>ما اتزارش</th><th>خارج الخط</th><th>الالتزام</th></tr></thead>
+            <tbody>
+            {% for r in rows %}
+            <tr>
+                <td><details><summary>{{ r.rep }}</summary>
+                    {% if r.reasons %}<p class="note"><strong>أسباب «مفيش بيع»:</strong> {% for label, n in r.reasons %}{{ label }} ({{ n }}){% if not forloop.last %}، {% endif %}{% endfor %}</p>{% endif %}
+                    {% if r.missed %}<table class="tbl"><thead><tr><th>اليوم</th><th>العميل اللي ما اتزارش</th></tr></thead><tbody>{% for m in r.missed %}<tr><td>{{ m.date|date:"D j/n" }}</td><td>{{ m.partner.name }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+                </details></td>
+                <td>{{ r.planned }}</td><td>{{ r.sold }}</td><td>{{ r.collected }}</td><td>{{ r.reason }}</td>
+                <td{% if r.not_visited %} class="bad"{% endif %}>{{ r.not_visited }}</td><td>{{ r.outside }}</td>
+                <td>{% if r.compliance is None %}—{% else %}<strong>{{ r.compliance }}%</strong>{% endif %}</td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        {% else %}<p class="note">مفيش مناديب في الفترة دي.</p>{% endif %}
+    </div>
+</div>
+{% endblock %}

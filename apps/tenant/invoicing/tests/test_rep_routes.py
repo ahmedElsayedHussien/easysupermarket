@@ -176,8 +176,8 @@ from django.utils import timezone                                               
 from apps.tenant.invoicing.tests.test_van_fixes import VanBase                            # noqa: E402
 
 
-class TodaysVisitsTests(VanBase):
-    """Phase 2: «زيارات النهارده» — the status is computed from the day's invoices and receipts."""
+class _VisitsBase(VanBase):
+    """A rep with five customers on today's route (no tests here)."""
 
     def setUp(self):
         from apps.tenant.inventory.models import Product
@@ -203,6 +203,11 @@ class TodaysVisitsTests(VanBase):
 
     def statuses(self):
         return svc.visit_status(self.rep, self.today, self.cs)
+
+
+
+class TodaysVisitsTests(_VisitsBase):
+    """Phase 2: «زيارات النهارده» — the status is computed from the day's invoices and receipts."""
 
     def test_every_status(self):
         c = self.cs
@@ -383,3 +388,78 @@ class AssignedOnlyTests(VanBase):
                               sales_rep=self.rep)                                 # an accountant's invoice tagged
         self.assertEqual(office.status, Invoice.POSTED)
         assertInventoryMatchesLedger(self)
+
+
+class VisitsReportTests(_VisitsBase):
+    """Phase 4: تقرير التزام الزيارات — the same rule as the rep's page (status_of)."""
+
+    def report_row(self, date_from=None, date_to=None):
+        return svc.rep_visits_report([self.rep], date_from or self.today, date_to or self.today)[0]
+
+    def test_one_day_matches_the_reps_page(self):
+        c = self.cs
+        self.sell(c[0])
+        self.collect(c[1])
+        self.sell(c[2], payment='CREDIT')
+        self.collect(c[2])
+        svc.record_no_sale(self.rep, c[3], self.today, 'CLOSED', user=self.rep_user)
+        self.sell(make_partner('عميل برا الخط'))
+        page = svc.todays_visits(self.rep, self.today)
+        row = self.report_row()
+        labels = [x['label'] for x in page['planned']]
+        self.assertEqual(row['planned'], page['total'])
+        self.assertEqual(row['planned'] - row['not_visited'], page['done'])
+        self.assertEqual(row['sold'], sum(1 for x in page['planned'] if x['sold']))
+        self.assertEqual(row['collected'], sum(1 for x in page['planned'] if x['collected']))
+        self.assertEqual(row['outside'], len(page['outside']))
+        self.assertEqual((row['planned'], row['sold'], row['collected'], row['reason'], row['not_visited'],
+                          row['outside'], row['compliance']), (5, 2, 2, 1, 1, 1, 80.0))
+        self.assertEqual([m['partner'].pk for m in row['missed']], [c[4].pk])
+        self.assertEqual(row['reasons'], [('المحل مقفول', 1)])
+        self.assertEqual(labels.count('ما اتزارش'), row['not_visited'])
+        assertInventoryMatchesLedger(self)
+
+    def test_a_week_counts_every_route_day(self):
+        import datetime as dt
+        other_day = (svc.route_weekday(self.today) + 1) % 7
+        svc.add_stop(self.rep, self.cs[0], other_day)                    # one more stop on another weekday
+        row = self.report_row(self.today - dt.timedelta(days=6), self.today)
+        self.assertEqual(row['planned'], 5 + 1)                          # 5 on today's weekday, 1 on the other
+        self.assertEqual(row['not_visited'], 6)
+        self.assertEqual(row['compliance'], 0.0)
+
+    def test_the_screen_excel_and_permission(self):
+        import io
+        import openpyxl
+        from apps.tenant.core.permission_catalog import ROLE_DEFAULTS
+        self.sell(self.cs[0])
+        login(self.client, self.w.admin)
+        url = reverse('invoicing:rep_visits_report')
+        r = self.client.get(url)
+        self.assertContains(r, 'خط السير بحالته الحالية')
+        row = next(x for x in r.context['rows'] if x['rep'].pk == self.rep.pk)
+        self.assertEqual((row['planned'], row['sold']), (5, 1))
+        x = self.client.get(url + '?export=xlsx')
+        wb = openpyxl.load_workbook(io.BytesIO(x.content))
+        self.assertEqual(wb.sheetnames, ['الالتزام', 'ما اتزارش', 'أسباب مفيش بيع'])
+        self.assertEqual(sorted(role for role, codes in ROLE_DEFAULTS.items() if 'invoicing.view_rep_visits' in codes),
+                         ['ACCOUNTANT', 'MANAGER'])
+        login(self.client, make_user('visits_nobody', branch=self.w.branch, perms=('invoicing.view_salesrep',)))
+        self.assertEqual(self.client.get(url).status_code, 302)
+        assertInventoryMatchesLedger(self)
+
+    def test_no_n_plus_one(self):
+        import datetime as dt
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        others = [make_rep(self.w, f'visits_rep_{i}') for i in range(3)]
+        svc.rep_visits_report([self.rep], self.today, self.today)        # warm-up
+        with CaptureQueriesContext(connection) as one:
+            svc.rep_visits_report([self.rep], self.today, self.today)
+        with self.assertNumQueries(len(one)):
+            svc.rep_visits_report([self.rep] + others, self.today - dt.timedelta(days=13), self.today)
+
+    def test_a_too_long_period_is_refused(self):
+        import datetime as dt
+        with self.assertRaisesMessage(ValidationError, 'الفترة أطول'):
+            svc.rep_visits_report([self.rep], self.today - dt.timedelta(days=200), self.today)

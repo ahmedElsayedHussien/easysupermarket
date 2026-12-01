@@ -125,3 +125,62 @@ def rep_route(request, pk):
         'title': f'خط سير {rep}', 'rep': rep, 'days': svc.route_days(rep),
         'customers': Partner.objects.filter(sales_rep=rep, is_active=True).order_by('name'),
         'off_route': svc.customers_off_route(rep), 'weekdays': RouteStop.WEEKDAY_CHOICES})
+
+
+def _visits_excel(data, date_from, date_to):
+    import openpyxl
+    from django.http import HttpResponse
+    from openpyxl.styles import Font
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = 'الالتزام'
+    ws.sheet_view.rightToLeft = True
+    ws.append(['المندوب', 'المخطط', 'اتباع', 'اتحصّل', 'بسبب', 'ما اتزارش', 'خارج الخط', 'الالتزام %'])
+    for r in data:
+        ws.append([str(r['rep']), r['planned'], r['sold'], r['collected'], r['reason'], r['not_visited'],
+                   r['outside'], r['compliance']])
+    missed = wb.create_sheet('ما اتزارش')
+    missed.sheet_view.rightToLeft = True
+    missed.append(['المندوب', 'اليوم', 'العميل'])
+    reasons = wb.create_sheet('أسباب مفيش بيع')
+    reasons.sheet_view.rightToLeft = True
+    reasons.append(['المندوب', 'السبب', 'العدد'])
+    for r in data:
+        for m in r['missed']:
+            missed.append([str(r['rep']), m['date'].isoformat(), m['partner'].name])
+        for label, n in r['reasons']:
+            reasons.append([str(r['rep']), label, n])
+    for sheet in (ws, missed, reasons):
+        for cell in sheet[1]:
+            cell.font = Font(bold=True)
+    resp = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    resp['Content-Disposition'] = f'attachment; filename="rep_visits_{date_from}_{date_to}.xlsx"'
+    wb.save(resp)
+    return resp
+
+
+@login_required
+@custom_permission_required('invoicing.view_rep_visits', redirect_url='core:main_screen')
+def rep_visits_report(request):
+    """تقرير التزام الزيارات: per rep between two dates (the user's branches), planned visits vs what happened, by
+    route_services.rep_visits_report (status_of — the same rule as the rep's «زيارات النهارده»)."""
+    import datetime
+    from django.utils import timezone
+    from django.utils.dateparse import parse_date
+    today = timezone.localdate()
+    date_to = parse_date(request.GET.get('to') or '') or today
+    date_from = parse_date(request.GET.get('from') or '') or (date_to - datetime.timedelta(days=6))
+    reps_qs = _reps(request).filter(is_active=True).order_by('employee__user__first_name', 'pk')
+    rep_filter = request.GET.get('rep') or ''
+    if rep_filter:
+        reps_qs = reps_qs.filter(pk=rep_filter)
+    try:
+        data = svc.rep_visits_report(reps_qs, date_from, date_to)
+    except ValidationError as e:
+        _err(request, e)
+        data = []
+    if request.GET.get('export') == 'xlsx':
+        return _visits_excel(data, date_from, date_to)
+    return render(request, 'invoicing/rep_visits_report.html', {
+        'title': 'التزام زيارات المناديب', 'rows': data, 'date_from': date_from, 'date_to': date_to,
+        'rep_filter': rep_filter, 'reps': _reps(request).filter(is_active=True)})

@@ -248,18 +248,19 @@ def visit_status(rep, date, partners, touched=None):
     ids = [p.pk if hasattr(p, 'pk') else p for p in partners]
     sold, collected = touched if touched is not None else touched_partner_ids(rep, date)
     visits = {v.partner_id: v for v in RepVisit.objects.filter(rep=rep, date=date, partner_id__in=ids)}
-    out = {}
-    for pid in ids:
-        s, c, v = pid in sold, pid in collected, visits.get(pid)
-        if s or c:
-            status = SOLD if s else COLLECTED
-            label = 'اتباع واتحصّل' if s and c else ('اتباع' if s else 'اتحصّل')
-        elif v is not None:
-            status, label = v.reason, v.get_reason_display()
-        else:
-            status, label = NOT_VISITED, 'ما اتزارش'
-        out[pid] = {'sold': s, 'collected': c, 'visit': v, 'status': status, 'label': label}
-    return out
+    return {pid: status_of(pid in sold, pid in collected, visits.get(pid)) for pid in ids}
+
+
+def status_of(sold, collected, visit):
+    """The ONE rule of a visit's status (the rep's page and the supervisor's report both use it)."""
+    if sold or collected:
+        status = SOLD if sold else COLLECTED
+        label = 'اتباع واتحصّل' if sold and collected else ('اتباع' if sold else 'اتحصّل')
+    elif visit is not None:
+        status, label = visit.reason, visit.get_reason_display()
+    else:
+        status, label = NOT_VISITED, 'ما اتزارش'
+    return {'sold': sold, 'collected': collected, 'visit': visit, 'status': status, 'label': label}
 
 
 def record_no_sale(rep, partner, date, reason, note='', user=None):
@@ -299,3 +300,76 @@ def todays_visits(rep, date, open_rows=None):
     done = sum(1 for r in planned if r['status'] != NOT_VISITED)
     return {'planned': planned, 'outside': outside, 'done': done, 'total': len(planned),
             'weekday_name': dict(RouteStop.WEEKDAY_CHOICES)[route_weekday(date)]}
+
+
+# ---------------------------------------------------------------- تقرير التزام الزيارات (supervisor)
+MAX_REPORT_DAYS = 92
+
+
+def visit_activity(reps, date_from, date_to):
+    """Everything the visits of ``reps`` need between two dates, in a fixed number of queries:
+    (stops {rep_id: {weekday: [RouteStop]}}, sold {(rep_id, date): {partner_ids}}, collected {...},
+    visits {(rep_id, date): {partner_id: RepVisit}})."""
+    from apps.tenant.accounting.models import Voucher
+    from .models import RepVisit
+    reps = list(reps)
+    ids = [r.pk for r in reps]
+    stops = {r.pk: {wd: [] for wd in range(7)} for r in reps}
+    for s in RouteStop.objects.filter(rep_id__in=ids).select_related('partner').order_by('weekday', 'sequence', 'id'):
+        stops[s.rep_id][s.weekday].append(s)
+    sold, collected, visits = {}, {}, {}
+    for rep_id, pid, d in (Invoice.objects.filter(sales_rep_id__in=ids, status=Invoice.POSTED,
+                                                  invoice_type=Invoice.SALE, date__range=(date_from, date_to),
+                                                  partner__isnull=False)
+                           .exclude(partner__is_rep_shortage=True)
+                           .values_list('sales_rep_id', 'partner_id', 'date')):
+        sold.setdefault((rep_id, d), set()).add(pid)
+    rep_of_box = {r.treasury_id: r.pk for r in reps if r.treasury_id}
+    if rep_of_box:
+        for box, pid, d in (Voucher.objects.filter(voucher_type=Voucher.RECEIPT, status=Voucher.POSTED,
+                                                   treasury_id__in=list(rep_of_box), date__range=(date_from, date_to),
+                                                   partner__isnull=False)
+                            .values_list('treasury_id', 'partner_id', 'date')):
+            collected.setdefault((rep_of_box[box], d), set()).add(pid)
+    for v in RepVisit.objects.filter(rep_id__in=ids, date__range=(date_from, date_to)):
+        visits.setdefault((v.rep_id, v.date), {})[v.partner_id] = v
+    return stops, sold, collected, visits
+
+
+def rep_visits_report(reps, date_from, date_to):
+    """Per rep between two dates: planned visits (today's route read for every day of the period), sold, collected,
+    with a reason, «ما اتزارش», visits off the route and compliance = (planned − not visited) / planned; the list of
+    «ما اتزارش» (customer, day) and the reasons counted. Statuses by status_of — the rule of the rep's page."""
+    from collections import Counter
+    reps = list(reps)
+    if date_to < date_from:
+        date_from, date_to = date_to, date_from
+    if (date_to - date_from).days >= MAX_REPORT_DAYS:
+        raise ValidationError(f'الفترة أطول من {MAX_REPORT_DAYS} يوم — اختار فترة أقصر.')
+    stops, sold, collected, visits = visit_activity(reps, date_from, date_to)
+    days = [date_from + datetime.timedelta(days=i) for i in range((date_to - date_from).days + 1)]
+    result = []
+    for rep in reps:
+        row = {'rep': rep, 'planned': 0, 'sold': 0, 'collected': 0, 'reason': 0, 'not_visited': 0, 'outside': 0,
+               'missed': [], 'reasons': Counter()}
+        for d in days:
+            day_sold, day_coll = sold.get((rep.pk, d), set()), collected.get((rep.pk, d), set())
+            day_visits = visits.get((rep.pk, d), {})
+            route = stops[rep.pk][route_weekday(d)]
+            for s in route:
+                st = status_of(s.partner_id in day_sold, s.partner_id in day_coll, day_visits.get(s.partner_id))
+                row['planned'] += 1
+                row['sold'] += st['sold']
+                row['collected'] += st['collected']
+                if st['status'] == NOT_VISITED:
+                    row['not_visited'] += 1
+                    row['missed'].append({'partner': s.partner, 'date': d})
+                elif not (st['sold'] or st['collected']):
+                    row['reason'] += 1
+                    row['reasons'][st['label']] += 1
+            row['outside'] += len((day_sold | day_coll) - {s.partner_id for s in route})
+        row['compliance'] = (round((row['planned'] - row['not_visited']) * 100 / row['planned'], 1)
+                             if row['planned'] else None)
+        row['reasons'] = sorted(row['reasons'].items(), key=lambda x: -x[1])
+        result.append(row)
+    return result

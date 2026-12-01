@@ -1190,7 +1190,8 @@ class SalesRep(models.Model):
         permissions = [('use_rep_app', 'واجهة المندوب على الموبايل (بيع، تحصيل، طلب تحميل وتفريغ)'),
                        ('set_rep_credit_limit', 'تحديد حد الآجل للمناديب'),
                        ('view_rep_aging', 'تقرير أعمار ديون المناديب'),
-                       ('manage_rep_routes', 'تخصيص العملاء للمناديب وخطوط السير')]
+                       ('manage_rep_routes', 'تخصيص العملاء للمناديب وخطوط السير'),
+                       ('view_rep_visits', 'تقرير التزام زيارات المناديب')]
 
     def __str__(self):
         return self.employee.user.get_full_name() or self.employee.user.username
