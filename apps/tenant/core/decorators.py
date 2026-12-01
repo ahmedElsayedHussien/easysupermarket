@@ -64,3 +64,28 @@ def custom_permission_required(perm, login_url='login', redirect_url='core:branc
             
         return _wrapped_view
     return decorator
+
+
+def any_permission_required(*perms, admin_only=False, json=True, redirect_url='core:main_screen'):
+    """The view opens for an admin, or (unless ``admin_only``) for a user holding ANY ONE of ``perms`` — the
+    permissions of the screens that use it. Not logged in: JSON 401 with the login URL (json) or the login page.
+    Otherwise: JSON 403 (json) or a message and a redirect. Checked before the view runs (before any lookup)."""
+    def decorator(view_func):
+        @wraps(view_func)
+        def _wrapped_view(request, *args, **kwargs):
+            from django.conf import settings
+            from django.http import JsonResponse
+            if not request.user.is_authenticated:
+                if json:
+                    return JsonResponse({'success': False, 'error': 'سجّل دخول الأول.',
+                                         'login_url': settings.LOGIN_URL}, status=401)
+                return redirect(settings.LOGIN_URL)
+            if is_admin_user(request.user) or (not admin_only and any(request.user.has_perm(p) for p in perms)):
+                return view_func(request, *args, **kwargs)
+            msg = 'عفواً، لا تملك الصلاحية اللازمة للقيام بهذا الإجراء.'
+            if json:
+                return JsonResponse({'success': False, 'error': msg}, status=403)
+            messages.error(request, msg)
+            return redirect(redirect_url)
+        return _wrapped_view
+    return decorator

@@ -14,7 +14,7 @@ from django.core.paginator import Paginator
 from django.db.models import Q, Count
 from django.utils import timezone
 
-from apps.tenant.core.decorators import custom_permission_required
+from apps.tenant.core.decorators import any_permission_required, custom_permission_required
 from apps.tenant.core.access import allowed_branches, get_branch_scope
 from apps.tenant.inventory.models import Product, UnitOfMeasure
 from apps.tenant.partners.models import Partner
@@ -501,6 +501,7 @@ def pricelist_item_delete(request, pk, item_id):
 # =============================================================================
 
 @login_required
+@any_permission_required('invoicing.add_quotation', 'invoicing.change_quotation')
 def api_resolve_price(request):
     """
     API endpoint to resolve the effective price for a product based on customer and quantity.
@@ -574,6 +575,7 @@ def api_resolve_price(request):
 
 
 @login_required
+@any_permission_required('invoicing.view_invoice')
 def api_customer_prices(request):
     """
     Returns a JSON mapping of product IDs to their custom prices for a given customer.

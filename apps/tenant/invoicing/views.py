@@ -14,7 +14,7 @@ from apps.tenant.partners.models import Partner
 import json
 import re
 from decimal import Decimal, InvalidOperation
-from apps.tenant.core.decorators import custom_permission_required, is_admin_user
+from apps.tenant.core.decorators import any_permission_required, custom_permission_required, is_admin_user
 from apps.tenant.core.access import (
     BRANCH_UNASSIGNED_MESSAGE, allowed_branches, get_allowed_branch_ids, get_branch_scope,
     get_working_branch, is_branch_restricted, is_branch_unassigned, set_header_branch,
@@ -1126,6 +1126,7 @@ def closed_shift_payment_correction(request, invoice_id):
 
 
 @login_required
+@any_permission_required('invoicing.view_invoice')
 def get_product_by_barcode(request):
     try:
         barcode = request.GET.get('barcode', '').strip()
@@ -1227,14 +1228,8 @@ def get_product_by_barcode(request):
         return JsonResponse({'found': False, 'error': str(e)})
 
 @login_required
-def add_to_cart(request):
-    if request.method == 'POST':
-        data = json.loads(request.body)
-        # Logic to add to session cart
-        return JsonResponse({'success': True})
-    return JsonResponse({'success': False})
-
-@login_required
+@any_permission_required('invoicing.view_invoice', 'maintenance.view_maintenanceticket',
+                         'maintenance.add_maintenanceticket', 'maintenance.change_maintenanceticket')
 def get_available_serials(request):
     """API: Returns all unsold SerialItems for a given product & warehouse."""
     from apps.tenant.inventory.models import SerialItem
@@ -1797,9 +1792,16 @@ def tafqeet_arabic(number):
 
 
 @login_required
+@any_permission_required('invoicing.view_invoice', 'invoicing.use_rep_app', json=False)
 def receipt_view(request, invoice_id):
+    qs = _scope_by_allowed_branches(Invoice.objects.all(), request)
+    if not (is_admin_user(request.user) or request.user.has_perm('invoicing.view_invoice')):
+        # the rep app only: his own invoices (checked before the invoice is looked up)
+        from apps.tenant.invoicing.rep_services import rep_for_user
+        rep = rep_for_user(request.user)
+        qs = qs.filter(sales_rep=rep) if rep is not None else qs.none()
     invoice = get_object_or_404(
-        _scope_by_allowed_branches(Invoice.objects.all(), request)
+        qs
         .select_related('partner', 'branch', 'cashier').prefetch_related('lines__product', 'lines__uom__uom'),
         id=invoice_id
     )
@@ -2636,6 +2638,7 @@ def quotation_print(request, quotation_id):
 
 
 @login_required
+@any_permission_required('invoicing.view_invoice', 'invoicing.add_purchase_invoice')
 def get_product_last_prices(request):
     """
     Returns the last 5 selling prices/invoice lines for a specific product and customer in POS.
@@ -2714,6 +2717,7 @@ def get_product_last_prices(request):
 
 
 @login_required
+@any_permission_required(admin_only=True)
 def recent_transactions_api(request):
     """API returning recent sales transactions for dashboard feed."""
     invoices = _scope_by_allowed_branches(Invoice.objects.filter(invoice_type='SALE'), request)
@@ -2795,6 +2799,8 @@ def pos_shift_stats_api(request):
         from django.shortcuts import resolve_url
         return JsonResponse({'error': 'انتهت الجلسة — سجّل الدخول تاني.',
                              'login_url': resolve_url(_settings.LOGIN_URL)}, status=401)
+    if not (is_admin_user(request.user) or request.user.has_perm('invoicing.view_invoice')):
+        return JsonResponse({'error': 'عفواً، لا تملك الصلاحية اللازمة للقيام بهذا الإجراء.'}, status=403)
     scoped_qs = filter_by_branch(POSSession.objects.filter(status=POSSession.OPEN), request)
     requested_session_id = (request.GET.get('session_id') or '').strip()
     open_session = None

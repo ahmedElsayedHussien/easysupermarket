@@ -2,7 +2,7 @@ from django.shortcuts import render, redirect
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
 from .models import Product, ProductUoM, InventoryBatch, StockMovement, Warehouse
-from apps.tenant.core.decorators import custom_permission_required
+from apps.tenant.core.decorators import any_permission_required, custom_permission_required
 from apps.tenant.core.models import SystemSetting
 from apps.tenant.core.access import (
     allowed_branches, get_allowed_branch_ids, get_branch_scope, is_branch_restricted,
@@ -1699,6 +1699,9 @@ class UnitOfMeasureUpdateView(CustomPermissionRequiredMixin, UpdateView):
 
 
 @login_required
+@any_permission_required('invoicing.view_invoice', 'inventory.view_product', 'inventory.add_stockadjustment',
+                         'inventory.view_stockadjustment', 'inventory.change_inventorybatch',
+                         'core.view_inventory_reports')
 def api_products(request):
     from django.db.models import Q, Sum, F
     from decimal import Decimal

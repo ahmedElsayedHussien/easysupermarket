@@ -52,7 +52,6 @@ urlpatterns = [
     path('api/product/barcode/', views.get_product_by_barcode, name='product_by_barcode'),
     path('api/product/serials/', views.get_available_serials, name='get_available_serials'),
     path('api/product/last-prices/', views.get_product_last_prices, name='get_product_last_prices'),
-    path('api/cart/add/', views.add_to_cart, name='add_to_cart'),
     path('api/sale/complete/', views.complete_sale, name='complete_sale'),
     path('api/recent-transactions/', views.recent_transactions_api, name='recent_transactions_api'),
     path('api/invoice/<int:invoice_id>/return/', views.process_invoice_return, name='process_invoice_return'),

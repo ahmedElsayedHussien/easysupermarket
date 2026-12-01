@@ -88,24 +88,6 @@ OPEN_TO_ANY_USER = {
     'shift_report': 'تقرير ورديتي — فواتير المستخدم نفسه النهارده بس (cashier=request.user)',
 }
 
-# open to any logged-in user TODAY but meant to be closed (agreed map; next commit closes them) — kept here so the
-# test stays green and any NEW page opened without a permission still fails
-PENDING_REVIEW = {
-    'product_by_barcode': 'لسه هتتقفل: invoicing.view_invoice (نقطة البيع)',
-    'api_customer_prices': 'لسه هتتقفل: invoicing.view_invoice (نقطة البيع)',
-    'pos_shift_stats_api': 'لسه هتتقفل: invoicing.view_invoice (نقطة البيع)',
-    'get_available_serials': 'لسه هتتقفل: invoicing.view_invoice أو صلاحية الصيانة',
-    'get_product_last_prices': 'لسه هتتقفل: invoicing.view_invoice أو add_purchase_invoice',
-    'api_products': 'لسه هتتقفل: أي صلاحية من الشاشات اللي بتستخدمها',
-    'api_resolve_price': 'لسه هتتقفل: invoicing.add_quotation',
-    'receipt': 'لسه هتتقفل: view_invoice أو use_rep_app لفواتيره، والصلاحية قبل البحث عن الفاتورة',
-    'branch_status_api': 'لسه هتتقفل: الأدمن (لوحة الإدارة)',
-    'warehouses_by_branch_api': 'لسه هتتقفل: الأدمن (لوحة الإدارة)',
-    'recent_transactions_api': 'لسه هتتقفل: الأدمن (لوحة الإدارة)',
-    'add_to_cart': 'لسه هتتمسح: مش مستخدمة في أي شاشة',
-}
-
-
 class NoPermissionUserIsShutOutTests(TestCase):
     """A logged-in user holding no permission at all (not staff, not superuser): every page redirects him or answers
     403, except the explicit OPEN_TO_ANY_USER list. A 404 means the view looked the id up before checking — a
@@ -132,7 +114,7 @@ class NoPermissionUserIsShutOutTests(TestCase):
         login(self.client, self.user)
         leaks = []
         for path, name, module in tenant_pages():
-            if name in OPEN or name in OPEN_TO_ANY_USER or name in PENDING_REVIEW:
+            if name in OPEN or name in OPEN_TO_ANY_USER:
                 continue
             v = self.verdict(path)
             if v != 'ok':

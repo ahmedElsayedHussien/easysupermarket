@@ -16,7 +16,7 @@ from django.contrib.auth.models import User
 from django.http import Http404
 from .models import SystemSetting
 from .forms import SystemSettingForm, BranchForm, EmployeeUserCreationForm, EmployeeUserUpdateForm
-from .decorators import custom_permission_required, is_admin_user
+from .decorators import any_permission_required, custom_permission_required, is_admin_user
 from .access import allowed_branches as _allowed_branches
 from .usernames import display_username
 
@@ -641,6 +641,7 @@ def branch_delete(request, pk):
 from django.http import JsonResponse
 
 @login_required
+@any_permission_required(admin_only=True)
 def branch_status_api(request):
     """API returning branch counts (active and total) for dashboard."""
     from apps.tenant.core.models import Branch
@@ -650,6 +651,7 @@ def branch_status_api(request):
 
 
 @login_required
+@any_permission_required(admin_only=True)
 def warehouses_by_branch_api(request):
     """API returning warehouses for a specific branch."""
     from apps.tenant.inventory.models import Warehouse
