@@ -168,10 +168,13 @@ def rep_visits_report(request):
     from django.utils import timezone
     from django.utils.dateparse import parse_date
     today = timezone.localdate()
-    date_to = parse_date(request.GET.get('to') or '') or today
+    date_to = min(parse_date(request.GET.get('to') or '') or today, today)      # the future is never planned
     date_from = parse_date(request.GET.get('from') or '') or (date_to - datetime.timedelta(days=6))
+    date_from = min(date_from, date_to)
     reps_qs = _reps(request).filter(is_active=True).order_by('employee__user__first_name', 'pk')
     rep_filter = request.GET.get('rep') or ''
+    if not rep_filter.isdigit():
+        rep_filter = ''                                                          # junk is ignored, never a 500
     if rep_filter:
         reps_qs = reps_qs.filter(pk=rep_filter)
     try:
@@ -183,4 +186,5 @@ def rep_visits_report(request):
         return _visits_excel(data, date_from, date_to)
     return render(request, 'invoicing/rep_visits_report.html', {
         'title': 'التزام زيارات المناديب', 'rows': data, 'date_from': date_from, 'date_to': date_to,
-        'rep_filter': rep_filter, 'reps': _reps(request).filter(is_active=True)})
+        'rep_filter': rep_filter, 'reps': _reps(request).filter(is_active=True),
+        'includes_today': date_from <= today <= date_to})

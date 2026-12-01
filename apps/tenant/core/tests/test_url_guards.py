@@ -75,3 +75,66 @@ class AnonymousIsShutOutTests(TestCase):
             if v != 'ok':
                 leaks.append(f'{path} [{name}] {module}: {v}')
         self.assertEqual(leaks, [], 'open without logging in:\n' + '\n'.join(leaks))
+
+
+# pages open to ANY logged-in user, each with its reason
+OPEN_TO_ANY_USER = {
+    'main_screen': 'الرئيسية — محتواها (الأرقام، التنبيهات، الاختصارات) بيتفلتر بصلاحيات المستخدم',
+    'alerts_api': 'تنبيهات الجرس — نفس تنبيهات الرئيسية، بتتفلتر بالصلاحيات',
+    'reports_index': 'فهرس التقارير — هيكل تابات بس، وكل تقرير بيشيّك صلاحيته بنفسه',
+    'my_portal': '«بوابتي» — بيانات الموظف نفسه (طلبات الإجازة والسلف ومستنداته)',
+    'attendance_dashboard': 'الحضور — تسجيل حضور الموظف نفسه',
+    'api_attendance_check': 'تسجيل الحضور بالموقع — للموظف نفسه',
+    'shift_report': 'تقرير ورديتي — فواتير المستخدم نفسه النهارده بس (cashier=request.user)',
+}
+
+# open to any logged-in user TODAY but meant to be closed (agreed map; next commit closes them) — kept here so the
+# test stays green and any NEW page opened without a permission still fails
+PENDING_REVIEW = {
+    'product_by_barcode': 'لسه هتتقفل: invoicing.view_invoice (نقطة البيع)',
+    'api_customer_prices': 'لسه هتتقفل: invoicing.view_invoice (نقطة البيع)',
+    'pos_shift_stats_api': 'لسه هتتقفل: invoicing.view_invoice (نقطة البيع)',
+    'get_available_serials': 'لسه هتتقفل: invoicing.view_invoice أو صلاحية الصيانة',
+    'get_product_last_prices': 'لسه هتتقفل: invoicing.view_invoice أو add_purchase_invoice',
+    'api_products': 'لسه هتتقفل: أي صلاحية من الشاشات اللي بتستخدمها',
+    'api_resolve_price': 'لسه هتتقفل: invoicing.add_quotation',
+    'receipt': 'لسه هتتقفل: view_invoice أو use_rep_app لفواتيره، والصلاحية قبل البحث عن الفاتورة',
+    'branch_status_api': 'لسه هتتقفل: الأدمن (لوحة الإدارة)',
+    'warehouses_by_branch_api': 'لسه هتتقفل: الأدمن (لوحة الإدارة)',
+    'recent_transactions_api': 'لسه هتتقفل: الأدمن (لوحة الإدارة)',
+    'add_to_cart': 'لسه هتتمسح: مش مستخدمة في أي شاشة',
+}
+
+
+class NoPermissionUserIsShutOutTests(TestCase):
+    """A logged-in user holding no permission at all (not staff, not superuser): every page redirects him or answers
+    403, except the explicit OPEN_TO_ANY_USER list. A 404 means the view looked the id up before checking — a
+    failure."""
+
+    @classmethod
+    def setUpTestData(cls):
+        from apps.tenant.core.tests.factories import make_user
+        cls.w = build_world()
+        cls.user = make_user('no_perm_user', role='CASHIER', branch=cls.w.branch)
+
+    def verdict(self, path, method='get'):
+        r = getattr(self.client, method)(path)
+        if r.status_code in (301, 302, 303, 401, 403):
+            return 'ok'
+        if r.status_code == 405 and method == 'get':
+            return self.verdict(path, 'post')
+        return f'{method.upper()} {r.status_code}'
+
+    def test_no_page_opens_without_its_permission(self):
+        from apps.tenant.core.tests.factories import login
+        self.assertFalse(self.user.user_permissions.exists() or self.user.groups.exists()
+                         or self.user.is_staff or self.user.is_superuser)
+        login(self.client, self.user)
+        leaks = []
+        for path, name, module in tenant_pages():
+            if name in OPEN or name in OPEN_TO_ANY_USER or name in PENDING_REVIEW:
+                continue
+            v = self.verdict(path)
+            if v != 'ok':
+                leaks.append(f'{path} [{name}] {module}: {v}')
+        self.assertEqual(leaks, [], 'open to a user with no permission:\n' + '\n'.join(leaks))

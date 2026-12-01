@@ -525,3 +525,25 @@ class RouteReviewFixTests(_VisitsBase):
         self.client.post(url, dict(data, sales_rep=self.rep.pk))
         p.refresh_from_db()
         self.assertEqual(p.sales_rep_id, self.rep.pk)
+
+
+class VisitsReportPeriodTests(_VisitsBase):
+    """The report never plans the future, and junk in the filters is ignored."""
+
+    def test_a_period_ending_tomorrow_stops_today_and_says_so(self):
+        import datetime as dt
+        tomorrow = self.today + dt.timedelta(days=1)
+        svc.add_stop(self.rep, self.cs[0], svc.route_weekday(tomorrow))
+        login(self.client, self.w.admin)
+        r = self.client.get(reverse('invoicing:rep_visits_report'),
+                            {'from': self.today.isoformat(), 'to': tomorrow.isoformat()})
+        self.assertEqual(r.context['date_to'], self.today)
+        row = next(x for x in r.context['rows'] if x['rep'].pk == self.rep.pk)
+        self.assertEqual(row['planned'], 5)                                      # tomorrow's stop not counted
+        self.assertContains(r, 'النهارده لسه ما خلصش')
+
+    def test_a_junk_rep_filter_is_ignored(self):
+        login(self.client, self.w.admin)
+        r = self.client.get(reverse('invoicing:rep_visits_report'), {'rep': "1' or 1=1"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.context['rep_filter'], '')
