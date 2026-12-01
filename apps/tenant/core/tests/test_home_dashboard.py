@@ -85,3 +85,43 @@ class HomeDashboardTests(TestCase):
         self.assertIn(reverse('accounting:accounting_dashboard'), urls)
         self.assertIn(reverse('invoicing:purchase_invoice_list'), urls)
         self.assertContains(r, 'محتاج انتباهك')
+
+
+class HomeFiguresThatFailTests(TestCase):
+    """A figure that fails to compute is logged and shown as «—», never as a reassuring 0 / missing alert."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.w = build_world()
+
+    def get(self):
+        login(self.client, self.w.admin)
+        r = self.client.get(reverse('core:main_screen'))
+        self.assertEqual(r.status_code, 200)
+        return r
+
+    def test_drawer_cash_that_fails_is_logged_and_shown_as_a_dash(self):
+        from unittest import mock
+        from apps.tenant.invoicing.models import POSSession
+        POSSession.objects.create(branch=self.w.branch, treasury=self.w.treasury, user=self.w.admin)
+        with mock.patch('apps.tenant.invoicing.shift_services.shift_cash_summary', side_effect=RuntimeError('x')), \
+                self.assertLogs('apps.tenant.core.home_dashboard', 'ERROR') as logs:
+            r = self.get()
+        self.assertIsNone(r.context['figures']['drawer_cash'])
+        self.assertIn('تعذّر حساب نقدية الأدراج', r.content.decode())
+        self.assertIn('RuntimeError', '\n'.join(logs.output))
+
+    def test_an_alert_that_fails_is_logged_and_shown_with_a_dash(self):
+        from unittest import mock
+        with mock.patch('apps.tenant.accounting.views.incoming_transfers', side_effect=RuntimeError('x')), \
+                self.assertLogs('apps.tenant.core.home_dashboard', 'ERROR') as logs:
+            r = self.get()
+        failed = [a for a in r.context['alerts'] if a['failed']]
+        self.assertEqual([(a['text'], a['count']) for a in failed], [('تحويل نقدية في الطريق مستني تستلمه', '—')])
+        self.assertIn('تعذّر حساب العدد', r.content.decode())
+        self.assertIn('could not be counted', '\n'.join(logs.output))
+
+    def test_nothing_failing_shows_no_dash(self):
+        r = self.get()
+        self.assertFalse([a for a in r.context['alerts'] if a['failed']])
+        self.assertEqual(r.context['figures']['drawer_cash'], D('0'))

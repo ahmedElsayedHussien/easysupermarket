@@ -119,7 +119,7 @@
         </div>
         <div class="kpi" style="--k: var(--neon-gold);">
             <div class="lbl">💵 الكاش في الأدراج دلوقتي</div>
-            <div class="val">{{ figures.drawer_cash|floatformat:"0g" }} <small>ج.م</small></div>
+            <div class="val">{% if figures.drawer_cash is None %}<span title="تعذّر حساب نقدية الأدراج — راجع سجل الأخطاء">—</span>{% else %}{{ figures.drawer_cash|floatformat:"0g" }} <small>ج.م</small>{% endif %}</div>
             <div class="sub">{% if figures.open_shifts %}{{ figures.open_shifts }} وردية مفتوحة{% else %}مفيش ورديات مفتوحة{% endif %}</div>
         </div>
         <div class="kpi" style="--k: var(--neon-purple);">
@@ -139,7 +139,7 @@
             {% for a in alerts %}
             <li><a class="alert-row {{ a.level }}" href="{{ a.url }}">
                 <span>{{ a.icon }}</span>
-                <span class="cnt">{{ a.count }}</span>
+                <span class="cnt"{% if a.failed %} title="تعذّر حساب العدد — راجع سجل الأخطاء"{% endif %}>{{ a.count }}</span>
                 <span class="txt">{{ a.text }}</span>
                 <span class="go">{{ a.action }} ←</span>
             </a></li>
