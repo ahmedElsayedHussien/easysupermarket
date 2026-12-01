@@ -184,3 +184,57 @@ class RepDashboardAlertsTests(_VisitsBase):
         login(self.client, self.w.admin)
         self.assertContains(self.client.get(reverse('invoicing:rep_dashboard')), 'اللي عليهم تنبيهات بس')
         assertInventoryMatchesLedger(self)
+
+
+class RepDashboardRefreshAndDayTests(_VisitsBase):
+    """Phase 3: the JSON of the auto-refresh = the page; a past day = the visits report of that day."""
+
+    def test_the_json_equals_the_page(self):
+        self.sell(self.cs[0])
+        self.sell(self.cs[1], payment='CREDIT')
+        self.collect(self.cs[1], '30')
+        login(self.client, self.w.admin)
+        page = self.client.get(reverse('invoicing:rep_dashboard')).context
+        data = self.client.get(reverse('invoicing:rep_dashboard_data')).json()
+        by_rep = {c['rep_id']: c for c in data['cards']}
+        for card in page['cards']:
+            j = by_rep[card['rep'].pk]
+            for k in ('planned', 'visited', 'sales_n', 'pending_loading', 'pending_unloading'):
+                self.assertEqual(j[k], card[k], k)
+            for k in ('sales_cash', 'sales_credit', 'collected', 'cash', 'credit_used', 'overdue'):
+                self.assertEqual(D(j[k]), card[k], k)
+        self.assertEqual(D(data['totals']['cash']), page['totals']['cash'])
+        self.assertIn('rep-card', data['html'])
+        self.assertContains(self.client.get(reverse('invoicing:rep_dashboard')), 'visibilitychange')
+        assertInventoryMatchesLedger(self)
+
+    def test_a_past_day_equals_the_visits_report_and_its_cash_is_that_days(self):
+        import datetime
+        from apps.tenant.core.tests.factories import make_invoice
+        yesterday = self.today - datetime.timedelta(days=1)
+        for c in self.cs[:3]:
+            svc.add_stop(self.rep, c, svc.route_weekday(yesterday))
+        make_invoice(self.w, invoice_type='PURCHASE', lines=[(self.w.product, 5, 1)], payment_type='CREDIT')
+        make_invoice(self.w, lines=[(self.w.product, 1, 100)], payment_type='CASH', partner=self.cs[0],
+                     sales_rep=self.rep, date=yesterday, treasury=self.rep.treasury)
+        self.sell(self.cs[3])                                            # today: cash 100 more
+        reps = SalesRep.objects.filter(pk=self.rep.pk).select_related('treasury')
+        card = rep_dashboard(reps, yesterday)['cards'][0]
+        report = svc.rep_visits_report([self.rep], yesterday, yesterday)[0]
+        self.assertEqual((card['planned'], card['visited']), (report['planned'], report['visited']))
+        self.assertEqual((card['planned'], card['visited']), (3, 1))
+        self.assertEqual(card['cash'], van.cash_balance(self.rep) - D('100'))   # the end of yesterday
+        login(self.client, self.w.admin)
+        r = self.client.get(reverse('invoicing:rep_dashboard'), {'date': yesterday.isoformat()})
+        self.assertContains(r, 'يوم فات')
+        self.assertNotContains(r, 'visibilitychange')                    # no refresh for a past day
+        assertInventoryMatchesLedger(self)
+
+    def test_the_future_is_today_and_the_json_needs_the_permission(self):
+        import datetime
+        login(self.client, self.w.admin)
+        tomorrow = self.today + datetime.timedelta(days=1)
+        r = self.client.get(reverse('invoicing:rep_dashboard_data'), {'date': tomorrow.isoformat()})
+        self.assertEqual(r.json()['date'], self.today.isoformat())
+        login(self.client, make_user('dash_json_nobody', branch=self.w.branch, perms=('invoicing.view_salesrep',)))
+        self.assertEqual(self.client.get(reverse('invoicing:rep_dashboard_data')).status_code, 302)

@@ -2,7 +2,7 @@
 {% block title %}{{ title }}{% endblock %}
 {% block extra_css %}{% include "invoicing/_van_css.html" %}
 <style>
-    .cards { display:grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap:.8rem; }
+    .cards { display:grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap:.8rem; margin-top:.8rem; }
     .rep-card { display:block; text-decoration:none; color:inherit; }
     .rep-card .kv { display:flex; justify-content:space-between; font-size:.84rem; padding:.15rem 0; }
     .rep-card .kv b { font-variant-numeric: tabular-nums; }
@@ -20,38 +20,35 @@
 <div class="vn">
     <div class="vn-panel">
         <div class="vn-head"><h1>📡 لوحة المناديب — {{ date|date:"j/n/Y" }}</h1>
-            <a class="vn-btn" style="margin-inline-start:auto;" href="?{% if not alerts_only %}alerts=1{% endif %}" id="alertsFilter">{% if alerts_only %}كل المناديب{% else %}⚠️ اللي عليهم تنبيهات بس{% endif %}</a></div>
-        <div class="totals" id="totals" style="margin-top:.6rem;">
-            <div>الزيارات<b>{{ totals.visited }} من {{ totals.planned }}</b></div>
-            <div>مبيعات كاش<b>{{ totals.sales_cash|floatformat:"2g" }}</b></div>
-            <div>مبيعات آجل<b>{{ totals.sales_credit|floatformat:"2g" }}</b></div>
-            <div>الفواتير<b>{{ totals.sales_n }}</b></div>
-            <div>التحصيل<b>{{ totals.collected|floatformat:"2g" }}</b></div>
-            <div>الفلوس مع المناديب<b>{{ totals.cash|floatformat:"2g" }}</b></div>
-            <div>الآجل المستخدم<b>{{ totals.credit_used|floatformat:"2g" }}</b></div>
-            <div>منه متأخر<b>{{ totals.overdue|floatformat:"2g" }}</b></div>
-        </div>
+            <a class="vn-btn" style="margin-inline-start:auto;" href="?{% if not alerts_only %}alerts=1&{% endif %}date={{ date|date:'Y-m-d' }}" id="alertsFilter">{% if alerts_only %}كل المناديب{% else %}⚠️ اللي عليهم تنبيهات بس{% endif %}</a></div>
+        <form method="get" class="frm" style="margin-top:.5rem;" id="dayForm">
+            <label>اليوم<input type="date" name="date" value="{{ date|date:'Y-m-d' }}" max="{{ today|date:'Y-m-d' }}" onchange="this.form.submit()"></label>
+            {% if alerts_only %}<input type="hidden" name="alerts" value="1">{% endif %}
+            {% if not is_today %}<div class="actions"><a class="vn-btn" href="?{% if alerts_only %}alerts=1{% endif %}">النهارده</a></div>{% endif %}
+        </form>
+        {% if is_today %}<p class="note">الأرقام بتتحدّث لوحدها كل دقيقة.</p>
+        {% else %}<p class="note" id="pastNote">يوم فات: «الفلوس معاه» = رصيده في آخر اليوم ده، والتنبيهات اللي بتعتمد على الوقت مش ظاهرة.</p>{% endif %}
     </div>
-    <div class="cards" id="cards">
-        {% for c in cards %}
-        <div class="vn-panel rep-card{% if c.alerts %} has-alert{% endif %}" data-rep="{{ c.rep.id }}">
-            <a href="{% url 'invoicing:rep_detail' c.rep.id %}" style="text-decoration:none; color:inherit;"><h2 style="margin:0 0 .4rem;">{{ c.rep }}</h2></a>
-            {% for a in c.alerts %}<span class="alert-chip {{ a.level }}" data-alert="{{ a.code }}">⚠️ {{ a.text }}</span>{% endfor %}
-            <div class="kv"><span>🗓️ الزيارات</span><b>{% if c.planned %}اتزار {{ c.visited }} من {{ c.planned }}{% else %}مفيش خط سير{% endif %}</b></div>
-            <div class="kv"><span>🧾 المبيعات ({{ c.sales_n }} فاتورة)</span><b>كاش {{ c.sales_cash|floatformat:"2g" }} · آجل {{ c.sales_credit|floatformat:"2g" }}</b></div>
-            <div class="kv"><span>💰 التحصيل</span><b>{{ c.collected|floatformat:"2g" }}</b></div>
-            <div class="kv"><span>💵 الفلوس معاه</span><b>{{ c.cash|floatformat:"2g" }}</b></div>
-            <div class="kv"><span>📒 الآجل</span><b>{{ c.credit_used|floatformat:"2g" }}{% if c.credit_limit is not None %} / {{ c.credit_limit|floatformat:"2g" }} ({{ c.credit_pct }}%){% else %} — مفيش حد{% endif %}</b></div>
-            <div class="kv"><span>⏳ منه متأخر</span><b>{{ c.overdue|floatformat:"2g" }}</b></div>
-            <div class="kv"><span>📋 طلبات مستنية</span><b>تحميل {{ c.pending_loading }} · تفريغ {{ c.pending_unloading }}</b></div>
-            <div class="kv"><span>🕒 آخر حركة</span><b>{% if c.last_activity %}{{ c.last_activity|time:"H:i" }}{% else %}—{% endif %}</b></div>
-            <div class="links">
-                {% if perms.invoicing.view_rep_visits %}<a href="{% url 'invoicing:rep_visits_report' %}?rep={{ c.rep.id }}">🧭 الالتزام</a>{% endif %}
-                {% if perms.invoicing.view_rep_aging %}<a href="{% url 'invoicing:rep_aging' %}">⏳ أعمار الديون</a>{% endif %}
-                {% if perms.invoicing.manage_rep_routes %}<a href="{% url 'invoicing:rep_route' c.rep.id %}">🗓️ خط السير</a>{% endif %}
-            </div>
-        </div>
-        {% empty %}<div class="vn-panel"><p class="note">مفيش مناديب نشطين في فروعك.</p></div>{% endfor %}
-    </div>
+    <div id="dashBody">{% include "invoicing/_rep_dashboard_cards.html" %}</div>
 </div>
+{% if is_today %}
+<script>
+(function () {
+    // every 60 s while the tab is visible: the totals and cards from the JSON endpoint — no page reload
+    var url = "{% url 'invoicing:rep_dashboard_data' %}" + window.location.search, timer = null;
+    function refresh() {
+        fetch(url, {credentials: 'same-origin', headers: {'Accept': 'application/json'}})
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (d) { if (d && d.html) { document.getElementById('dashBody').innerHTML = d.html; } })
+            .catch(function () {});
+    }
+    function start() { if (!timer) { timer = setInterval(refresh, 60000); } }
+    function stop() { if (timer) { clearInterval(timer); timer = null; } }
+    document.addEventListener('visibilitychange', function () {
+        if (document.hidden) { stop(); } else { refresh(); start(); }
+    });
+    if (!document.hidden) { start(); }
+})();
+</script>
+{% endif %}
 {% endblock %}

@@ -53,7 +53,7 @@ def rep_dashboard(reps, date, now=None, alerts_only=False):
         collected[rep_of_box[row['treasury_id']]] = row
     no_sale_last = dict(RepVisit.objects.filter(rep_id__in=ids, date=date).order_by().values('rep_id')
                         .annotate(last=Max('created_at')).values_list('rep_id', 'last'))
-    cash = cash_balances(reps)
+    cash = cash_balances(reps, as_of=None if date >= now.date() else date)   # a past day: at the end of it
     open_rows = rep_open_rows(reps)
     exposure = rep_credit_exposure(reps, open_rows=open_rows)
     loading = dict(LoadingOrder.objects.filter(rep_id__in=ids, status__in=[LoadingOrder.PENDING, LoadingOrder.APPROVED])
@@ -124,3 +124,21 @@ def _totals(cards):
             'overdue', 'pending_loading', 'pending_unloading')
     return {k: sum((c[k] for c in cards), ZERO if k not in ('planned', 'visited', 'sales_n', 'pending_loading',
                                                              'pending_unloading') else 0) for k in keys}
+
+
+def as_json(data):
+    """The cards and totals for the auto-refresh endpoint (numbers as strings, times as HH:MM)."""
+    def plain(v):
+        if isinstance(v, Decimal):
+            return str(v)
+        if hasattr(v, 'strftime'):
+            from django.utils import timezone
+            return timezone.localtime(v).strftime('%H:%M')
+        return v
+    cards = []
+    for c in data['cards']:
+        row = {k: plain(v) for k, v in c.items() if k != 'rep'}
+        row['rep_id'], row['rep'] = c['rep'].pk, str(c['rep'])
+        cards.append(row)
+    return {'cards': cards, 'totals': {k: plain(v) for k, v in data['totals'].items()},
+            'with_alerts': data.get('with_alerts', 0)}

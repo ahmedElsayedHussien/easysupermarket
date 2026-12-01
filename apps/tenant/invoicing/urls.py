@@ -20,6 +20,7 @@ urlpatterns = [
     path('sales-reps/customers/', route_views.customer_assignment, name='rep_customer_assignment'),
     path('sales-reps/visits/', route_views.rep_visits_report, name='rep_visits_report'),
     path('sales-reps/dashboard/', rep_views.rep_dashboard_view, name='rep_dashboard'),
+    path('sales-reps/dashboard/data/', rep_views.rep_dashboard_data, name='rep_dashboard_data'),
     path('sales-reps/<int:pk>/route/', route_views.rep_route, name='rep_route'),
     path('loading-orders/', van_views.loading_list, name='loading_list'),
     path('loading-orders/<int:pk>/', van_views.loading_detail, name='loading_detail'),

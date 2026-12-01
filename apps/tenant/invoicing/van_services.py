@@ -133,14 +133,17 @@ def cash_balance(rep):
     return (acc.current_balance if acc else ZERO) or ZERO
 
 
-def cash_balances(reps):
-    """{rep_id: cash-box balance} for many reps in ONE query (cash-box accounts are leaf, debit-normal)."""
+def cash_balances(reps, as_of=None):
+    """{rep_id: cash-box balance} for many reps in ONE query (cash-box accounts are leaf, debit-normal);
+    ``as_of``: the balance at the end of that day."""
     from django.db.models import DecimalField, F
     from django.db.models.functions import Coalesce
     from apps.tenant.accounting.models import JournalEntry, JournalItem
     by_acc = {r.treasury.account_id: r.id for r in reps if r.treasury_id and r.treasury.account_id}
-    sums = dict(JournalItem.objects.filter(account_id__in=list(by_acc), entry__status=JournalEntry.POSTED)
-                .order_by().values('account_id').annotate(
+    items = JournalItem.objects.filter(account_id__in=list(by_acc), entry__status=JournalEntry.POSTED)
+    if as_of is not None:
+        items = items.filter(entry__date__lte=as_of)
+    sums = dict(items.order_by().values('account_id').annotate(
                     b=Coalesce(Sum(F('debit') - F('credit'), output_field=DecimalField(max_digits=18, decimal_places=2)),
                                ZERO)).values_list('account_id', 'b'))
     return {rep_id: money(sums.get(acc) or ZERO) for acc, rep_id in by_acc.items()}

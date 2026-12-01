@@ -340,10 +340,33 @@ def rep_aging(request):
 @custom_permission_required('invoicing.view_rep_dashboard', redirect_url='core:main_screen')
 def rep_dashboard_view(request):
     """لوحة المناديب: a card per active rep of the user's branches for today (rep_dashboard: one batch for all)."""
+    date, alerts_only, data = _rep_dashboard_data(request)
+    return render(request, 'invoicing/rep_dashboard.html', {
+        'title': 'لوحة المناديب', 'date': date, 'today': timezone.localdate(), 'alerts_only': alerts_only,
+        'is_today': date == timezone.localdate(), **data})
+
+
+def _rep_dashboard_data(request):
+    """(date, alerts_only, rep_dashboard data) from ?date= (today or any day before — never the future) and
+    ?alerts=; active reps of the user's branches."""
+    from django.utils.dateparse import parse_date
     from .rep_dashboard import rep_dashboard
-    date = timezone.localdate()
+    today = timezone.localdate()
+    date = min(parse_date(request.GET.get('date') or '') or today, today)
     reps = _reps(request).filter(is_active=True).select_related('treasury').order_by('employee__user__first_name', 'pk')
     alerts_only = bool(request.GET.get('alerts'))
-    data = rep_dashboard(reps, date, alerts_only=alerts_only)
-    return render(request, 'invoicing/rep_dashboard.html', {'title': 'لوحة المناديب', 'date': date,
-                                                           'alerts_only': alerts_only, **data})
+    return date, alerts_only, rep_dashboard(reps, date, alerts_only=alerts_only)
+
+
+@login_required
+@custom_permission_required('invoicing.view_rep_dashboard', redirect_url='core:main_screen')
+def rep_dashboard_data(request):
+    """The auto-refresh of «لوحة المناديب» (every 60 s): the same service and permission, as JSON — the figures,
+    and the cards / totals rendered (the page swaps them without reloading)."""
+    from django.http import JsonResponse
+    from django.template.loader import render_to_string
+    from .rep_dashboard import as_json
+    date, alerts_only, data = _rep_dashboard_data(request)
+    html = render_to_string('invoicing/_rep_dashboard_cards.html', {**data, 'date': date, 'alerts_only': alerts_only},
+                            request=request)
+    return JsonResponse({'date': date.isoformat(), **as_json(data), 'html': html})

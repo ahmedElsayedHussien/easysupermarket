@@ -1,0 +1,34 @@
+{# «لوحة المناديب»: the totals and the cards — rendered by the page and by the 60-second refresh #}
+<div class="vn-panel">
+    <div class="totals" id="totals">
+        <div>الزيارات<b>{{ totals.visited }} من {{ totals.planned }}</b></div>
+        <div>مبيعات كاش<b>{{ totals.sales_cash|floatformat:"2g" }}</b></div>
+        <div>مبيعات آجل<b>{{ totals.sales_credit|floatformat:"2g" }}</b></div>
+        <div>الفواتير<b>{{ totals.sales_n }}</b></div>
+        <div>التحصيل<b>{{ totals.collected|floatformat:"2g" }}</b></div>
+        <div>الفلوس مع المناديب<b>{{ totals.cash|floatformat:"2g" }}</b></div>
+        <div>الآجل المستخدم<b>{{ totals.credit_used|floatformat:"2g" }}</b></div>
+        <div>منه متأخر<b>{{ totals.overdue|floatformat:"2g" }}</b></div>
+    </div>
+</div>
+<div class="cards" id="cards">
+    {% for c in cards %}
+    <div class="vn-panel rep-card{% if c.alerts %} has-alert{% endif %}" data-rep="{{ c.rep.id }}">
+        <a href="{% url 'invoicing:rep_detail' c.rep.id %}" style="text-decoration:none; color:inherit;"><h2 style="margin:0 0 .4rem;">{{ c.rep }}</h2></a>
+        {% for a in c.alerts %}<span class="alert-chip {{ a.level }}" data-alert="{{ a.code }}">⚠️ {{ a.text }}</span>{% endfor %}
+        <div class="kv"><span>🗓️ الزيارات</span><b>{% if c.planned %}اتزار {{ c.visited }} من {{ c.planned }}{% else %}مفيش خط سير{% endif %}</b></div>
+        <div class="kv"><span>🧾 المبيعات ({{ c.sales_n }} فاتورة)</span><b>كاش {{ c.sales_cash|floatformat:"2g" }} · آجل {{ c.sales_credit|floatformat:"2g" }}</b></div>
+        <div class="kv"><span>💰 التحصيل</span><b>{{ c.collected|floatformat:"2g" }}</b></div>
+        <div class="kv"><span>💵 الفلوس معاه</span><b>{{ c.cash|floatformat:"2g" }}</b></div>
+        <div class="kv"><span>📒 الآجل</span><b>{{ c.credit_used|floatformat:"2g" }}{% if c.credit_limit is not None %} / {{ c.credit_limit|floatformat:"2g" }} ({{ c.credit_pct }}%){% else %} — مفيش حد{% endif %}</b></div>
+        <div class="kv"><span>⏳ منه متأخر</span><b>{{ c.overdue|floatformat:"2g" }}</b></div>
+        <div class="kv"><span>📋 طلبات مستنية</span><b>تحميل {{ c.pending_loading }} · تفريغ {{ c.pending_unloading }}</b></div>
+        <div class="kv"><span>🕒 آخر حركة</span><b>{% if c.last_activity %}{{ c.last_activity|time:"H:i" }}{% else %}—{% endif %}</b></div>
+        <div class="links">
+            {% if perms.invoicing.view_rep_visits %}<a href="{% url 'invoicing:rep_visits_report' %}?rep={{ c.rep.id }}&from={{ date|date:'Y-m-d' }}&to={{ date|date:'Y-m-d' }}">🧭 الالتزام</a>{% endif %}
+            {% if perms.invoicing.view_rep_aging %}<a href="{% url 'invoicing:rep_aging' %}">⏳ أعمار الديون</a>{% endif %}
+            {% if perms.invoicing.manage_rep_routes %}<a href="{% url 'invoicing:rep_route' c.rep.id %}">🗓️ خط السير</a>{% endif %}
+        </div>
+    </div>
+    {% empty %}<div class="vn-panel"><p class="note">{% if alerts_only %}مفيش مناديب عليهم تنبيهات.{% else %}مفيش مناديب نشطين في فروعك.{% endif %}</p></div>{% endfor %}
+</div>
