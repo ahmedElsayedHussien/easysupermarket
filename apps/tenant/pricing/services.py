@@ -37,14 +37,12 @@ def _normalize_uom(product, uom):
     if hasattr(uom, 'conversion_factor') and hasattr(uom, 'uom_id'):
         factor = Decimal(str(uom.conversion_factor or 1))
         return uom.uom, (factor if factor > 0 else Decimal('1'))
+    # an error here comes out: swallowing it priced a carton as one piece (factor 1) without anyone noticing
+    from apps.tenant.inventory.models import ProductUoM
     factor = Decimal('1')
-    try:
-        from apps.tenant.inventory.models import ProductUoM
-        puom = ProductUoM.objects.filter(product=product, uom=uom).only('conversion_factor').first()
-        if puom and puom.conversion_factor and puom.conversion_factor > 0:
-            factor = Decimal(str(puom.conversion_factor))
-    except Exception:
-        pass
+    puom = ProductUoM.objects.filter(product=product, uom=uom).only('conversion_factor').first()
+    if puom and puom.conversion_factor and puom.conversion_factor > 0:
+        factor = Decimal(str(puom.conversion_factor))
     return uom, factor
 
 

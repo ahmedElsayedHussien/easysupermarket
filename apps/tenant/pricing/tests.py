@@ -183,3 +183,28 @@ class PricingIntegrityTests(TestCase):
         new.save()
         new.refresh_from_db()
         self.assertIsNone(new.sector)                                # old target cleared on type change
+
+
+class NormalizeUomTests(TestCase):
+    """The unit's conversion factor: read from ProductUoM, and an error there is never swallowed (it used to
+    return factor 1 silently — a carton priced as one piece)."""
+
+    def setUp(self):
+        from apps.tenant.inventory.models import ProductUoM, UnitOfMeasure
+        self.product = Product.objects.create(name='عصير', category=Category.objects.create(name='مشروبات'),
+                                              sale_price=Decimal('10'))
+        self.carton = UnitOfMeasure.objects.create(name='كرتونة')
+        ProductUoM.objects.create(product=self.product, uom=self.carton, conversion_factor=Decimal('12'))
+
+    def test_factor_from_the_product_unit(self):
+        from apps.tenant.pricing.services import _normalize_uom
+        self.assertEqual(_normalize_uom(self.product, self.carton), (self.carton, Decimal('12')))
+        self.assertEqual(_normalize_uom(self.product, None), (None, Decimal('1')))
+
+    def test_a_database_error_comes_out(self):
+        from unittest import mock
+        from django.db import DatabaseError
+        from apps.tenant.pricing.services import _normalize_uom
+        with mock.patch('apps.tenant.inventory.models.ProductUoM.objects.filter', side_effect=DatabaseError('down')):
+            with self.assertRaises(DatabaseError):
+                _normalize_uom(self.product, self.carton)
