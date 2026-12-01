@@ -10,12 +10,17 @@
     .totals { display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:.5rem; }
     .totals div { background: var(--bg-secondary); border-radius:8px; padding:.5rem .7rem; font-size:.76rem; color: var(--text-muted); font-weight:700; }
     .totals b { display:block; font-size:1.05rem; color: var(--text-primary); }
+    .alert-chip { display:inline-block; border-radius:999px; padding:.1rem .55rem; font-size:.75rem; font-weight:700; margin:0 0 .3rem .3rem; }
+    .alert-chip.red { background: rgba(239,68,68,.15); color:#ef4444; }
+    .alert-chip.yellow { background: rgba(234,179,8,.15); color:#eab308; }
+    .rep-card.has-alert { border-color: #ef4444; }
 </style>
 {% endblock %}
 {% block content %}
 <div class="vn">
     <div class="vn-panel">
-        <div class="vn-head"><h1>📡 لوحة المناديب — {{ date|date:"j/n/Y" }}</h1></div>
+        <div class="vn-head"><h1>📡 لوحة المناديب — {{ date|date:"j/n/Y" }}</h1>
+            <a class="vn-btn" style="margin-inline-start:auto;" href="?{% if not alerts_only %}alerts=1{% endif %}" id="alertsFilter">{% if alerts_only %}كل المناديب{% else %}⚠️ اللي عليهم تنبيهات بس{% endif %}</a></div>
         <div class="totals" id="totals" style="margin-top:.6rem;">
             <div>الزيارات<b>{{ totals.visited }} من {{ totals.planned }}</b></div>
             <div>مبيعات كاش<b>{{ totals.sales_cash|floatformat:"2g" }}</b></div>
@@ -29,8 +34,9 @@
     </div>
     <div class="cards" id="cards">
         {% for c in cards %}
-        <div class="vn-panel rep-card" data-rep="{{ c.rep.id }}">
+        <div class="vn-panel rep-card{% if c.alerts %} has-alert{% endif %}" data-rep="{{ c.rep.id }}">
             <a href="{% url 'invoicing:rep_detail' c.rep.id %}" style="text-decoration:none; color:inherit;"><h2 style="margin:0 0 .4rem;">{{ c.rep }}</h2></a>
+            {% for a in c.alerts %}<span class="alert-chip {{ a.level }}" data-alert="{{ a.code }}">⚠️ {{ a.text }}</span>{% endfor %}
             <div class="kv"><span>🗓️ الزيارات</span><b>{% if c.planned %}اتزار {{ c.visited }} من {{ c.planned }}{% else %}مفيش خط سير{% endif %}</b></div>
             <div class="kv"><span>🧾 المبيعات ({{ c.sales_n }} فاتورة)</span><b>كاش {{ c.sales_cash|floatformat:"2g" }} · آجل {{ c.sales_credit|floatformat:"2g" }}</b></div>
             <div class="kv"><span>💰 التحصيل</span><b>{{ c.collected|floatformat:"2g" }}</b></div>

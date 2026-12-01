@@ -157,6 +157,14 @@ class SystemSetting(models.Model):
         default=False, verbose_name=_('المندوب يبيع لعملائه بس (من تطبيق المندوب)'),
         help_text=_('العميل اللي ليه مندوب تاني يترفض من التطبيق. العميل اللي من غير مندوب و«عميل نقدي» مسموحين. '
                     'نقطة البيع والبيع من المحل مش متأثرين.'))
+    rep_cash_alert_amount = models.DecimalField(
+        max_digits=18, decimal_places=2, default=Decimal('0'),
+        verbose_name=_('لوحة المناديب: تنبيه لو المندوب معاه فلوس أكتر من — 0 = مقفول'))
+    rep_idle_alert_minutes = models.PositiveIntegerField(
+        default=0, verbose_name=_('لوحة المناديب: تنبيه لو مفيش حركة من (دقيقة) — 0 = مقفول'),
+        help_text=_('بيشتغل بس بين ساعة بداية ونهاية الشغل.'))
+    rep_work_start_hour = models.PositiveSmallIntegerField(default=9, verbose_name=_('ساعة بداية شغل المناديب'))
+    rep_work_end_hour = models.PositiveSmallIntegerField(default=17, verbose_name=_('ساعة نهاية شغل المناديب'))
     credit_overdue_block_days = models.PositiveIntegerField(
         default=0, verbose_name=_('منع البيع الآجل لعميل عنده فاتورة متأخرة أكتر من (يوم) — 0 = مقفول'),
         help_text=_('التأخير بيتحسب من تاريخ الاستحقاق. البيع الكاش مش متأثر، واللي معاه صلاحية «تجاوز منع الآجل» '

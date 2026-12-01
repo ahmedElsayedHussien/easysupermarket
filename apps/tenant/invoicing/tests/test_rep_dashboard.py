@@ -88,3 +88,99 @@ class RepDashboardTests(_VisitsBase):
         self.assertEqual(self.client.get(reverse('invoicing:rep_dashboard')).status_code, 302)
         login(self.client, self.w.admin)
         self.assertContains(self.client.get(reverse('invoicing:rep_list')), reverse('invoicing:rep_dashboard'))
+
+
+class RepDashboardAlertsTests(_VisitsBase):
+    """Phase 2: each alert on and off (every threshold is a setting; time-based ones for today, working hours)."""
+
+    def settings(self, **values):
+        from apps.tenant.core.models import SystemSetting
+        s = SystemSetting.get_settings()
+        for k, v in values.items():
+            setattr(s, k, v)
+        s.save()
+
+    def at(self, hour, minute=0):
+        import datetime
+        from django.utils import timezone
+        return timezone.make_aware(datetime.datetime.combine(self.today, datetime.time(hour, minute)))
+
+    def codes(self, now=None, date=None):
+        reps = SalesRep.objects.filter(pk=self.rep.pk).select_related('treasury')
+        card = rep_dashboard(reps, date or self.today, now=now or self.at(10))['cards'][0]
+        return [a['code'] for a in card['alerts']]
+
+    def test_cash_in_hand(self):
+        self.sell(self.cs[0])                                          # 100 cash
+        self.assertNotIn('cash', self.codes())                         # 0 = off
+        self.settings(rep_cash_alert_amount=D('50'))
+        self.assertIn('cash', self.codes())
+        self.settings(rep_cash_alert_amount=D('500'))
+        self.assertNotIn('cash', self.codes())
+        assertInventoryMatchesLedger(self)
+
+    def test_credit_almost_used(self):
+        SalesRep.objects.filter(pk=self.rep.pk).update(credit_limit=D('110'))
+        self.sell(self.cs[0], payment='CREDIT')                        # 100 of 110 = 91%
+        self.assertIn('credit', self.codes())
+        SalesRep.objects.filter(pk=self.rep.pk).update(credit_limit=D('200'))       # 50%
+        self.assertNotIn('credit', self.codes())
+        SalesRep.objects.filter(pk=self.rep.pk).update(credit_limit=None)           # no limit
+        self.assertNotIn('credit', self.codes())
+        SalesRep.objects.filter(pk=self.rep.pk).update(credit_limit=D('0'))         # credit forbidden
+        self.assertNotIn('credit', self.codes())
+        assertInventoryMatchesLedger(self)
+
+    def test_a_late_customer(self):
+        import datetime
+        from apps.tenant.invoicing.models import Invoice
+        inv = self.sell(self.cs[0], payment='CREDIT')
+        Invoice.objects.filter(pk=inv.pk).update(due_date=self.today - datetime.timedelta(days=20))
+        self.assertNotIn('late', self.codes())                         # setting off
+        self.settings(credit_overdue_block_days=15)
+        self.assertIn('late', self.codes())
+        self.settings(credit_overdue_block_days=30)
+        self.assertNotIn('late', self.codes())
+        assertInventoryMatchesLedger(self)
+
+    def test_no_activity(self):
+        from apps.tenant.invoicing.models import Invoice
+        self.assertNotIn('idle', self.codes(now=self.at(11)))         # 0 = off
+        self.settings(rep_idle_alert_minutes=60)
+        self.assertIn('idle', self.codes(now=self.at(11)))            # nothing since 9:00
+        self.assertNotIn('idle', self.codes(now=self.at(9, 30)))
+        self.assertNotIn('idle', self.codes(now=self.at(18)))         # after working hours
+        self.assertNotIn('idle', self.codes(now=self.at(8)))          # before
+        inv = self.sell(self.cs[0])
+        Invoice.objects.filter(pk=inv.pk).update(created_at=self.at(10, 30))
+        self.assertNotIn('idle', self.codes(now=self.at(11)))         # active 30 minutes ago
+        self.assertIn('idle', self.codes(now=self.at(12)))
+        assertInventoryMatchesLedger(self)
+
+    def test_visits_behind(self):
+        self.sell(self.cs[0])                                          # 1 of 5 visited
+        self.assertNotIn('visits', self.codes(now=self.at(12)))       # before half of 9-17 (13:00)
+        self.assertIn('visits', self.codes(now=self.at(14)))
+        self.sell(self.cs[1])
+        self.sell(self.cs[2])                                          # 3 of 5
+        self.assertNotIn('visits', self.codes(now=self.at(14)))
+        assertInventoryMatchesLedger(self)
+
+    def test_time_alerts_only_for_today_and_the_filter(self):
+        import datetime
+        self.settings(rep_idle_alert_minutes=60, rep_cash_alert_amount=D('50'))
+        yesterday = self.today - datetime.timedelta(days=1)
+        self.assertNotIn('idle', self.codes(now=self.at(14), date=yesterday))
+        self.assertNotIn('visits', self.codes(now=self.at(14), date=yesterday))
+        self.settings(rep_idle_alert_minutes=0)
+        self.sell(self.cs[0])                                          # cash 100 > 50: an alert
+        quiet = extra_rep(self.w, 'dash_quiet_rep')
+        reps = SalesRep.objects.filter(pk__in=[self.rep.pk, quiet.pk]).select_related('treasury')
+        all_cards = rep_dashboard(reps, self.today, now=self.at(10))
+        only = rep_dashboard(reps, self.today, now=self.at(10), alerts_only=True)
+        self.assertEqual(len(all_cards['cards']), 2)
+        self.assertEqual([c['rep'].pk for c in only['cards']], [self.rep.pk])
+        self.assertEqual(only['totals'], all_cards['totals'])          # the totals stay for every rep
+        login(self.client, self.w.admin)
+        self.assertContains(self.client.get(reverse('invoicing:rep_dashboard')), 'اللي عليهم تنبيهات بس')
+        assertInventoryMatchesLedger(self)

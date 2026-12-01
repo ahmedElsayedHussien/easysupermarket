@@ -286,6 +286,30 @@
                             <label class="form-check-label ms-2" for="{{ form.rep_sell_assigned_only.id_for_label }}">{{ form.rep_sell_assigned_only.label }}</label>
                             {% if form.rep_sell_assigned_only.help_text %}<small class="text-muted d-block mt-1 ms-4">{{ form.rep_sell_assigned_only.help_text }}</small>{% endif %}
                         </div>
+                        <div class="form-group mb-3" id="repCashAlert">
+                            <label class="form-label text-muted" for="{{ form.rep_cash_alert_amount.id_for_label }}">{{ form.rep_cash_alert_amount.label }}</label>
+                            {{ form.rep_cash_alert_amount }}
+                            {% if form.rep_cash_alert_amount.help_text %}<small class="text-muted d-block mt-1">{{ form.rep_cash_alert_amount.help_text }}</small>{% endif %}
+                            {% for err in form.rep_cash_alert_amount.errors %}<small class="text-danger d-block field-error">{{ err }}</small>{% endfor %}
+                        </div>
+                        <div class="form-group mb-3" id="repIdleAlert">
+                            <label class="form-label text-muted" for="{{ form.rep_idle_alert_minutes.id_for_label }}">{{ form.rep_idle_alert_minutes.label }}</label>
+                            {{ form.rep_idle_alert_minutes }}
+                            {% if form.rep_idle_alert_minutes.help_text %}<small class="text-muted d-block mt-1">{{ form.rep_idle_alert_minutes.help_text }}</small>{% endif %}
+                            {% for err in form.rep_idle_alert_minutes.errors %}<small class="text-danger d-block field-error">{{ err }}</small>{% endfor %}
+                        </div>
+                        <div class="form-group mb-3" id="repWorkStart">
+                            <label class="form-label text-muted" for="{{ form.rep_work_start_hour.id_for_label }}">{{ form.rep_work_start_hour.label }}</label>
+                            {{ form.rep_work_start_hour }}
+                            {% if form.rep_work_start_hour.help_text %}<small class="text-muted d-block mt-1">{{ form.rep_work_start_hour.help_text }}</small>{% endif %}
+                            {% for err in form.rep_work_start_hour.errors %}<small class="text-danger d-block field-error">{{ err }}</small>{% endfor %}
+                        </div>
+                        <div class="form-group mb-3" id="repWorkEnd">
+                            <label class="form-label text-muted" for="{{ form.rep_work_end_hour.id_for_label }}">{{ form.rep_work_end_hour.label }}</label>
+                            {{ form.rep_work_end_hour }}
+                            {% if form.rep_work_end_hour.help_text %}<small class="text-muted d-block mt-1">{{ form.rep_work_end_hour.help_text }}</small>{% endif %}
+                            {% for err in form.rep_work_end_hour.errors %}<small class="text-danger d-block field-error">{{ err }}</small>{% endfor %}
+                        </div>
                         <div class="form-group mb-3" id="overdueBlock">
                             <label class="form-label text-muted" for="{{ form.credit_overdue_block_days.id_for_label }}">{{ form.credit_overdue_block_days.label }}</label>
                             {{ form.credit_overdue_block_days }}

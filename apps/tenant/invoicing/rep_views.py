@@ -343,5 +343,7 @@ def rep_dashboard_view(request):
     from .rep_dashboard import rep_dashboard
     date = timezone.localdate()
     reps = _reps(request).filter(is_active=True).select_related('treasury').order_by('employee__user__first_name', 'pk')
-    data = rep_dashboard(reps, date)
-    return render(request, 'invoicing/rep_dashboard.html', {'title': 'لوحة المناديب', 'date': date, **data})
+    alerts_only = bool(request.GET.get('alerts'))
+    data = rep_dashboard(reps, date, alerts_only=alerts_only)
+    return render(request, 'invoicing/rep_dashboard.html', {'title': 'لوحة المناديب', 'date': date,
+                                                           'alerts_only': alerts_only, **data})

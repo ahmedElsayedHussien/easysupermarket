@@ -21,11 +21,16 @@ def _sum(field, **filters):
     return Coalesce(Sum(field, filter=Q(**filters) if filters else None), Value(ZERO), output_field=MONEY)
 
 
-def rep_dashboard(reps, date):
+def rep_dashboard(reps, date, now=None, alerts_only=False):
     """{'cards': [...], 'totals': {...}} for ``reps`` on ``date``. Each card: rep, planned / visited, sales
     (count, cash, credit — shortage invoices left out), collected, cash in hand, credit (limit / used / available /
     percent) and its overdue part, pending loading / unloading orders, and the time of the last activity of the day
-    (an invoice, a receipt or a «مفيش بيع»)."""
+    (an invoice, a receipt or a «مفيش بيع»), and its alerts (card_alerts). ``alerts_only``: the cards with an alert.
+    ``now`` (local, aware) is for the time-based alerts — they are given for today only."""
+    from django.utils import timezone
+    from apps.tenant.core.models import SystemSetting
+    now = timezone.localtime(now) if now is not None else timezone.localtime()
+    settings = SystemSetting.get_settings()
     from apps.tenant.accounting.models import Voucher
     from .rep_services import rep_credit_exposure, rep_open_rows
     from .route_services import rep_visits_report
@@ -72,8 +77,46 @@ def rep_dashboard(reps, date):
             'overdue': money(sum((r['outstanding'] for r in open_rows[rep.pk] if r['days_overdue'] > 0), ZERO)),
             'pending_loading': loading.get(rep.pk, 0), 'pending_unloading': unloading.get(rep.pk, 0),
             'last_activity': max(times) if times else None,
+            'oldest_late': max((r['days_overdue'] for r in open_rows[rep.pk]), default=0),
         })
-    return {'cards': cards, 'totals': _totals(cards)}
+    for card in cards:
+        card['alerts'] = card_alerts(card, settings, now, is_today=(date == now.date()))
+    totals = _totals(cards)
+    if alerts_only:
+        cards = [c for c in cards if c['alerts']]
+    return {'cards': cards, 'totals': totals, 'with_alerts': sum(1 for c in cards if c['alerts'])}
+
+
+def card_alerts(card, settings, now, is_today=True):
+    """[{code, level, text}] of one card. Every threshold is a setting (0 = off). The time-based ones (no activity,
+    visits behind) are for today only, inside the working hours."""
+    import datetime
+    alerts = []
+    cash_limit = Decimal(str(getattr(settings, 'rep_cash_alert_amount', 0) or 0))
+    if cash_limit > 0 and card['cash'] > cash_limit:
+        alerts.append({'code': 'cash', 'level': 'red', 'text': f'فلوس كتير معاه: {card["cash"]:,.2f}'})
+    if card['credit_limit'] is not None and card['credit_limit'] > 0 and card['credit_pct'] >= 90:
+        alerts.append({'code': 'credit', 'level': 'yellow', 'text': f'الآجل قرّب يخلص: {card["credit_pct"]}%'})
+    block = int(getattr(settings, 'credit_overdue_block_days', 0) or 0)
+    if block > 0 and card['oldest_late'] > block:
+        alerts.append({'code': 'late', 'level': 'red', 'text': f'عنده عميل متأخر {card["oldest_late"]} يوم'})
+    if not is_today:
+        return alerts
+    start = int(getattr(settings, 'rep_work_start_hour', 9))
+    end = int(getattr(settings, 'rep_work_end_hour', 17))
+    day_start = now.replace(hour=start, minute=0, second=0, microsecond=0)
+    working = start <= now.hour < end
+    idle = int(getattr(settings, 'rep_idle_alert_minutes', 0) or 0)
+    if idle > 0 and working:
+        since = max(card['last_activity'], day_start) if card['last_activity'] else day_start
+        if now - since > datetime.timedelta(minutes=idle):
+            minutes = int((now - since).total_seconds() // 60)
+            alerts.append({'code': 'idle', 'level': 'yellow', 'text': f'مفيش حركة من {minutes} دقيقة'})
+    half = day_start + (now.replace(hour=min(end, 23), minute=0, second=0, microsecond=0) - day_start) / 2
+    if end > start and now >= half and card['planned'] and card['visited'] * 2 < card['planned']:
+        alerts.append({'code': 'visits', 'level': 'yellow',
+                       'text': f'الزيارات متأخرة: {card["visited"]} من {card["planned"]} بعد نص اليوم'})
+    return alerts
 
 
 def _totals(cards):
