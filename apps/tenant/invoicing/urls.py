@@ -26,6 +26,7 @@ urlpatterns = [
     path('rep-app/day/', rep_app.day, name='rep_app_day'),
     path('rep-app/invoice/<int:pk>/', rep_app.invoice, name='rep_app_invoice'),
     path('rep-app/customers/', rep_app.customers, name='rep_app_customers'),
+    path('rep-app/due/', rep_app.due, name='rep_app_due'),
     path('rep-app/customers/<int:pk>/', rep_app.customer, name='rep_app_customer'),
     path('rep-app/van/', rep_app.stock, name='rep_app_stock'),
     path('van-condition-changes/', van_views.condition_changes, name='van_condition_changes'),

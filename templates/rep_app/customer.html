@@ -41,6 +41,10 @@
 })();
 </script>
 <div class="card">
+    <h2>📌 فواتيري المفتوحة — الباقي {{ open_total|floatformat:"2g" }}</h2>
+    <div class="list" id="openInvoices">{% for r in open_rows %}<a class="item" href="{% url 'invoicing:rep_app_invoice' r.invoice.id %}"><div class="grow"><div class="t">{{ r.invoice.invoice_number }}</div><div class="muted">استحقاق {{ r.due|date:"j/n/Y" }}{% if r.days_overdue %} — <span class="bad">متأخرة {{ r.days_overdue }} يوم</span>{% endif %}</div></div><b class="num{% if r.days_overdue %} bad{% endif %}">{{ r.outstanding|floatformat:"2g" }}</b></a>{% empty %}<p class="muted">مفيش فواتير مفتوحة.</p>{% endfor %}</div>
+</div>
+<div class="card">
     <h2>🧾 فواتيري للعميل</h2>
     <div class="list">{% for i in invoices %}<a class="item" href="{% url 'invoicing:rep_app_invoice' i.id %}"><div class="grow"><div class="t">{{ i.invoice_number }}</div><div class="muted">{{ i.date|date:"j/n/Y" }}{% if i.paid_credit %} — آجل {{ i.paid_credit|floatformat:2 }}{% endif %}</div></div><b class="num">{{ i.total_amount|floatformat:"2g" }}</b></a>{% empty %}<p class="muted">مفيش.</p>{% endfor %}</div>
 </div>

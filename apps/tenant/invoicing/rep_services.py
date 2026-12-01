@@ -24,28 +24,59 @@ def rep_credit_exposure(reps):
     customer's unallocated payments already taken off. available = max(limit - used, 0); None when the rep has no
     limit. A fixed number of queries whatever the number of reps or customers (rep shortage invoices are cash, so
     they never count)."""
-    from apps.tenant.accounting.allocation_services import open_invoices
-    from apps.tenant.partners.models import Partner
     reps = list(reps)
     if not reps:
         return {}
-    ids = [r.pk for r in reps]
-    on_credit = (Invoice.objects.filter(status=Invoice.POSTED, invoice_type=Invoice.SALE, sales_rep_id__in=ids)
-                 .filter(Q(payment_type=Invoice.CREDIT) | Q(payment_type=Invoice.SPLIT, paid_credit__gt=0)))
-    customers = Partner.objects.filter(pk__in=on_credit.values('partner_id'))
-    used = {i: ZERO for i in ids}
-    for data in open_invoices(customers, 'SALE').values():
-        for row in data['rows']:
-            rep_id = row['invoice'].sales_rep_id
-            if rep_id in used:
-                used[rep_id] += row['outstanding']
+    open_rows = rep_open_rows(reps)
     out = {}
     for rep in reps:
         limit = money(rep.credit_limit) if rep.credit_limit is not None else None
-        u = money(used[rep.pk])
+        u = money(sum((r['outstanding'] for r in open_rows[rep.pk]), ZERO))
         out[rep.pk] = {'limit': limit, 'used': u,
                        'available': None if limit is None else money(max(limit - u, ZERO))}
     return out
+
+
+def rep_open_rows(reps, as_of=None):
+    """{rep_id: [open_invoices() rows of the rep's credit sales still owed]} — ONE open_invoices() call for all the
+    customers the reps sold to on credit (returns, allocated receipts and the customer's unallocated payments,
+    oldest first, already taken off). Each row also carries 'partner'. The one source of «what the rep's credit
+    sales still owe»: the credit limit, «مستحق التحصيل» and the reps' aging all read it."""
+    from apps.tenant.accounting.allocation_services import open_invoices
+    from apps.tenant.partners.models import Partner
+    ids = [r.pk for r in reps]
+    out = {i: [] for i in ids}
+    if not ids:
+        return out
+    on_credit = (Invoice.objects.filter(status=Invoice.POSTED, invoice_type=Invoice.SALE, sales_rep_id__in=ids)
+                 .filter(Q(payment_type=Invoice.CREDIT) | Q(payment_type=Invoice.SPLIT, paid_credit__gt=0)))
+    customers = Partner.objects.filter(pk__in=on_credit.values('partner_id'))
+    for data in open_invoices(customers, 'SALE', as_of=as_of).values():
+        for row in data['rows']:
+            rep_id = row['invoice'].sales_rep_id
+            if rep_id in out and row['outstanding'] > 0:
+                row['partner'] = data['partner']
+                out[rep_id].append(row)
+    return out
+
+
+def rep_receivables(rep):
+    """«مستحق التحصيل»: per customer of the rep — open total, overdue part, oldest delay (days) — most overdue first,
+    and the totals. Everything from rep_open_rows (one open_invoices call)."""
+    by_customer = {}
+    for row in rep_open_rows([rep])[rep.pk]:
+        c = by_customer.setdefault(row['partner'].pk, {'partner': row['partner'], 'total': ZERO, 'overdue': ZERO,
+                                                       'days': 0, 'invoices': 0})
+        c['total'] += row['outstanding']
+        c['invoices'] += 1
+        if row['days_overdue'] > 0:
+            c['overdue'] += row['outstanding']
+            c['days'] = max(c['days'], row['days_overdue'])
+    rows = sorted(by_customer.values(), key=lambda c: (-c['days'], -c['overdue'], -c['total'], c['partner'].name))
+    for c in rows:
+        c['total'], c['overdue'] = money(c['total']), money(c['overdue'])
+    return {'rows': rows, 'total': money(sum((c['total'] for c in rows), ZERO)),
+            'overdue': money(sum((c['overdue'] for c in rows), ZERO))}
 
 
 def credit_part(invoice):

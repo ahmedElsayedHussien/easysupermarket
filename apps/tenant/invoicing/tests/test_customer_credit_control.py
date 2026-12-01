@@ -171,3 +171,89 @@ class OverdueBlockFromTheVanTests(VanBase):
         self.assertEqual(van.rep_sale(self.rep, rep_user, [{'product_id': self.w.product.id, 'qty': 1}],
                                       partner=customer, payment='CASH').payment_type, 'CASH')
         assertInventoryMatchesLedger(self)
+
+
+from django.urls import reverse                                                          # noqa: E402
+
+
+class DueForCollectionTests(VanBase):
+    """Phase 3: «مستحق التحصيل» in the rep app — the figures are those of open_invoices for the rep's invoices."""
+
+    def setUp(self):
+        from apps.tenant.core.tests.factories import login
+        from apps.tenant.inventory.models import Product
+        Product.objects.filter(pk=self.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
+        self.w.product.refresh_from_db()
+        self.load(100, cost=1)
+        login(self.client, self.rep_user)
+
+    def sell(self, partner, qty, days_late=None):
+        from apps.tenant.invoicing import van_services as van
+        from apps.tenant.invoicing.models import Invoice
+        inv = van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': qty}],
+                           partner=partner, payment='CREDIT')
+        if days_late is not None:
+            Invoice.objects.filter(pk=inv.pk).update(
+                due_date=datetime.date.today() - datetime.timedelta(days=days_late))
+        return inv
+
+    def expected(self, partners):
+        """Straight from open_invoices: the rows of this rep's invoices."""
+        data = open_invoices(partners, 'SALE')
+        rows = [r for p in partners for r in data[p.pk]['rows'] if r['invoice'].sales_rep_id == self.rep.pk]
+        return (sum((r['outstanding'] for r in rows), D('0')),
+                sum((r['outstanding'] for r in rows if r['days_overdue'] > 0), D('0')))
+
+    def test_the_page_figures_are_the_sum_of_open_invoices_rows(self):
+        a, b, c = make_partner('عميل أ'), make_partner('عميل ب'), make_partner('عميل ج')
+        self.sell(a, 3, days_late=5)
+        self.sell(a, 2)                                   # not due yet
+        self.sell(b, 4, days_late=40)
+        self.sell(c, 1)
+        make_invoice(self.w, invoice_type='PURCHASE', lines=[(self.w.product, 5, 1)], payment_type='CREDIT')
+        make_invoice(self.w, lines=[(self.w.product, 5, 100)], payment_type='CREDIT', partner=a)   # the shop's
+        r = self.client.get(reverse('invoicing:rep_app_due'))
+        due = r.context['due']
+        total, overdue = self.expected([a, b, c])
+        self.assertEqual((due['total'], due['overdue']), (total, overdue))
+        self.assertEqual((total, overdue), (D('1000'), D('700')))
+        self.assertEqual([x['partner'].pk for x in due['rows']], [b.pk, a.pk, c.pk])       # most overdue first
+        self.assertEqual([(x['total'], x['overdue'], x['days']) for x in due['rows']],
+                         [(D('400'), D('400'), 40), (D('500'), D('300'), 5), (D('100'), D('0'), 0)])
+        self.assertContains(r, reverse('invoicing:rep_app_customer', args=[b.pk]))
+        home = self.client.get(reverse('invoicing:rep_app_home'))
+        self.assertEqual((home.context['due']['total'], home.context['due']['overdue']), (total, overdue))
+        self.assertContains(home, 'مستحق التحصيل')
+        assertInventoryMatchesLedger(self)
+
+    def test_a_collection_takes_it_off_the_page(self):
+        from apps.tenant.invoicing import van_services as van
+        a = make_partner('عميل التحصيل')
+        self.sell(a, 3, days_late=10)
+        van.rep_collect(self.rep, self.rep_user, a, D('300'))
+        due = self.client.get(reverse('invoicing:rep_app_due')).context['due']
+        self.assertEqual((due['total'], due['rows']), (D('0'), []))
+        assertInventoryMatchesLedger(self)
+
+    def test_the_customer_screen_lists_his_open_invoices(self):
+        a = make_partner('عميل الشاشة')
+        inv = self.sell(a, 3, days_late=7)
+        r = self.client.get(reverse('invoicing:rep_app_customer', args=[a.pk]))
+        self.assertEqual([(x['invoice'].pk, x['outstanding'], x['days_overdue']) for x in r.context['open_rows']],
+                         [(inv.pk, D('300'), 7)])
+        self.assertContains(r, 'متأخرة 7 يوم')
+        assertInventoryMatchesLedger(self)
+
+    def test_no_n_plus_one(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        url = reverse('invoicing:rep_app_due')
+        self.sell(make_partner('عميل واحد'), 1, days_late=3)
+        self.client.get(url)                     # warm-up: the first request after login sets up the session
+        with CaptureQueriesContext(connection) as one:
+            self.client.get(url)
+        for i in range(5):
+            self.sell(make_partner(f'عميل زيادة {i}'), 1, days_late=i)
+        with self.assertNumQueries(len(one)):    # six customers: the same queries as one
+            r = self.client.get(url)
+        self.assertEqual(len(r.context['due']['rows']), 6)

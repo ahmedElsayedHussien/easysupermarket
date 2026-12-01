@@ -1,0 +1,19 @@
+{% extends "rep_app/base.html" %}
+{% block heading %}💰 مستحق التحصيل{% endblock %}
+{% block content %}
+<div class="grid2">
+    <div class="kpi"><small>المستحق على فواتيري</small><b class="num" id="dueTotal">{{ due.total|floatformat:"2g" }}</b></div>
+    <div class="kpi"><small>منه متأخر</small><b class="num{% if due.overdue %} bad{% endif %}" id="dueOverdue">{{ due.overdue|floatformat:"2g" }}</b></div>
+</div>
+<div class="card">
+    <p class="muted" style="margin:0 0 .5rem;">العملاء اللي عليهم فلوس من فواتيرك، الأكتر تأخير الأول. اضغط على العميل عشان تحصّل.</p>
+    <div class="list">
+        {% for c in due.rows %}
+        <a class="item" href="{% url 'invoicing:rep_app_customer' c.partner.id %}">
+            <div class="grow"><div class="t">{{ c.partner.name }}</div>
+                <div class="muted">{{ c.invoices }} فاتورة{% if c.days %} — <span class="bad">أقدم تأخير {{ c.days }} يوم</span>{% endif %}{% if c.overdue %} — متأخر {{ c.overdue|floatformat:"2g" }}{% endif %}</div></div>
+            <b class="num{% if c.overdue %} bad{% endif %}">{{ c.total|floatformat:"2g" }}</b></a>
+        {% empty %}<p class="muted">مفيش فلوس مستحقة على عملائك. 👌</p>{% endfor %}
+    </div>
+</div>
+{% endblock %}

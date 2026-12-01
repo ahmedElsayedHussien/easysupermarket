@@ -24,7 +24,7 @@ from apps.tenant.inventory.models import Product
 
 from . import van_services as van
 from .models import Invoice, InvoiceLine, LoadingOrder, RepCashHandover, UnloadingOrder
-from .rep_services import rep_credit_exposure, rep_for_user
+from .rep_services import rep_credit_exposure, rep_for_user, rep_open_rows, rep_receivables
 from apps.tenant.core.money import money
 
 ZERO = Decimal('0')
@@ -109,7 +109,7 @@ def home(request):
                               .select_related('partner')
                               .order_by('-id')[:6])),
         handovers=RepCashHandover.objects.filter(rep=rep).order_by('-id')[:3],
-        ready=bool(rep.van_warehouse_id and rep.treasury_id), credit=_credit(rep)))
+        ready=bool(rep.van_warehouse_id and rep.treasury_id), credit=_credit(rep), due=rep_receivables(rep)))
 
 
 # ---------------------------------------------------------------------------
@@ -304,6 +304,13 @@ def customers(request):
 
 
 @rep_app_view
+def due(request):
+    """مستحق التحصيل: the customers who still owe on this rep's invoices, most overdue first."""
+    return render(request, 'rep_app/due.html', _ctx(request, 'customers', title='مستحق التحصيل',
+                                                    due=rep_receivables(request.rep)))
+
+
+@rep_app_view
 def customer(request, pk):
     p = _partner(request, pk)
     if p is None:
@@ -324,8 +331,12 @@ def customer(request, pk):
     bal = (batch_get_partners_balances(partner_qs=Partner.objects.filter(pk=p.pk)).get(p.pk) or {}).get(
         'final_balance', ZERO)
     from apps.tenant.accounting.models import Voucher
+    from apps.tenant.accounting.allocation_services import open_invoices
+    open_rows = [r for r in (open_invoices([p], 'SALE').get(p.pk) or {}).get('rows', [])
+                 if r['invoice'].sales_rep_id == request.rep.pk]                # his open invoices, oldest first
     return render(request, 'rep_app/customer.html', _ctx(
-        request, 'customers', title=p.name, p=p, balance=bal,
+        request, 'customers', title=p.name, p=p, balance=bal, open_rows=open_rows,
+        open_total=sum((r['outstanding'] for r in open_rows), ZERO),
         invoices=Invoice.objects.filter(partner=p, status=Invoice.POSTED, sales_rep=request.rep).order_by('-id')[:10],
         receipts=Voucher.objects.filter(partner=p, voucher_type=Voucher.RECEIPT, status=Voucher.POSTED,
                                         treasury=request.rep.treasury).order_by('-id')[:10] if request.rep.treasury_id else []))
