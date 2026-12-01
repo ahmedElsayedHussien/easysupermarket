@@ -16,7 +16,7 @@ ZERO = Decimal('0')
 MONEY = DecimalField(max_digits=18, decimal_places=2)
 
 
-def rep_credit_exposure(reps):
+def rep_credit_exposure(reps, open_rows=None):
     """{rep_id: {'limit', 'used', 'available'}} for a list of reps at once.
 
     used = what the rep's posted credit sales still owe: open_invoices() of every customer the reps sold to on
@@ -27,7 +27,7 @@ def rep_credit_exposure(reps):
     reps = list(reps)
     if not reps:
         return {}
-    open_rows = rep_open_rows(reps)
+    open_rows = open_rows if open_rows is not None else rep_open_rows(reps)   # rows already read: reuse them
     out = {}
     for rep in reps:
         limit = money(rep.credit_limit) if rep.credit_limit is not None else None
@@ -60,11 +60,12 @@ def rep_open_rows(reps, as_of=None):
     return out
 
 
-def rep_receivables(rep):
+def rep_receivables(rep, open_rows=None):
     """«مستحق التحصيل»: per customer of the rep — open total, overdue part, oldest delay (days) — most overdue first,
-    and the totals. Everything from rep_open_rows (one open_invoices call)."""
+    and the totals. Everything from rep_open_rows (one open_invoices call; pass ``open_rows`` to reuse it)."""
     by_customer = {}
-    for row in rep_open_rows([rep])[rep.pk]:
+    rows = open_rows if open_rows is not None else rep_open_rows([rep])
+    for row in rows[rep.pk]:
         c = by_customer.setdefault(row['partner'].pk, {'partner': row['partner'], 'total': ZERO, 'overdue': ZERO,
                                                        'days': 0, 'invoices': 0})
         c['total'] += row['outstanding']

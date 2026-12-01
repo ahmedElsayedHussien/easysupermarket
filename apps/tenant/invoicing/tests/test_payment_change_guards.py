@@ -103,6 +103,15 @@ class NewCustomerOnPaymentChangeTests(TestCase):
         d.refresh_from_db()
         self.assertEqual(d.due_date, typed)
 
+    def test_a_new_customer_paying_cash_keeps_no_old_due_date(self):
+        d = self.draft(self.w.cashier)
+        from apps.tenant.invoicing.models import Invoice
+        Invoice.objects.filter(pk=d.pk).update(due_date=d.date + datetime.timedelta(days=30))   # the old customer's
+        update_invoice_payment_method(d.id, 'CASH', partner_id=self.late.id, treasury_id=self.w.treasury.id,
+                                      user=self.w.cashier)
+        d.refresh_from_db()
+        self.assertEqual((d.partner_id, d.payment_type, d.due_date), (self.late.id, 'CASH', None))
+
     def test_the_same_customer_is_checked_on_the_increase_only(self):
         from apps.tenant.core.models import SystemSetting
         good2 = make_partner('عميل منتظم 2')

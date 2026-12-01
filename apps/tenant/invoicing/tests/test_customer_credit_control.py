@@ -257,6 +257,20 @@ class DueForCollectionTests(VanBase):
         with self.assertNumQueries(len(one)):    # six customers: the same queries as one
             r = self.client.get(url)
         self.assertEqual(len(r.context['due']['rows']), 6)
+    def test_home_calls_open_invoices_once(self):
+        from unittest import mock
+        from apps.tenant.accounting import allocation_services
+        self.sell(make_partner('عميل الكارتين'), 2, days_late=3)
+        with mock.patch.object(allocation_services, 'open_invoices', wraps=allocation_services.open_invoices) as spy:
+            r = self.client.get(reverse('invoicing:rep_app_home'))
+        self.assertEqual(spy.call_count, 1)
+        self.assertEqual((r.context['credit']['used'], r.context['due']['total'], r.context['due']['overdue']),
+                         (D('200'), D('200'), D('200')))
+
+    def test_the_customers_list_is_still_in_the_bottom_bar(self):
+        r = self.client.get(reverse('invoicing:rep_app_due'))
+        self.assertContains(r, f'href="{reverse("invoicing:rep_app_customers")}"')
+
 
 
 class RepAgingTests(VanBase):

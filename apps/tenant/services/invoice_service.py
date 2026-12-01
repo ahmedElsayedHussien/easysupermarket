@@ -642,7 +642,8 @@ def update_invoice_payment_method(
         invoice.due_date = due_date                       # typed by the user in this request: kept
         invoice.save(update_fields=['due_date'])
     elif partner_changed and invoice.invoice_type == Invoice.SALE:
-        invoice.due_date = None                           # recomputed from the new customer's terms
+        invoice.due_date = None                           # recomputed from the new customer's terms below;
+        invoice.save(update_fields=['due_date'])          # saved now, so cash never keeps the old customer's date
     fill_due_date(invoice)          # a cash sale turned into credit (or a new customer) gets the customer's terms
 
     # 3. If POSTED, post a fresh unified journal entry matching the updated payment method

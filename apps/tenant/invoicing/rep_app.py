@@ -101,6 +101,7 @@ def home(request):
     day = Invoice.objects.filter(sales_rep=rep, status=Invoice.POSTED, date=today, invoice_type=Invoice.SALE).aggregate(
         n=Count('id'), total=Sum('total_amount'), credit=Sum('paid_credit'))
     stock = van.van_stock(rep.van_warehouse)
+    open_rows = rep_open_rows([rep])
     return render(request, 'rep_app/home.html', _ctx(
         request, 'home', title='الرئيسية', day=day, cash=van.cash_balance(rep), items_in_van=len(stock),
         pending_loading=LoadingOrder.objects.filter(rep=rep, status__in=[LoadingOrder.PENDING, LoadingOrder.APPROVED]).count(),
@@ -109,7 +110,9 @@ def home(request):
                               .select_related('partner')
                               .order_by('-id')[:6])),
         handovers=RepCashHandover.objects.filter(rep=rep).order_by('-id')[:3],
-        ready=bool(rep.van_warehouse_id and rep.treasury_id), credit=_credit(rep), due=rep_receivables(rep)))
+        ready=bool(rep.van_warehouse_id and rep.treasury_id),
+        # one open_invoices read for both cards (حد الآجل and مستحق التحصيل)
+        credit=rep_credit_exposure([rep], open_rows=open_rows)[rep.pk], due=rep_receivables(rep, open_rows=open_rows)))
 
 
 # ---------------------------------------------------------------------------
