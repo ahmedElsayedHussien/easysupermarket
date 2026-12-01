@@ -102,9 +102,9 @@ def partner_create(request):
 
     if request.method == 'POST':
         name = request.POST.get('name')
-        phone = request.POST.get('phone')
-        mobile = request.POST.get('mobile')
-        email = request.POST.get('email')
+        phone = (request.POST.get('phone') or '').strip()
+        mobile = (request.POST.get('mobile') or '').strip()
+        email = (request.POST.get('email') or '').strip() or None
         try:
             identity = _identity_fields(request)
         except ValidationError as e:
@@ -150,19 +150,25 @@ def partner_create(request):
             except (CustomerSector.DoesNotExist, ValueError):
                 sector = None
         
-        Partner.objects.create(
-            name=name,
-            phone=phone,
-            mobile=mobile,
-            email=email,
-            partner_type=partner_type,
-            **identity,
-            sector=sector,
-            opening_balance=op_balance,
-            opening_balance_type=opening_balance_type,
-            opening_balance_date=op_date,
-            **taxes,
-        )
+        try:
+            # the partner, its accounts and its opening entry in one transaction (Partner.save): a ledger error
+            # (missing parent account, closed period…) is shown here, never a server error, nothing half-saved
+            Partner.objects.create(
+                name=name,
+                phone=phone,
+                mobile=mobile,
+                email=email,
+                partner_type=partner_type,
+                **identity,
+                sector=sector,
+                opening_balance=op_balance,
+                opening_balance_type=opening_balance_type,
+                opening_balance_date=op_date,
+                **taxes,
+            )
+        except (ValidationError, ValueError) as e:
+            messages.error(request, 'لم يتم حفظ الشريك: ' + ' '.join(getattr(e, 'messages', None) or [str(e)]))
+            return redirect(request.path)
         messages.success(request, 'تم إضافة الشريك وتسجيل رصيد أول مدة بنجاح!')
         if partner_type == 'SUPPLIER':
             return redirect('partners:supplier_list')
@@ -246,7 +252,11 @@ def partner_edit(request, pk):
         partner.opening_balance = op_balance
         partner.opening_balance_type = opening_balance_type
         partner.opening_balance_date = op_date
-        partner.save()
+        try:
+            partner.save()                     # one transaction with its accounts and opening entry
+        except (ValidationError, ValueError) as e:
+            messages.error(request, 'لم يتم حفظ التعديل: ' + ' '.join(getattr(e, 'messages', None) or [str(e)]))
+            return redirect(request.path)
         messages.success(request, 'تم تحديث بيانات الشريك والرصيد الافتتاحي بنجاح!')
         if partner.partner_type == 'SUPPLIER':
             return redirect('partners:supplier_list')

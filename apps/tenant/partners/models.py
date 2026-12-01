@@ -163,9 +163,12 @@ class Partner(models.Model):
         if not created and not self.is_rep_shortage and \
                 Partner.objects.filter(pk=self.pk, is_rep_shortage=True).exists():
             raise ValidationError('عميل «عجز مبيعات» مينفعش يتشال منه إنه عميل عجز المناديب.')
-        super().save(*args, **kwargs)
-        # explicit (no signal): sub-accounts under 1130 / 2110 + the opening-balance entry
-        create_partner_account(Partner, self, created)
+        # ONE transaction: the partner, its sub-accounts (1130 / 2110) and its opening-balance entry are saved
+        # together or not at all — a missing parent account or a closed period refuses the whole save
+        with transaction.atomic():
+            super().save(*args, **kwargs)
+            # explicit (no signal): sub-accounts under 1130 / 2110 + the opening-balance entry
+            create_partner_account(Partner, self, created)
 
     @property
     def customer_balance(self):
@@ -448,24 +451,22 @@ def create_partner_account(sender, instance, created, **kwargs):
     has_valid_receivable = instance.receivable_account and getattr(instance.receivable_account, 'code', None) not in ('1130', '1210')
     if instance.is_customer:
         if not has_valid_receivable:
-            try:
-                parent_acc = _get_system_account('1130')
-                code = f"1130-{instance.id}"
-                acc_name = f"{instance.name} (عميل)" if instance.partner_type == Partner.BOTH else instance.name
-                acc, _ = Account.objects.get_or_create(
-                    code=code,
-                    defaults={
-                        'name': acc_name,
-                        'account_type': parent_acc.account_type,
-                        'parent': parent_acc,
-                        'allow_reconcile': True
-                    }
-                )
-                fields_to_update['receivable_account'] = acc
-                if not instance.account:
-                    fields_to_update['account'] = acc
-            except Exception as e:
-                partner_logger.error(f"Error creating receivable account for {instance.name}: {e}")
+            # a missing parent account refuses the save (never swallowed)
+            parent_acc = _get_system_account('1130')
+            code = f"1130-{instance.id}"
+            acc_name = f"{instance.name} (عميل)" if instance.partner_type == Partner.BOTH else instance.name
+            acc, _ = Account.objects.get_or_create(
+                code=code,
+                defaults={
+                    'name': acc_name,
+                    'account_type': parent_acc.account_type,
+                    'parent': parent_acc,
+                    'allow_reconcile': True
+                }
+            )
+            fields_to_update['receivable_account'] = acc
+            if not instance.account:
+                fields_to_update['account'] = acc
         else:
             # Sync account name if partner was renamed
             expected_name = f"{instance.name} (عميل)" if instance.partner_type == Partner.BOTH else instance.name
@@ -477,24 +478,22 @@ def create_partner_account(sender, instance, created, **kwargs):
     has_valid_payable = instance.payable_account and getattr(instance.payable_account, 'code', None) != '2110'
     if instance.is_supplier:
         if not has_valid_payable:
-            try:
-                parent_acc = _get_system_account('2110')
-                code = f"2110-{instance.id}"
-                acc_name = f"{instance.name} (مورد)" if instance.partner_type == Partner.BOTH else instance.name
-                acc, _ = Account.objects.get_or_create(
-                    code=code,
-                    defaults={
-                        'name': acc_name,
-                        'account_type': parent_acc.account_type,
-                        'parent': parent_acc,
-                        'allow_reconcile': True
-                    }
-                )
-                fields_to_update['payable_account'] = acc
-                if not instance.account or ('account' not in fields_to_update and instance.partner_type == Partner.SUPPLIER):
-                    fields_to_update['account'] = acc
-            except Exception as e:
-                partner_logger.error(f"Error creating payable account for {instance.name}: {e}")
+            # a missing parent account refuses the save (never swallowed)
+            parent_acc = _get_system_account('2110')
+            code = f"2110-{instance.id}"
+            acc_name = f"{instance.name} (مورد)" if instance.partner_type == Partner.BOTH else instance.name
+            acc, _ = Account.objects.get_or_create(
+                code=code,
+                defaults={
+                    'name': acc_name,
+                    'account_type': parent_acc.account_type,
+                    'parent': parent_acc,
+                    'allow_reconcile': True
+                }
+            )
+            fields_to_update['payable_account'] = acc
+            if not instance.account or ('account' not in fields_to_update and instance.partner_type == Partner.SUPPLIER):
+                fields_to_update['account'] = acc
         else:
             # Sync account name if partner was renamed
             expected_name = f"{instance.name} (مورد)" if instance.partner_type == Partner.BOTH else instance.name
@@ -518,11 +517,8 @@ def create_partner_account(sender, instance, created, **kwargs):
         for f, val in fields_to_update.items():
             setattr(instance, f, val)
 
-    try:
-        instance.sync_opening_journal_entry()
-    except Exception:
-        # sync_opening_journal_entry is atomic: on failure nothing is left half-written
-        partner_logger.exception('Error syncing opening journal entry for partner %s (%s)', instance.pk, instance.name)
+    # a refused entry (closed period, missing account…) refuses the whole save — never swallowed
+    instance.sync_opening_journal_entry()
 
 
 def _credit_invoice_sums(partner, doc_type, return_type):
