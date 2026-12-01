@@ -333,3 +333,15 @@ def rep_aging(request):
     return render(request, 'invoicing/rep_aging.html', {
         'title': 'أعمار ديون المناديب', 'rows': data, 'labels': labels, 'totals': totals,
         'grand_total': sum(totals, Decimal('0'))})
+
+
+# ---------------------------------------------------------------------------- لوحة المناديب
+@login_required
+@custom_permission_required('invoicing.view_rep_dashboard', redirect_url='core:main_screen')
+def rep_dashboard_view(request):
+    """لوحة المناديب: a card per active rep of the user's branches for today (rep_dashboard: one batch for all)."""
+    from .rep_dashboard import rep_dashboard
+    date = timezone.localdate()
+    reps = _reps(request).filter(is_active=True).select_related('treasury').order_by('employee__user__first_name', 'pk')
+    data = rep_dashboard(reps, date)
+    return render(request, 'invoicing/rep_dashboard.html', {'title': 'لوحة المناديب', 'date': date, **data})

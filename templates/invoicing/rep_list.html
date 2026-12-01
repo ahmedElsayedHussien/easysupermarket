@@ -35,6 +35,7 @@
                 <select name="month" onchange="this.form.submit()">{% for n, nm in months %}<option value="{{ n }}" {% if n == month %}selected{% endif %}>{{ nm }}</option>{% endfor %}</select>
                 <input type="number" name="year" value="{{ year|stringformat:'d' }}" style="width:6rem;" onchange="this.form.submit()">
             </form>
+            {% if perms.invoicing.view_rep_dashboard %}<a href="{% url 'invoicing:rep_dashboard' %}" style="color:var(--neon-cyan); font-weight:bold; align-self:center;">📡 لوحة المناديب</a>{% endif %}
             {% if perms.invoicing.manage_rep_routes %}<a href="{% url 'invoicing:rep_customer_assignment' %}" style="color:var(--neon-cyan); font-weight:bold; align-self:center;">🗺️ تخصيص العملاء</a>{% endif %}
             {% if perms.invoicing.view_rep_visits %}<a href="{% url 'invoicing:rep_visits_report' %}" style="color:var(--neon-cyan); font-weight:bold; align-self:center;">🧭 التزام الزيارات</a>{% endif %}
             {% if perms.invoicing.view_rep_aging %}<a href="{% url 'invoicing:rep_aging' %}" style="color:var(--neon-cyan); font-weight:bold; align-self:center;">⏳ أعمار ديون المناديب</a>{% endif %}
