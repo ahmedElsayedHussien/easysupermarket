@@ -113,6 +113,7 @@ def _confirm_invoice_core(invoice_id: int):
         from apps.tenant.invoicing.rep_services import check_rep_credit, credit_part
         check_rep_credit(invoice.sales_rep, credit_part(invoice))
     if invoice.invoice_type == Invoice.SALE:
+        # the override permission is read from the invoice's MAKER (invoice.cashier), not from whoever posts it
         from apps.tenant.invoicing.credit_control import check_overdue_block
         from apps.tenant.invoicing.rep_services import credit_part
         check_overdue_block(invoice, invoice.cashier, credit_part(invoice))
@@ -496,10 +497,10 @@ def _process_purchase_invoice(invoice, lines):
     invoice.save(update_fields=['journal_entry', 'status', 'updated_at'])
 
 
-@transaction.atomic
 def fill_due_date(invoice):
     """A sale with a credit part and no due date: date + the customer's payment terms (none / 0 -> the invoice
-    date). A due date typed by the user is kept. One place for the POS, the shop and the rep app."""
+    date). A due date typed by the user is kept. One place for the POS, the shop and the rep app. Always called
+    inside the caller's transaction (confirm / payment change), so it has none of its own."""
     import datetime
     from apps.tenant.invoicing.models import Invoice
     from apps.tenant.invoicing.rep_services import credit_part
@@ -510,6 +511,7 @@ def fill_due_date(invoice):
     invoice.save(update_fields=['due_date'])
 
 
+@transaction.atomic
 def update_invoice_payment_method(
     invoice_id: int,
     payment_type: str,
@@ -524,9 +526,11 @@ def update_invoice_payment_method(
     insta_bank_account_id: Optional[int] = None,
     user=None,
     paid_credit: Optional[Decimal] = None,
+    due_date=None,
 ):
     """
     Updates payment_type and payment destination fields of an existing invoice.
+    A new customer gets a due date from HIS payment terms (unless ``due_date`` is given in the same request).
     If the invoice is POSTED, its active journal entries (main accrual entry + any legacy
     settlement entries) are reversed - never deleted - and a fresh entry matching the
     updated payment method / partner is posted. invoice.journal_entry points to the new one.
@@ -545,9 +549,11 @@ def update_invoice_payment_method(
         )
 
     # Update partner if provided
+    old_partner_id = invoice.partner_id
     if partner_id:
         new_partner = Partner.objects.get(id=partner_id)
         invoice.partner = new_partner
+    partner_changed = invoice.partner_id != old_partner_id
 
     total = invoice.total_amount or Decimal('0')
     from apps.tenant.core.money import money
@@ -593,12 +599,13 @@ def update_invoice_payment_method(
         if increase > 0:
             check_rep_credit(invoice.sales_rep, increase)
     if invoice.invoice_type == Invoice.SALE and invoice.status == Invoice.POSTED:
-        # منع الآجل لعميل متأخر: only when the credit part grows
+        # منع الآجل لعميل متأخر: the same customer -> only what the credit part grows by; a NEW customer -> his
+        # whole credit part (none of it was counted on him before)
         from apps.tenant.invoicing.credit_control import check_overdue_block
         from apps.tenant.invoicing.rep_services import credit_part as _credit_part
-        new_credit = (total if payment_type == 'CREDIT' else paid_credit if payment_type == 'SPLIT'
-                      else Decimal('0'))
-        check_overdue_block(invoice, user, money(new_credit) - _credit_part(invoice))
+        new_credit = money(total if payment_type == 'CREDIT' else paid_credit if payment_type == 'SPLIT'
+                           else Decimal('0'))
+        check_overdue_block(invoice, user, new_credit if partner_changed else new_credit - _credit_part(invoice))
 
     # 1. If invoice is POSTED, reverse its active entries (audit trail: posted lines are never
     #    edited or deleted). The new entry posted in step 3 uses the (possibly new) partner's
@@ -631,7 +638,12 @@ def update_invoice_payment_method(
         'partner', 'payment_type', 'treasury_id', 'bank_account_id', 'insta_bank_account_id', 'ewallet_id',
         'paid_cash', 'paid_card', 'paid_ewallet', 'paid_bank', 'paid_credit', 'rounding_amount', 'updated_at'
     ])
-    fill_due_date(invoice)          # a cash sale turned into credit gets the customer's terms too
+    if due_date:
+        invoice.due_date = due_date                       # typed by the user in this request: kept
+        invoice.save(update_fields=['due_date'])
+    elif partner_changed and invoice.invoice_type == Invoice.SALE:
+        invoice.due_date = None                           # recomputed from the new customer's terms
+    fill_due_date(invoice)          # a cash sale turned into credit (or a new customer) gets the customer's terms
 
     # 3. If POSTED, post a fresh unified journal entry matching the updated payment method
     if invoice.status == Invoice.POSTED:
