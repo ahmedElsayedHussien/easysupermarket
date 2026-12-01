@@ -24,7 +24,7 @@ from apps.tenant.inventory.models import Product
 
 from . import van_services as van
 from .models import Invoice, InvoiceLine, LoadingOrder, RepCashHandover, UnloadingOrder
-from .rep_services import rep_for_user
+from .rep_services import rep_credit_exposure, rep_for_user
 from apps.tenant.core.money import money
 
 ZERO = Decimal('0')
@@ -58,6 +58,11 @@ def rep_app_view(view):
 def _ctx(request, tab, **kw):
     return {'rep': request.rep, 'tab': tab, 'rep_name': van.rep_name(request.rep),
             'rep_branch': getattr(request, 'rep_branch', None), **kw}
+
+
+def _credit(rep):
+    """حد الآجل of the rep: {'limit', 'used', 'available'} (limit / available None = no limit)."""
+    return rep_credit_exposure([rep])[rep.pk]
 
 
 def _err(e):
@@ -104,7 +109,7 @@ def home(request):
                               .select_related('partner')
                               .order_by('-id')[:6])),
         handovers=RepCashHandover.objects.filter(rep=rep).order_by('-id')[:3],
-        ready=bool(rep.van_warehouse_id and rep.treasury_id)))
+        ready=bool(rep.van_warehouse_id and rep.treasury_id), credit=_credit(rep)))
 
 
 # ---------------------------------------------------------------------------
@@ -195,7 +200,8 @@ def sell(request):
     return render(request, 'rep_app/sell.html', _ctx(
         request, 'sell', title='فاتورة', products_json=_van_products(rep),
         customer_json=_customer_info(partner), start_mode='return' if request.GET.get('mode') == 'return' else 'sale',
-        cash=van.cash_balance(rep), can_edit_price=_rep_price_edit(), no_invoice_ok=_no_invoice_allowed()))
+        cash=van.cash_balance(rep), can_edit_price=_rep_price_edit(), no_invoice_ok=_no_invoice_allowed(),
+        credit=_credit(rep)))
 
 
 def _no_invoice_allowed():
@@ -532,4 +538,4 @@ def day(request):
         invoices=invoices, a=agg, receipts=receipts, collected=collected, handovers=handovers, handed=handed,
         shortage=shortage, opening=opening, closing=closing, items=items, cash_now=van.cash_balance(rep),
         unload_short=unload_short, condition_changes=condition_changes,
-        shortage_invoices=shortage_invoices, shortage_cash=shortage_cash))
+        shortage_invoices=shortage_invoices, shortage_cash=shortage_cash, credit=_credit(rep)))

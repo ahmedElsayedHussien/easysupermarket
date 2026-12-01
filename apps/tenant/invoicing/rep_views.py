@@ -139,6 +139,9 @@ def rep_list(request):
     year, month = _period(request)
     reps = list(_reps(request))
     perf = svc.month_performance(reps, year, month)
+    credit = svc.rep_credit_exposure(reps)                  # حد الآجل: one call for the whole list
+    for r in perf.values():
+        r['credit'] = credit.get(r['rep'].pk)
     rows = sorted(perf.values(), key=lambda r: -r['net'])
     totals = {k: sum((r[k] for r in rows), Decimal('0')) for k in ('net', 'target', 'commission')}
     return render(request, 'invoicing/rep_list.html', {
@@ -198,6 +201,7 @@ def rep_detail(request, pk):
     from .models import LoadingOrder, RepCashHandover, UnloadingOrder
     return render(request, 'invoicing/rep_detail.html', {
         'title': f'المندوب {rep}', 'rep': rep, 'perf': perf, 'year': year, 'month': month,
+        'credit': svc.rep_credit_exposure([rep])[rep.pk],
         'cash': van.cash_balance(rep), 'source_wh': van.default_source_warehouse(rep),
         'treasuries': filter_by_branch(Treasury.objects.all(), request),
         'loadings': LoadingOrder.objects.filter(rep=rep).order_by('-id')[:8],

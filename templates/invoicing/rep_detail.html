@@ -40,6 +40,7 @@
             <div>الفواتير<b>{{ perf.invoices }}</b></div>
             <div>العملاء<b>{{ perf.customers }}</b></div>
             <div>التارجت<b>{{ perf.target|floatformat:"2g" }}</b>{% if perf.achievement is not None %}{{ perf.achievement }}% محقق{% endif %}</div>
+            <div>📒 الآجل (المستخدم / الحد)<b>{{ credit.used|floatformat:"2g" }}{% if credit.limit is not None %} / {{ credit.limit|floatformat:"2g" }}{% endif %}</b>{% if credit.limit is None %}مفيش حد{% else %}المتاح {{ credit.available|floatformat:"2g" }}{% endif %}{% if perms.invoicing.set_rep_credit_limit %} · <a href="{% url 'core:rep_credit_limits' %}">تعديل</a>{% endif %}</div>
             <div>💵 الفلوس اللي معاه<b>{{ cash|floatformat:"2g" }}</b>{% if rep.treasury %}{{ rep.treasury.name }}{% else %}<span style="color:var(--neon-red);">مالوش خزنة</span>{% endif %}</div>
             <div>العمولة ({{ rep.commission_rate|floatformat:"-2" }}%)<b>{{ perf.commission|floatformat:"2g" }}</b>{% if perf.approved %}<span class="ok">✔ معتمدة {{ perf.approved.amount|floatformat:"2g" }}</span>{% endif %}</div>
         </div>

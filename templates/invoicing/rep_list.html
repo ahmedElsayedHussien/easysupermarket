@@ -42,17 +42,18 @@
     <div class="rp-panel">
         {% if rows %}
         <table class="tbl">
-            <thead><tr><th>المندوب</th><th>عربيته</th><th>فواتير</th><th>عملاء</th><th>صافي المبيعات قبل الضريبة</th><th>التارجت</th><th>العمولة</th></tr></thead>
+            <thead><tr><th>المندوب</th><th>عربيته</th><th>فواتير</th><th>عملاء</th><th>صافي المبيعات قبل الضريبة</th><th>التارجت</th><th>العمولة</th><th>الآجل (المستخدم / الحد — المتاح)</th></tr></thead>
             <tbody>
                 {% for r in rows %}
                 <tr><td><a href="{% url 'invoicing:rep_detail' r.rep.id %}?year={{ year|stringformat:'d' }}&month={{ month }}">{{ r.rep }}</a>{% if not r.rep.is_active %}<span class="sub">موقوف</span>{% endif %}</td>
                     <td>{{ r.rep.van_warehouse.name|default:"—" }}</td><td>{{ r.invoices }}</td><td>{{ r.customers }}</td>
                     <td><strong>{{ r.net|floatformat:"2g" }}</strong>{% if r.returns %}<span class="sub">مرتجع {{ r.returns|floatformat:"2g" }}</span>{% endif %}</td>
                     <td>{% if r.target %}{{ r.target|floatformat:"2g" }}<div class="bar"><i style="width: {% if r.achievement > 100 %}100{% else %}{{ r.achievement }}{% endif %}%;"></i></div><span class="sub">{{ r.achievement }}%</span>{% else %}—{% endif %}</td>
-                    <td>{{ r.commission|floatformat:"2g" }}{% if r.approved %}<span class="sub ok">✔ معتمدة {{ r.approved.amount|floatformat:"2g" }}</span>{% endif %}</td></tr>
+                    <td>{{ r.commission|floatformat:"2g" }}{% if r.approved %}<span class="sub ok">✔ معتمدة {{ r.approved.amount|floatformat:"2g" }}</span>{% endif %}</td>
+                    <td class="credit-cell">{% if r.credit.limit is None %}{{ r.credit.used|floatformat:"2g" }}<span class="sub">مفيش حد</span>{% else %}{{ r.credit.used|floatformat:"2g" }} / {{ r.credit.limit|floatformat:"2g" }}<span class="sub">المتاح {{ r.credit.available|floatformat:"2g" }}</span>{% endif %}</td></tr>
                 {% endfor %}
             </tbody>
-            <tfoot><tr><td colspan="4"><strong>الإجمالي</strong></td><td><strong>{{ totals.net|floatformat:"2g" }}</strong></td><td>{{ totals.target|floatformat:"2g" }}</td><td>{{ totals.commission|floatformat:"2g" }}</td></tr></tfoot>
+            <tfoot><tr><td colspan="4"><strong>الإجمالي</strong></td><td><strong>{{ totals.net|floatformat:"2g" }}</strong></td><td>{{ totals.target|floatformat:"2g" }}</td><td>{{ totals.commission|floatformat:"2g" }}</td><td></td></tr></tfoot>
         </table>
         {% else %}<p class="note" style="text-align:center; padding:1rem;">مفيش مناديب لسه.</p>{% endif %}
     </div>

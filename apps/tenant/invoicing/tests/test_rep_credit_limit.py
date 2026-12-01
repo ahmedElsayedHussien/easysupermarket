@@ -334,3 +334,70 @@ class CreditLimitScreenTests(VanBase):
 
     def test_the_admin_dashboard_links_to_it(self):
         self.assertContains(self.client.get(reverse('core:admin_dashboard')), self.url)
+
+
+def fmt(value):
+    """A money figure as the screens show it (floatformat:"2g" in the active locale)."""
+    from django.template import Context, Template
+    return Template('{{ x|floatformat:"2g" }}').render(Context({'x': value}))
+
+
+class CreditLimitShownTests(VanBase):
+    """Phase 4: the rep's app and the supervisor's screens show the figures of rep_credit_exposure."""
+
+    def setUp(self):
+        from apps.tenant.inventory.models import Product
+        Product.objects.filter(pk=self.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
+        self.w.product.refresh_from_db()
+        self.load(2000, cost=1)
+        SalesRep.objects.filter(pk=self.rep.pk).update(credit_limit=D('100000'))
+        self.rep.refresh_from_db()
+        van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 600}],
+                     partner=make_partner('عميل العرض'), payment='CREDIT')            # 60,000 used
+        self.expected = rep_credit_exposure([self.rep])[self.rep.pk]
+
+    def as_rep(self):
+        from apps.tenant.core.tests.factories import login
+        login(self.client, self.rep_user)
+
+    def as_admin(self):
+        from apps.tenant.core.tests.factories import login
+        login(self.client, self.w.admin)
+
+    def test_the_rep_app_home_sell_and_day_show_his_figures(self):
+        self.as_rep()
+        self.assertEqual(self.expected['available'], D('40000'))
+        for name in ('invoicing:rep_app_home', 'invoicing:rep_app_sell', 'invoicing:rep_app_day'):
+            with self.subTest(name):
+                r = self.client.get(reverse(name))
+                self.assertEqual(r.context['credit'], self.expected)
+                self.assertContains(r, fmt(D('40000')))
+        assertInventoryMatchesLedger(self)
+
+    def test_the_sell_screen_closes_credit_at_the_limit(self):
+        van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 400}],
+                     partner=make_partner('عميل الحد'), payment='CREDIT')              # up to the limit
+        self.as_rep()
+        r = self.client.get(reverse('invoicing:rep_app_sell'))
+        self.assertContains(r, 'وصلت لحد الآجل')
+        self.assertContains(r, 'data-p="CREDIT" disabled')
+        self.assertContains(r, 'data-p="PARTIAL" disabled')
+        assertInventoryMatchesLedger(self)
+
+    def test_the_supervisor_list_and_rep_screen(self):
+        self.as_admin()
+        r = self.client.get(reverse('invoicing:rep_list'))
+        row = next(x for x in r.context['rows'] if x['rep'].pk == self.rep.pk)
+        self.assertEqual(row['credit'], self.expected)
+        self.assertContains(r, f"{fmt(D('60000'))} / {fmt(D('100000'))}")
+        r = self.client.get(reverse('invoicing:rep_detail', args=[self.rep.pk]))
+        self.assertEqual(r.context['credit'], self.expected)
+        self.assertContains(r, f"المتاح {fmt(D('40000'))}")
+
+    def test_no_limit_says_so(self):
+        SalesRep.objects.filter(pk=self.rep.pk).update(credit_limit=None)
+        self.as_rep()
+        self.assertContains(self.client.get(reverse('invoicing:rep_app_home')), 'مفيش حد')
+        self.assertContains(self.client.get(reverse('invoicing:rep_app_sell')), 'الآجل: مفيش حد')
+        self.as_admin()
+        self.assertContains(self.client.get(reverse('invoicing:rep_detail', args=[self.rep.pk])), 'مفيش حد')

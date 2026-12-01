@@ -7,6 +7,7 @@
 <div class="grid2">
     <div class="kpi"><small>💵 الفلوس اللي معاك</small><b class="num">{{ cash|floatformat:"2g" }}</b></div>
     <div class="kpi"><small>🧾 مبيعات النهارده</small><b class="num">{{ day.total|default:0|floatformat:"2g" }}</b><div class="muted">{{ day.n }} فاتورة{% if day.credit %} — آجل {{ day.credit|floatformat:"2g" }}{% endif %}</div></div>
+    <div class="kpi"><small>📒 الآجل</small>{% if credit.limit is None %}<b class="num">{{ credit.used|floatformat:"2g" }}</b><div class="muted">مفيش حد</div>{% else %}<b class="num">{{ credit.used|floatformat:"2g" }} / {{ credit.limit|floatformat:"2g" }}</b><div class="muted{% if not credit.available %} bad{% endif %}">المتاح {{ credit.available|floatformat:"2g" }}</div>{% endif %}</div>
     <div class="kpi"><small>📦 أصناف في العربية</small><b class="num">{{ items_in_van }}</b></div>
     <div class="kpi"><small>📋 طلبات مستنية</small><b class="num">{{ pending_loading|add:pending_unloading }}</b><div class="muted">تحميل {{ pending_loading }} · تفريغ {{ pending_unloading }}</div></div>
 </div>

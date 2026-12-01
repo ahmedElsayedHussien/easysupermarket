@@ -50,6 +50,7 @@
     {% if shortage %}<div class="r"><span>− عجز اتحمّل عليك</span><span class="num out">{{ shortage|floatformat:"2g" }}</span></div>{% endif %}
     <div class="r end"><span>رصيد آخر اليوم</span><span class="num">{{ closing|floatformat:"2g" }}</span></div>
     {% if a.ret_credit %}<p class="muted" style="margin:.5rem 0 0;">مرتجعات اتخصمت من حسابات العملاء (مش من خزنتك): {{ a.ret_credit|floatformat:"2g" }}</p>{% endif %}
+    <div class="r end" id="creditLine"><span>📒 المتاح من حد الآجل (دلوقتي)</span><span class="num">{% if credit.available is None %}مفيش حد{% else %}{{ credit.available|floatformat:"2g" }} من {{ credit.limit|floatformat:"2g" }}{% endif %}</span></div>
 </div>
 
 <div class="card">

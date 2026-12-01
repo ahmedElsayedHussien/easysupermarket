@@ -130,12 +130,13 @@
     <div class="sumrow total"><span id="sLabel">المطلوب</span><span class="num" id="sTotal">0.00</span></div>
 
     <div id="saleOpts" style="margin-top:.7rem;">
-        <label>طريقة الدفع</label>
+        <label>طريقة الدفع <span class="muted" id="creditLeft">— {% if credit.available is None %}الآجل: مفيش حد{% else %}المتاح آجل {{ credit.available|floatformat:"2g" }}{% endif %}</span></label>
         <div class="seg" id="paySeg">
             <button type="button" data-p="CASH" class="on">💵 نقدي<small>كاش كامل</small></button>
-            <button type="button" data-p="CREDIT">📒 آجل<small>على حسابه</small></button>
-            <button type="button" data-p="PARTIAL">➗ جزء نقدي<small>والباقي آجل</small></button>
+            <button type="button" data-p="CREDIT"{% if credit.available is not None and not credit.available %} disabled{% endif %}>📒 آجل<small>على حسابه</small></button>
+            <button type="button" data-p="PARTIAL"{% if credit.available is not None and not credit.available %} disabled{% endif %}>➗ جزء نقدي<small>والباقي آجل</small></button>
         </div>
+        {% if credit.available is not None and not credit.available %}<div class="msg error" id="creditFull" style="margin-top:.5rem;">وصلت لحد الآجل ({{ credit.limit|floatformat:"2g" }}) — حصّل من العملاء الأول. البيع النقدي شغّال عادي.</div>{% endif %}
         <div id="paidBox" hidden style="margin-top:.6rem;">
             <div class="grid2">
                 <div class="field"><label>المدفوع نقدي</label><input id="paid" type="number" min="0" step="0.01" inputmode="decimal"></div>
@@ -345,6 +346,7 @@ $('paid').addEventListener('input', showTotals);
 // ---------- payment ----------
 document.querySelectorAll('#paySeg button').forEach(function (b) {
     b.addEventListener('click', function () {
+        if (b.disabled) return;
         payment = b.dataset.p;
         document.querySelectorAll('#paySeg button').forEach(function (x) { x.classList.toggle('on', x === b); });
         $('paidBox').hidden = payment !== 'PARTIAL'; $('dueBox').hidden = payment === 'CASH';
