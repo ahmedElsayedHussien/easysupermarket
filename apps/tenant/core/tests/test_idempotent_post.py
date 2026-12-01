@@ -208,3 +208,75 @@ class PurgeIdempotencyRecordsTests(TestCase):
         call_command('auto_backup', stdout=out, stderr=io.StringIO())
         self.assertEqual(IdempotencyRecord.objects.count(), 0)                # purged even with backups off
         self.assertIn('idempotency records purged: 1', out.getvalue())
+
+
+class FailedPostLeavesTheKeyUsableTests(TestCase):
+    """A redirect is not success by itself: a view that reports an ERROR message and redirects (ValidationError
+    -> messages.error -> redirect) leaves no record, so the corrected form with the SAME key runs."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.w = build_world()
+
+    def setUp(self):
+        login(self.client, self.w.admin)
+
+    def fail_then_succeed(self, url, bad, good):
+        key = str(uuid.uuid4())
+        r = self.client.post(url, dict(bad, idempotency_key=key), follow=True)
+        msgs = [(m.level_tag, str(m)) for m in r.context["messages"]]
+        self.assertTrue([m for m in msgs if m[0] == "error"], msgs)
+        self.assertFalse(IdempotencyRecord.objects.filter(key=key).exists())
+        r = self.client.post(url, dict(good, idempotency_key=key))
+        self.assertIn(r.status_code, (302, 303))
+        self.assertTrue(IdempotencyRecord.objects.filter(key=key).exists())
+        again = self.client.post(url, dict(good, idempotency_key=key))      # and it still runs only once
+        self.assertEqual(again['Location'], r['Location'])
+
+    def test_decorator_redirect_with_an_error_message_drops_the_record(self):
+        from django.contrib import messages
+        from django.contrib.messages.storage.fallback import FallbackStorage
+        key = uuid.uuid4()
+
+        def view(request):
+            messages.error(request, 'رصيد مش مكفي')
+            return redirect('/back/')
+        req = RequestFactory().post('/x/', {'idempotency_key': str(key)})
+        req.user, req.session = self.w.admin, {}
+        req._messages = FallbackStorage(req)
+        idempotent_post(view)(req)
+        self.assertFalse(IdempotencyRecord.objects.filter(key=key).exists())
+
+    def test_rep_handover_over_the_balance_then_a_right_amount(self):
+        from apps.tenant.accounting.posting import post_entry
+        from apps.tenant.core.tests.factories import account, make_user
+        from apps.tenant.invoicing import van_services as van
+        from apps.tenant.invoicing.models import RepCashHandover, SalesRep
+        rep_user = make_user('idem_rep2', role='SALES_REP', branch=self.w.branch)
+        rep = SalesRep.objects.create(employee=rep_user.employee_profile, source_warehouse=self.w.warehouse)
+        van.ensure_rep_setup(rep, create_van=True, create_treasury=True)
+        rep.refresh_from_db()
+        post_entry(reference='FUND-REP2', description='رصيد', lines=[(rep.treasury.ensure_account(), D('100'), D('0')),
+                                                                      (account('3100'), D('0'), D('100'))])
+        main = make_treasury(self.w.branch, 'الخزينة الرئيسية للتوريد 2')
+        form = {'rep': rep.id, 'destination': f't:{main.id}'}
+        self.fail_then_succeed(reverse('invoicing:handover_list'), dict(form, amount='500'), dict(form, amount='60'))
+        self.assertEqual(list(RepCashHandover.objects.values_list('amount', flat=True)), [D('60')])
+
+    def test_custody_over_the_treasury_balance_then_a_right_amount(self):
+        from apps.tenant.accounting.models import Custody
+        box = make_treasury(self.w.branch, 'خزينة العهد 3', opening_balance=D('1000'))
+        form = {'employee': self.w.cashier.employee_profile.id, 'treasury': box.id, 'purpose': 'مشتريات'}
+        self.fail_then_succeed(reverse('accounting:custody_list'), dict(form, amount='5000'), dict(form, amount='200'))
+        self.assertEqual(list(Custody.objects.values_list('amount', flat=True)), [D('200')])
+
+    def test_custody_settlement_left_unsettled_then_right(self):
+        from apps.tenant.accounting import custody_services as svc
+        box = make_treasury(self.w.branch, 'خزينة العهد 4', opening_balance=D('1000'))
+        c = svc.create_custody(self.w.cashier.employee_profile, D('100'), box, 'مشتريات', user=self.w.admin)
+        acc = list(svc.expense_accounts())[0]
+        form = {'exp_account[]': [acc.id], 'exp_desc[]': ['نظافة'], 'returned': '0'}
+        self.fail_then_succeed(reverse('accounting:custody_detail', args=[c.pk]),
+                               dict(form, **{'exp_amount[]': ['60']}), dict(form, **{'exp_amount[]': ['100']}))
+        c.refresh_from_db()
+        self.assertNotEqual(c.status, 'OPEN')

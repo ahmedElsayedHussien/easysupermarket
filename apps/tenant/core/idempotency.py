@@ -48,6 +48,13 @@ def run_idempotent(model, raw_key, create_fn, select_related=()):
         raise
 
 
+def _error_messages(request):
+    """How many ERROR-level messages this request has added so far (read without consuming them)."""
+    from django.contrib import messages
+    queued = getattr(getattr(request, '_messages', None), '_queued_messages', None) or []
+    return sum(1 for m in queued if m.level >= messages.ERROR)
+
+
 def idempotent_post(view):
     """A form POST runs ONCE per key: the page carries a hidden ``idempotency_key`` (new_form_key). The first
     POST with a key records it (IdempotencyRecord) inside the same transaction as the operation; a second POST
@@ -58,7 +65,10 @@ def idempotent_post(view):
     A guarded view MUST redirect after success (post / redirect / get): the redirect target is the result a
     duplicate is sent to. A 200 response is taken as «the form shown again with errors» — the record is dropped
     and the same key may run again — so a view that renders a receipt directly must redirect to the receipt page
-    instead. Old records are deleted by manage.py purge_idempotency_records (auto_backup runs it)."""
+    instead. A redirect is not enough to mean success: when the view added an ERROR message (the usual
+    «catch ValidationError -> messages.error -> redirect»), the record is dropped too, so the user can correct
+    the form and post the same key again. Old records are deleted by manage.py purge_idempotency_records
+    (auto_backup runs it)."""
     from functools import wraps
 
     @wraps(view)
@@ -88,12 +98,15 @@ def idempotent_post(view):
             with transaction.atomic():
                 # the record first: a concurrent POST with the same key waits on it, then finds it
                 rec = IdempotencyRecord.objects.create(key=key, user=user, path=request.path[:255])
+                errors_before = _error_messages(request)
                 response = view(request, *args, **kwargs)
-                if 300 <= response.status_code < 400 and response.get('Location'):
+                failed = _error_messages(request) > errors_before
+                if 300 <= response.status_code < 400 and response.get('Location') and not failed:
                     rec.response_url = response['Location'][:500]
                     rec.save(update_fields=['response_url'])
                 else:
-                    # the page was shown again (form errors) — nothing done: the same key may be posted again
+                    # the page was shown again, or an error was reported — nothing done: the same key may be
+                    # posted again (corrected)
                     rec.delete()
                 return response
         except IntegrityError:
