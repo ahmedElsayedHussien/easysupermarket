@@ -93,6 +93,7 @@ def _confirm_invoice_core(invoice_id: int):
     check_rep_cash_box(invoice, invoice.treasury_id)
     if invoice.invoice_type == Invoice.PURCHASE:
         _check_expiry_dates(invoice)
+    fill_due_date(invoice)
 
     # --- Validate lines exist ---
     from apps.tenant.services.fifo_engine import lock_order
@@ -492,6 +493,19 @@ def _process_purchase_invoice(invoice, lines):
 
 
 @transaction.atomic
+def fill_due_date(invoice):
+    """A sale with a credit part and no due date: date + the customer's payment terms (none / 0 -> the invoice
+    date). A due date typed by the user is kept. One place for the POS, the shop and the rep app."""
+    import datetime
+    from apps.tenant.invoicing.models import Invoice
+    from apps.tenant.invoicing.rep_services import credit_part
+    if invoice.invoice_type != Invoice.SALE or invoice.due_date or credit_part(invoice) <= 0:
+        return
+    days = max(int(getattr(invoice.partner, 'payment_terms_days', 0) or 0), 0) if invoice.partner_id else 0
+    invoice.due_date = invoice.date + datetime.timedelta(days=days)
+    invoice.save(update_fields=['due_date'])
+
+
 def update_invoice_payment_method(
     invoice_id: int,
     payment_type: str,
@@ -606,6 +620,7 @@ def update_invoice_payment_method(
         'partner', 'payment_type', 'treasury_id', 'bank_account_id', 'insta_bank_account_id', 'ewallet_id',
         'paid_cash', 'paid_card', 'paid_ewallet', 'paid_bank', 'paid_credit', 'rounding_amount', 'updated_at'
     ])
+    fill_due_date(invoice)          # a cash sale turned into credit gets the customer's terms too
 
     # 3. If POSTED, post a fresh unified journal entry matching the updated payment method
     if invoice.status == Invoice.POSTED:
