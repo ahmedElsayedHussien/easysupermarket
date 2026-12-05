@@ -245,8 +245,8 @@ class InvoiceSourceTests(BonusBase):
         ret = make_invoice(self.w, invoice_type='RETURN_SALE', lines=[(self.w.product, 1, 100)], parent_invoice=van)
         Invoice.objects.all().update(source=Invoice.SOURCE_UNKNOWN)
         historical = MigrationExecutor(connection).loader.project_state(
-            ('invoicing', '0055_invoice_source_bonus_lines')).apps
-        importlib.import_module('apps.tenant.invoicing.migrations.0055_invoice_source_bonus_lines') \
+            ('invoicing', '0056_fill_invoice_sources')).apps
+        importlib.import_module('apps.tenant.invoicing.migrations.0056_fill_invoice_sources') \
             .fill_sources(historical, None)
         got = dict(Invoice.objects.filter(pk__in=[pos.pk, shortage.pk, van.pk, office.pk, ret.pk])
                    .values_list('pk', 'source'))
