@@ -79,6 +79,38 @@ def office_sale_reps(user):
     return qs
 
 
+def office_sale_quotation(user, quotation_id):
+    """The quotation ``quotation_id`` if the user may see it (his branch scope), else None."""
+    from apps.tenant.accounting.forms import _branch_scope
+    from .models import Quotation
+    qs = Quotation.objects.select_related('partner', 'warehouse', 'converted_invoice')
+    restricted, branch = _branch_scope(user)
+    if restricted:
+        qs = qs.filter(branch=branch) if branch else qs.none()
+    return qs.filter(pk=quotation_id or 0).first() if str(quotation_id or '').isdigit() else None
+
+
+def check_quotation_open(quotation):
+    """A quotation may be opened as an office invoice once: never cancelled, converted, or already open as a draft."""
+    from .models import Quotation
+    if quotation.status == Quotation.CANCELLED:
+        raise ValidationError(f'عرض السعر {quotation.quotation_number} ملغى.')
+    if quotation.status == Quotation.CONVERTED:
+        raise ValidationError(f'عرض السعر {quotation.quotation_number} اتحوّل لفاتورة قبل كده.')
+    inv = quotation.converted_invoice
+    if inv is not None and inv.status == Invoice.DRAFT:
+        raise ValidationError(f'عرض السعر {quotation.quotation_number} متفتح بالفعل كمسودة فاتورة '
+                              f'{inv.invoice_number}.')
+
+
+def quotation_prices(quotation):
+    """{(product_id, uom_id or None): unit price} of the quotation's lines: those prices go through on its invoice
+    without the price permission (the customer was quoted them)."""
+    if quotation is None:
+        return {}
+    return {(l.product_id, l.uom_id): l.unit_price for l in quotation.lines.all()}
+
+
 def _warehouse(user, warehouse_id):
     from apps.tenant.inventory.models import Warehouse
     w = office_sale_warehouses(user).filter(pk=warehouse_id or 0).first()
@@ -116,7 +148,7 @@ def _partner(partner_id, payment):
     return partner
 
 
-def _lines(user, rows, partner, warehouse, header_pct):
+def _lines(user, rows, partner, warehouse, header_pct, quoted=None):
     """The priced lines (dicts ready for InvoiceLine), one per serial for a serialized product. Every price is
     checked against the engine, every discount against the user's cap, every net price against the minimum."""
     from apps.tenant.inventory.models import Product, ProductUoM, SerialItem
@@ -151,8 +183,13 @@ def _lines(user, rows, partner, warehouse, header_pct):
         asked = _dec(r.get('price'), f'سعر "{p.name}"', default=engine)
         if asked < 0:
             raise ValidationError(f'"{p.name}": السعر مينفعش يكون بالسالب.')
+        quoted_price = None
+        if quoted:
+            quoted_price = quoted.get((p.pk, puom.pk if puom else None))
+            if quoted_price is None and (puom is None or puom.is_base):
+                quoted_price = quoted.get((p.pk, None))
         if abs(asked - engine) > PRICE_TOLERANCE:
-            if not can_price:
+            if not can_price and not (quoted_price is not None and abs(asked - quoted_price) <= PRICE_TOLERANCE):
                 raise ValidationError(f'"{p.name}": السعر ({asked:.2f}) لازم يكون سعر العميل ({engine:.2f}) — '
                                       'تعديل السعر محتاج صلاحية.')
             price = unit(asked)
@@ -325,7 +362,17 @@ def save_office_sale(data, user, invoice=None):
     header_pct = _dec(data.get('discount_pct'), 'خصم الفاتورة', default=ZERO)
     if header_pct < 0 or header_pct > HUNDRED:
         raise ValidationError('خصم الفاتورة لازم يكون بين 0 و 100%.')
-    lines = _lines(user, data.get('lines'), partner, warehouse, header_pct)
+    from .models import Quotation
+    if invoice is None:
+        quotation = None
+        if data.get('quotation_id'):
+            quotation = office_sale_quotation(user, data['quotation_id'])
+            if quotation is None:
+                raise ValidationError('عرض السعر مش موجود أو مش من فرعك.')
+            check_quotation_open(quotation)
+    else:
+        quotation = Quotation.objects.filter(converted_invoice=invoice).first()
+    lines = _lines(user, data.get('lines'), partner, warehouse, header_pct, quotation_prices(quotation))
     from .van_services import _check_bonus_seen
     kept = data.get('bonus_kept')
     bonus, _notes = _office_bonus(lines, warehouse, partner, date, data.get('bonus'), kept)
@@ -343,6 +390,13 @@ def save_office_sale(data, user, invoice=None):
                 inv = Invoice.objects.create(source=Invoice.SOURCE_OFFICE, invoice_type=Invoice.SALE,
                                              status=Invoice.DRAFT, cashier=user, idempotency_key=idem_key,
                                              branch=warehouse.branch, warehouse=warehouse, partner=partner, date=date)
+                if quotation is not None:
+                    # the quotation points at its draft (marked CONVERTED when the draft is posted)
+                    q = Quotation.objects.select_for_update(of=('self',)).select_related('converted_invoice').get(
+                        pk=quotation.pk)
+                    check_quotation_open(q)
+                    q.converted_invoice = inv
+                    q.save(update_fields=['converted_invoice', 'updated_at'])
             else:
                 inv = Invoice.objects.select_for_update(of=('self',)).get(pk=invoice.pk)
                 if (inv.status != Invoice.DRAFT or inv.invoice_type != Invoice.SALE
@@ -397,10 +451,18 @@ def post_office_sale(invoice, user):
             from .models import SalesRep
             SalesRep.objects.select_for_update().filter(pk=inv.sales_rep_id).first()
         check_credit_limit(inv.partner, credit_part(inv), user=user, invoice=inv)   # locks the customer's row
+        from .models import Quotation
+        quotation = Quotation.objects.select_for_update(of=('self',)).filter(converted_invoice=inv).first()
+        if quotation is not None and quotation.status in (Quotation.CANCELLED, Quotation.CONVERTED):
+            raise ValidationError(f'عرض السعر {quotation.quotation_number} '
+                                  f'{"ملغى" if quotation.status == Quotation.CANCELLED else "اتحوّل قبل كده"}.')
         try:
             confirm_invoice(inv.pk)
         except ValueError as e:                                   # stock / serial messages of the FIFO engine
             raise ValidationError(str(e))
+        if quotation is not None:                                 # the same mark as the old «تحويل»
+            quotation.status = Quotation.CONVERTED
+            quotation.save(update_fields=['status', 'updated_at'])
     return Invoice.objects.get(pk=inv.pk)
 
 
@@ -417,7 +479,8 @@ def quote_office_sale(data, user):
     header_pct = _dec(data.get('discount_pct'), 'خصم الفاتورة', default=ZERO)
     if header_pct < 0 or header_pct > HUNDRED:
         raise ValidationError('خصم الفاتورة لازم يكون بين 0 و 100%.')
-    lines = _lines(user, data.get('lines'), partner, warehouse, header_pct)
+    quotation = office_sale_quotation(user, data.get('quotation_id')) if data.get('quotation_id') else None
+    lines = _lines(user, data.get('lines'), partner, warehouse, header_pct, quotation_prices(quotation))
     date = _date(data.get('date'), 'التاريخ') or timezone.localdate()
     bonus, bonus_notes = _office_bonus(lines, warehouse, partner, date, data.get('bonus'), data.get('bonus_kept'))
     products = {l['product'].pk: l['product'] for l in lines}

@@ -968,6 +968,9 @@ class Quotation(models.Model):
                 return locked.converted_invoice
             if locked.status == self.CANCELLED:
                 raise ValidationError('لا يمكن تحويل عرض سعر ملغى.')
+            if locked.converted_invoice_id and locked.converted_invoice.status == Invoice.DRAFT:
+                raise ValidationError(f'عرض السعر متفتح كمسودة فاتورة بيع ({locked.converted_invoice.invoice_number}) '
+                                      '— رحّلها من شاشة فاتورة المكتب.')
 
             # Quotations confirmed under the old logic already deducted stock:
             # put it back first so the SALE invoice deducts it exactly once (with COGS).

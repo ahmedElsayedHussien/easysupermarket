@@ -548,6 +548,15 @@ class OfficeBonusTests(OfficeSaleBase):
             self.save(invoice=inv, lines=[{'product_id': self.w.product.pk, 'qty': '30'}],
                       bonus_kept={pid: '1'}, bonus={pid: '4'})
 
+    def test_a_huge_bonus_kept_without_any_draft_gives_exactly_what_is_earned(self):
+        pid = str(self.promo.pk)
+        q = self.quote(20, bonus_kept={pid: '999'})
+        self.assertEqual((q['bonus'][0]['qty'], q['bonus'][0]['max']), (D('2'), D('2')))
+        inv = self.qty(20, bonus_kept={pid: '999'})                       # a NEW invoice, no draft before it
+        self.assertEqual(self.bonus_lines(inv), [(self.promo.pk, D('2'))])
+        self.assertEqual(post_office_sale(inv, self.user).status, Invoice.POSTED)
+        assertInventoryMatchesLedger(self)
+
     def test_a_return_of_an_office_sale_brings_the_bonus_back_end_to_end(self):
         sale = post_office_sale(self.qty(10, payment='CASH'), self.user)
         login(self.client, self.w.admin)
@@ -572,3 +581,95 @@ class OfficeBonusTests(OfficeSaleBase):
         state = self.client.get(reverse('invoicing:office_sale_edit', args=[inv.pk])).context['state']
         self.assertEqual(state['bonus_saved'], {str(self.promo.pk): '1.0000'})
         self.assertEqual(len(state['lines']), 1)                                      # the bonus is not a typed line
+
+
+class OfficeQuotationTests(OfficeSaleBase):
+    """Phase 4: «فتح كفاتورة بيع» from a quotation, CONVERTED when posted, never converted twice; the source filter."""
+
+    def setUp(self):
+        from apps.tenant.invoicing.models import Quotation, QuotationLine
+        login(self.client, self.user)
+        self.q = Quotation.objects.create(partner=self.w.customer, branch=self.w.branch, warehouse=self.w.warehouse,
+                                          discount_percentage=D('5'))
+        # quoted at 9.50 (the customer's list says 8): the quoted price goes through without the price permission
+        QuotationLine.objects.create(quotation=self.q, product=self.w.product, quantity=D('4'), unit_price=D('9.50'),
+                                     discount_pct=D('2'))
+        self.open_url = reverse('invoicing:office_sale_create') + f'?quotation={self.q.pk}'
+
+    def opened(self):
+        return self.client.get(self.open_url).context['state']
+
+    def submit(self, state, action='draft', url=None, **kw):
+        state = {**state, 'payment': 'CREDIT', **kw}
+        return self.client.post(url or reverse('invoicing:office_sale_create'), {
+            'payload': json.dumps(state), 'action': action, 'idempotency_key': str(uuid.uuid4())})
+
+    def test_opening_fills_the_lines_prices_and_discounts(self):
+        s = self.opened()
+        self.assertEqual((s['quotation_id'], s['partner_id'], s['warehouse_id'], s['discount_pct']),
+                         (self.q.pk, self.w.customer.pk, self.w.warehouse.pk, '5.00'))
+        line = s['lines'][0]
+        self.assertEqual((line['product_id'], D(line['qty']), D(line['price']), D(line['discount_pct']), line['from_quote']),
+                         (self.w.product.pk, D('4'), D('9.50'), D('2'), True))
+
+    def test_the_draft_keeps_the_quoted_prices_and_posting_marks_the_quotation_converted(self):
+        from apps.tenant.invoicing.models import Quotation
+        self.submit(self.opened())
+        inv = Invoice.objects.get(source=Invoice.SOURCE_OFFICE, invoice_type=Invoice.SALE, cashier=self.user)
+        line = inv.lines.get()
+        self.assertEqual((line.unit_price, line.discount_pct, inv.discount_percentage), (D('9.5'), D('2'), D('5')))
+        self.q.refresh_from_db()
+        self.assertEqual((self.q.status, self.q.converted_invoice_id), (Quotation.DRAFT, inv.pk))   # not yet
+        with self.assertRaisesMessage(ValidationError, 'لازم يكون سعر العميل'):
+            self.save(lines=[{'product_id': self.w.product.pk, 'qty': '4', 'price': '9.50'}])   # no quotation: refused
+        edit_url = reverse('invoicing:office_sale_edit', args=[inv.pk])
+        state = self.client.get(edit_url).context['state']
+        self.assertEqual((state['quotation_id'], state['lines'][0]['from_quote']), (self.q.pk, True))
+        r = self.submit(state, action='post', url=edit_url)
+        self.assertRedirects(r, reverse('invoicing:invoice_detail', args=[inv.pk]), fetch_redirect_response=False)
+        self.q.refresh_from_db()
+        self.assertEqual((self.q.status, self.q.converted_invoice_id), (Quotation.CONVERTED, inv.pk))
+        assertInventoryMatchesLedger(self)
+
+    def test_never_converted_twice(self):
+        state = self.opened()
+        self.submit(state)
+        draft = Invoice.objects.get(source=Invoice.SOURCE_OFFICE, invoice_type=Invoice.SALE, cashier=self.user)
+        # opened again while its draft is open: back to that draft, never a second one
+        self.assertRedirects(self.client.get(self.open_url), reverse('invoicing:office_sale_edit', args=[draft.pk]),
+                             fetch_redirect_response=False)
+        r = self.submit(state)
+        self.assertContains(r, 'متفتح بالفعل')
+        # the old «تحويل» refuses a quotation open as an office draft
+        add_perms(self.user, 'invoicing.change_quotation')
+        self.client.post(reverse('invoicing:quotation_convert', args=[self.q.pk]))
+        self.assertEqual(Invoice.objects.filter(invoice_type=Invoice.SALE, status=Invoice.POSTED).count(), 0)
+        # posted: opening it again is refused, and the old «تحويل» only shows the invoice
+        post_office_sale(draft, self.user)
+        self.assertRedirects(self.client.get(self.open_url), reverse('invoicing:invoice_detail', args=[draft.pk]),
+                             fetch_redirect_response=False)
+        self.client.post(reverse('invoicing:quotation_convert', args=[self.q.pk]))
+        self.assertEqual(Invoice.objects.filter(invoice_type=Invoice.SALE, status=Invoice.POSTED).count(), 1)
+        assertInventoryMatchesLedger(self)
+
+    def test_a_quotation_converted_the_old_way_cannot_be_opened_or_saved_as_an_office_invoice(self):
+        from apps.tenant.services.invoice_service import confirm_invoice
+        state = self.opened()
+        confirm_invoice(self.q.convert_to_invoice(user=self.user).id)
+        r = self.submit(state)
+        self.assertContains(r, 'اتحوّل لفاتورة قبل كده')
+        self.assertFalse(Invoice.objects.filter(source=Invoice.SOURCE_OFFICE, invoice_type=Invoice.SALE,
+                                                status=Invoice.DRAFT).exists())
+        assertInventoryMatchesLedger(self)
+
+    def test_the_sales_list_filters_by_source(self):
+        add_perms(self.user, 'invoicing.view_invoice')
+        office = post_office_sale(self.save(), self.user)
+        pos = make_invoice(self.w, lines=[(self.w.product, 1, 10)], source=Invoice.SOURCE_POS)
+        url = reverse('invoicing:sales_invoice_list')
+        ids = lambda src: {i.pk for i in self.client.get(url, {'source': src}).context['invoices']}
+        self.assertIn(office.pk, ids('OFFICE'))
+        self.assertNotIn(pos.pk, ids('OFFICE'))
+        self.assertEqual(ids('POS') & {office.pk, pos.pk}, {pos.pk})
+        self.assertTrue({office.pk, pos.pk} <= ids(''))
+        assertInventoryMatchesLedger(self)

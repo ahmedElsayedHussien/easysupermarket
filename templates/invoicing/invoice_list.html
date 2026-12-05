@@ -90,6 +90,17 @@
                 </select>
             </div>
 
+            {% if list_type == 'sales' %}
+            <!-- Source Filter -->
+            <div>
+                <label style="display: block; color: #94a3b8; font-size: 0.8rem; margin-bottom: 4px; font-weight: 600;">المصدر:</label>
+                <select name="source" style="width: 100%; background: #0f172a; color: white; border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 8px; padding: 0.5rem 0.8rem; font-family: 'Tajawal', sans-serif;">
+                    <option value="">كل المصادر</option>
+                    {% for value, label in source_choices %}<option value="{{ value }}" {% if selected_source == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+            </div>
+            {% endif %}
+
             <!-- Start Date -->
             <div>
                 <label style="display: block; color: #94a3b8; font-size: 0.8rem; margin-bottom: 4px; font-weight: 600;">من تاريخ:</label>

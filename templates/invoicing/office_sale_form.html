@@ -25,6 +25,7 @@
     <div class="vn-panel">
         <div class="vn-head"><h1>🧾 {{ title }}</h1>
             <a class="vn-btn" href="{% url 'invoicing:sales_invoice_list' %}" style="margin-inline-start:auto;">↩ فواتير المبيعات</a></div>
+        {% if state.quotation_number %}<p class="note" style="color:var(--neon-cyan);">📋 من عرض السعر رقم {{ state.quotation_number }} — أسعار العرض بتعدّي زي ما هي، ولما الفاتورة تترحّل العرض بيتعلّم «محوّل».</p>{% endif %}
         <p class="note">الأسعار من قايمة أسعار العميل، والأرقام اللي على الشاشة هي اللي هتتحفظ بالظبط (بتتحسب على السيرفر).{% if not can_price %} تعديل السعر محتاج صلاحية.{% endif %}</p>
     </div>
 
@@ -269,7 +270,7 @@
             var uom = el('select');
             l.uoms.forEach(function (u) { var o = el('option', {value: u.id}, u.name); if (String(u.id) === String(l.uom_id)) o.selected = true; uom.appendChild(o); });
             uom.disabled = l.product_type === 'SERIALIZED';
-            uom.addEventListener('change', function () { l.uom_id = uom.value; if (!CAN_PRICE) l.price = null; requote(); });
+            uom.addEventListener('change', function () { l.uom_id = uom.value; if (!CAN_PRICE) { l.price = null; l.from_quote = false; } requote(); });
             tr.appendChild(el('td')).appendChild(uom);
             var qty = el('input', {type: 'number', min: '0', step: 'any', 'data-qty': i});
             qty.value = l.qty; qty.readOnly = l.product_type === 'SERIALIZED';
@@ -296,7 +297,8 @@
 
     // --- the server quote ---------------------------------------------------------------------------------
     function payloadData() {
-        return {partner_id: S.partner_id || null, warehouse_id: $('warehouse').value, date: $('date').value,
+        return {quotation_id: S.quotation_id || null, quotation_number: S.quotation_number || '',
+                partner_id: S.partner_id || null, warehouse_id: $('warehouse').value, date: $('date').value,
                 sales_rep_id: $('rep').value || null, discount_pct: $('discount').value || '0', payment: payment(),
                 treasury_id: $('treasury').value || null, paid_cash: $('paidCash').value || null,
                 due_date: $('dueDate').value || null, notes: $('notes').value,
@@ -305,8 +307,8 @@
                 bonus_seen: lastQuote ? lastQuote.bonus.reduce(function (o, b) { o[b.promotion_id] = b.qty; return o; }, {}) : {},
                 lines: S.lines.map(function (l) {
                     return {product_id: l.product_id, name: l.name, product_type: l.product_type, uoms: l.uoms,
-                            uom_id: l.uom_id, qty: l.qty, price: CAN_PRICE ? l.price : null,
-                            discount_pct: l.discount_pct, serial_ids: l.serial_ids};
+                            uom_id: l.uom_id, qty: l.qty, price: (CAN_PRICE || l.from_quote) ? l.price : null,
+                            from_quote: !!l.from_quote, discount_pct: l.discount_pct, serial_ids: l.serial_ids};
                 })};
     }
     var requote = debounce(function () {
@@ -333,7 +335,7 @@
                     st.title = r.short ? 'الكمية أكبر من الموجود في المخزن' : '';
                     if (r.short) st.textContent += ' ⚠️';
                     var p = document.querySelector('[data-price="' + i + '"]');
-                    if (p && (!CAN_PRICE || S.lines[i].price === null)) { if (CAN_PRICE) p.placeholder = r.price; else p.value = r.price; }
+                    if (p && !S.lines[i].from_quote && (!CAN_PRICE || S.lines[i].price === null)) { if (CAN_PRICE) p.placeholder = r.price; else p.value = r.price; }
                 });
                 showTotals(j.quote);
                 renderBonus(j.quote);

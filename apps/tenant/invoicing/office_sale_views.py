@@ -17,8 +17,8 @@ from apps.tenant.core.decorators import any_permission_required, custom_permissi
 from apps.tenant.core.idempotency import idempotent_post
 
 from .models import Invoice
-from .office_sale import (customer_panel, office_sale_reps, office_sale_warehouses, post_office_sale,
-                          quote_office_sale, save_office_sale)
+from .office_sale import (check_quotation_open, customer_panel, office_sale_quotation, office_sale_reps,
+                          office_sale_warehouses, post_office_sale, quote_office_sale, save_office_sale)
 
 PERM = 'invoicing.add_office_sale'
 
@@ -65,12 +65,19 @@ def _draft_state(invoice):
         if p.product_type == 'SERIALIZED':
             by_product[p.pk] = row
         rows.append(row)
+    from .models import Quotation
+    quotation = Quotation.objects.filter(converted_invoice=invoice).only('id', 'quotation_number').first()
+    if quotation is not None:                             # its lines keep the quoted prices
+        for row in rows:
+            row['from_quote'] = True
     saved_bonus = {}                                      # {promotion_id: qty} of the saved bonus lines
     for pid, qty in invoice.lines.filter(is_bonus=True).values_list('promotion_id', 'quantity'):
         saved_bonus[str(pid)] = str(Decimal(saved_bonus.get(str(pid), '0')) + qty)
     partner = invoice.partner
     return {
         'bonus_saved': saved_bonus,
+        'quotation_id': quotation.pk if quotation else None,
+        'quotation_number': quotation.quotation_number if quotation else '',
         'partner_id': invoice.partner_id, 'partner_name': partner.name if partner else '',
         'warehouse_id': invoice.warehouse_id, 'date': invoice.date.isoformat(), 'sales_rep_id': invoice.sales_rep_id,
         'discount_pct': str(invoice.discount_percentage or 0), 'payment': invoice.payment_type,
@@ -80,7 +87,7 @@ def _draft_state(invoice):
     }
 
 
-def _form(request, invoice=None):
+def _form(request, invoice=None, initial=None):
     user = request.user
     state, error = None, None
     if request.method == 'POST':
@@ -108,6 +115,8 @@ def _form(request, invoice=None):
             return redirect('invoicing:office_sale_edit', inv.pk)
     elif invoice is not None:
         state = _draft_state(invoice)
+    elif initial is not None:
+        state = initial
     if state is None:
         state = {'date': timezone.localdate().isoformat(), 'payment': 'CASH', 'lines': []}
     warehouses = list(office_sale_warehouses(user).order_by('name'))
@@ -122,10 +131,51 @@ def _form(request, invoice=None):
     }, status=200)
 
 
+def _quotation_state(quotation, user):
+    """A new office invoice filled from ``quotation``: its customer, warehouse (when the user sells from it), lines
+    with their quoted prices and discounts, the invoice discount, the notes."""
+    from django.db.models import Prefetch
+    from apps.tenant.inventory.models import ProductUoM
+    uoms = Prefetch('product__uoms', queryset=ProductUoM.objects.select_related('uom').order_by('-is_base', 'id'))
+    rows = []
+    for l in quotation.lines.select_related('product').prefetch_related(uoms).order_by('id'):
+        p = l.product
+        base = next((u for u in p.uoms.all() if u.is_base), None)
+        rows.append({**_product_json(p, p.uoms.all()), 'product_id': p.pk,
+                     'uom_id': l.uom_id or (base.pk if base else None),
+                     'qty': '0' if p.product_type == 'SERIALIZED' else str(l.quantity),
+                     'price': str(l.unit_price), 'discount_pct': str(l.discount_pct or 0), 'serial_ids': [],
+                     'from_quote': True})
+    warehouse_ok = office_sale_warehouses(user).filter(pk=quotation.warehouse_id).exists()
+    return {'quotation_id': quotation.pk, 'quotation_number': quotation.quotation_number,
+            'partner_id': quotation.partner_id, 'partner_name': quotation.partner.name,
+            'warehouse_id': quotation.warehouse_id if warehouse_ok else None,
+            'date': timezone.localdate().isoformat(), 'payment': 'CREDIT',
+            'discount_pct': str(quotation.discount_percentage or 0),
+            'notes': f'من عرض السعر رقم {quotation.quotation_number}', 'lines': rows}
+
+
 @login_required
 @custom_permission_required(PERM, redirect_url='core:main_screen')
 @idempotent_post
 def office_sale_create(request):
+    if request.method == 'GET' and request.GET.get('quotation'):
+        quotation = office_sale_quotation(request.user, request.GET['quotation'])
+        if quotation is None:
+            messages.error(request, 'عرض السعر مش موجود أو مش من فرعك.')
+            return redirect('invoicing:quotation_list')
+        open_draft = quotation.converted_invoice
+        if open_draft is not None and open_draft.status == Invoice.DRAFT and quotation.status != quotation.CONVERTED:
+            messages.info(request, f'عرض السعر متفتح بالفعل كمسودة {open_draft.invoice_number}.')
+            return redirect('invoicing:office_sale_edit', open_draft.pk)
+        try:
+            check_quotation_open(quotation)
+        except ValidationError as e:
+            messages.error(request, _error_text(e))
+            if open_draft is not None:
+                return redirect('invoicing:invoice_detail', open_draft.pk)
+            return redirect('invoicing:quotation_detail', quotation.pk)
+        return _form(request, initial=_quotation_state(quotation, request.user))
     return _form(request)
 
 

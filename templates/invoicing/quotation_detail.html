@@ -50,6 +50,11 @@
                 </button>
             </form>
 
+            {% if perms.invoicing.add_office_sale and quotation.status != 'CANCELLED' %}
+            <a href="{% url 'invoicing:office_sale_create' %}?quotation={{ quotation.id }}" class="btn-ghost" style="padding: 0.6rem 1.2rem; border-radius: 8px; color: #00e5ff; border: 1px solid rgba(0,229,255,0.4); text-decoration: none; font-weight: bold;" title="يفتح شاشة فاتورة المكتب متعبّية من العرض: كاش أو آجل، تعديل، بونص">
+                🧾 فتح كفاتورة بيع
+            </a>
+            {% endif %}
             <a href="{% url 'invoicing:quotation_edit' quotation.id %}" class="btn-ghost" style="padding: 0.6rem 1.2rem; border-radius: 8px; color: #fbbf24; border: 1px solid rgba(251, 191, 36, 0.3); text-decoration: none;">
                 <i class="fas fa-edit"></i> تعديل
             </a>

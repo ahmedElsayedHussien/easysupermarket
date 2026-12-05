@@ -867,6 +867,13 @@ def _filter_invoices(request, base_types):
     if end_date:
         invoices = invoices.filter(date__lte=end_date)
         
+    # 5b. Source (POS / office / rep app / rep shortage)
+    source_filter = request.GET.get('source', '').strip()
+    if source_filter in dict(Invoice.SOURCE_CHOICES):
+        invoices = invoices.filter(source=source_filter)
+    else:
+        source_filter = ''
+
     # 6. Branch
     branch_id = request.GET.get('branch_id', '').strip()
     if branch_id and branch_id != 'ALL':
@@ -900,6 +907,8 @@ def _filter_invoices(request, base_types):
         'selected_start_date': start_date,
         'selected_end_date': end_date,
         'selected_branch_id': branch_id,
+        'selected_source': source_filter,
+        'source_choices': [c for c in Invoice.SOURCE_CHOICES if c[0] != Invoice.SOURCE_UNKNOWN],
         'per_page': per_page,
         'query_string': query_string,
         'branches': allowed_branches(request),
