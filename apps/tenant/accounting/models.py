@@ -7,6 +7,7 @@ Rules enforced:
   - A JournalItem may not have both debit > 0 AND credit > 0 simultaneously.
   - Accounts use MPTT for nested tree structure (Assets → Current Assets → Cash).
 """
+from django.utils import timezone
 from django.db import models, transaction
 from django.contrib.auth.models import User
 from django.contrib.contenttypes.fields import GenericForeignKey
@@ -408,7 +409,7 @@ class JournalEntry(models.Model):
     def _save_core(self, *args, **kwargs):
         self._check_period_lock(kwargs.get('update_fields'))
         if not self.reference:
-            year = self.date.year if self.date else datetime.date.today().year
+            year = self.date.year if self.date else timezone.localdate().year
             prefix = f"JE-MANUAL-{year}-"
             with transaction.atomic():
                 self.reference = _next_doc_number('journal_entry', JournalEntry, 'reference', prefix)
@@ -845,7 +846,7 @@ def book_opening_balance(instance, ref_prefix=None):
             return entry
 
         opening_equity_acc = _get_system_account('3999')
-        entry_date = getattr(instance, 'opening_balance_date', None) or datetime.date.today()
+        entry_date = getattr(instance, 'opening_balance_date', None) or timezone.localdate()
         if entry is None:
             entry = JournalEntry.objects.create(
                 date=entry_date,
@@ -929,7 +930,7 @@ class Expense(models.Model):
         self.total_amount = self.amount + self.vat_amount - self.withholding_tax_amount
 
         if not self.expense_number:
-            year = datetime.date.today().year
+            year = timezone.localdate().year
             with transaction.atomic():
                 self.expense_number = _next_doc_number('expense', Expense, 'expense_number', f"EXP-{year}-")
                 super().save(*args, **kwargs)
@@ -1174,7 +1175,7 @@ class Voucher(models.Model):
 
         if not self.voucher_number:
             prefix = 'REC' if self.voucher_type == self.RECEIPT else 'PAY'
-            year = datetime.date.today().year
+            year = timezone.localdate().year
             with transaction.atomic():
                 self.voucher_number = _next_doc_number('voucher', Voucher, 'voucher_number', f"{prefix}-{year}-")
                 super().save(*args, **kwargs)
@@ -1660,7 +1661,7 @@ class EServiceTransaction(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.transaction_number:
-            year = datetime.date.today().year
+            year = timezone.localdate().year
             with transaction.atomic():
                 self.transaction_number = _next_doc_number(
                     'eservice', EServiceTransaction, 'transaction_number', f'ESVC-{year}-'
@@ -2125,7 +2126,7 @@ class InternalTransfer(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.transfer_number:
-            year = datetime.date.today().year
+            year = timezone.localdate().year
             with transaction.atomic():
                 self.transfer_number = _next_doc_number(
                     'internal_transfer', InternalTransfer, 'transfer_number', f"TRF-{year}-"
@@ -2209,7 +2210,7 @@ class InternalTransfer(models.Model):
     def _post_entry(self, reference, description, lines, date=None):
         """lines: [(account, debit, credit)] -> a POSTED balanced journal entry (accounting.posting)."""
         from apps.tenant.accounting.posting import post_entry
-        return post_entry(date=date or datetime.date.today(), reference=reference, description=description,
+        return post_entry(date=date or timezone.localdate(), reference=reference, description=description,
                           lines=[(a, d, c, description) for a, d, c in lines], source=self)
 
     def receive_transfer(self, user=None, received_amount=None, note=''):
@@ -2715,7 +2716,7 @@ class Cheque(models.Model):
             if not dest_acc:
                 raise ValidationError("يجب تحديد البنك أو الخزينة المراد تحصيل وإيداع الشيك بها.")
 
-            clr_date = clearance_date or datetime.date.today()
+            clr_date = clearance_date or timezone.localdate()
             notes_rec_acc = self.get_notes_receivable_account()
             fee = Decimal(str(bank_fee or 0))
             net_amount = self.amount - fee
@@ -2772,7 +2773,7 @@ class Cheque(models.Model):
             if self.status not in (ChequeStatus.UNDER_COLLECTION, ChequeStatus.IN_PORTFOLIO):
                 raise ValidationError("لا يمكن إثبات ارتداد الشيك إلا وهو في حالة تحت التحصيل.")
 
-            bnc_date = bounce_date or datetime.date.today()
+            bnc_date = bounce_date or timezone.localdate()
             partner_acc = self.get_partner_account()
             notes_rec_acc = self.get_notes_receivable_account()
 
@@ -2867,7 +2868,7 @@ class Cheque(models.Model):
             if not self.bank_account:
                 raise ValidationError("لم يتم تحديد حساب بنك الشركة المسحوب منه.")
 
-            clr_date = clearance_date or datetime.date.today()
+            clr_date = clearance_date or timezone.localdate()
             notes_pay_acc = self.get_notes_payable_account()
             bank_acc = self.bank_account.ensure_account()
 
@@ -2918,7 +2919,7 @@ class Cheque(models.Model):
             ref = self._stage_reference('CNCPAY', legacy_ref=f"CHK-CNC-PAY-{self.cheque_number}", linked_entry_id=None)
 
             entry = JournalEntry.objects.create(
-                date=datetime.date.today(),
+                date=timezone.localdate(),
                 reference=ref,
                 description=f"إلغاء شيك دفع رقم {self.cheque_number} للمورد {self.partner.name} - السبب: {cancel_reason}",
                 status=JournalEntry.POSTED
@@ -3338,7 +3339,7 @@ class Loan(models.Model):
             _paid_interest=Coalesce(Sum('installments__interest_amount', filter=paid), Value(Decimal('0')),
                                     output_field=money_field),
             _overdue_count=Count('installments', filter=Q(installments__is_paid=False,
-                                                          installments__due_date__lt=datetime.date.today())),
+                                                          installments__due_date__lt=timezone.localdate())),
         )
 
     @property
@@ -3389,7 +3390,7 @@ class Loan(models.Model):
             return self._overdue_count
         if not self.pk:
             return 0
-        return self.installments.filter(is_paid=False, due_date__lt=datetime.date.today()).count()
+        return self.installments.filter(is_paid=False, due_date__lt=timezone.localdate()).count()
 
     @property
     def next_pending_installment(self):
@@ -3486,7 +3487,7 @@ class LoanInstallment(models.Model):
 
     @property
     def is_overdue(self):
-        return not self.is_paid and self.due_date < datetime.date.today()
+        return not self.is_paid and self.due_date < timezone.localdate()
 
 
 
@@ -3535,7 +3536,7 @@ class Custody(models.Model):
     def save(self, *args, **kwargs):
         if not self.number:
             from apps.tenant.core.sequences import max_numeric_suffix, next_sequence
-            prefix = f'CUS-{(self.date or datetime.date.today()).year}-'
+            prefix = f'CUS-{(self.date or timezone.localdate()).year}-'
             with transaction.atomic():
                 n = next_sequence(f'custody:{prefix}', seed=lambda: max_numeric_suffix(Custody.objects.all(), 'number', prefix))
                 self.number = f'{prefix}{n:05d}'

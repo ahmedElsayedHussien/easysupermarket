@@ -1,3 +1,4 @@
+from django.utils import timezone
 from django import forms
 from django.forms import inlineformset_factory
 from django.db.models import Q, F
@@ -278,7 +279,7 @@ class OpeningBalanceDateMixin:
         if not self.instance.pk and (data.get('opening_balance') or 0) > 0:
             import datetime
             from apps.tenant.core.settings_helpers import is_date_locked, lock_error_message
-            day = data.get('opening_balance_date') or datetime.date.today()
+            day = data.get('opening_balance_date') or timezone.localdate()
             if is_date_locked(day):
                 self.add_error('opening_balance_date', lock_error_message(day))
         return data
@@ -858,7 +859,7 @@ class ReceivableChequeForm(BaseGlassForm):
         self.fields['treasury'].queryset = Treasury.objects.all()
         self.fields['treasury'].label = 'الخزينة / الحافظة لحفظ الشيك'
         if not self.initial.get('received_date'):
-            self.initial['received_date'] = datetime.date.today()
+            self.initial['received_date'] = timezone.localdate()
 
     def clean_amount(self):
         amount = self.cleaned_data.get('amount')
@@ -892,7 +893,7 @@ class PayableChequeForm(BaseGlassForm):
         self.fields['received_date'].label = 'تاريخ التحرير'
         self.fields['due_date'].label = 'تاريخ الاستحقاق'
         if not self.initial.get('received_date'):
-            self.initial['received_date'] = datetime.date.today()
+            self.initial['received_date'] = timezone.localdate()
 
     def clean_amount(self):
         amount = self.cleaned_data.get('amount')
@@ -1163,14 +1164,14 @@ class FixedAssetDepreciationRunForm(forms.Form):
     year = forms.IntegerField(
         label='السنة المالية',
         required=False,
-        initial=datetime.date.today().year,
+        initial=timezone.localdate().year,
         widget=forms.NumberInput(attrs={'class': 'form-control bg-dark text-white border-secondary'})
     )
     month = forms.ChoiceField(
         label='الشهر',
         required=False,
         choices=[(str(i), f"شهر {i:02d}") for i in range(1, 13)],
-        initial=datetime.date.today().month,
+        initial=timezone.localdate().month,
         widget=forms.Select(attrs={'class': 'form-select bg-dark text-white border-secondary'})
     )
     run_date = forms.DateField(
@@ -1189,7 +1190,7 @@ class FixedAssetDepreciationRunForm(forms.Form):
 
     def clean(self):
         cleaned_data = super().clean()
-        today = datetime.date.today()
+        today = timezone.localdate()
         if not cleaned_data.get('year'):
             cleaned_data['year'] = today.year
         if not cleaned_data.get('month'):
@@ -1269,7 +1270,7 @@ class LoanForm(BaseGlassForm):
                 pass
             
             # Default dates
-            today = datetime.date.today()
+            today = timezone.localdate()
             self.fields['start_date'].initial = today
             # First installment due next month
             y = today.year

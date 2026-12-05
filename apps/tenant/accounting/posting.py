@@ -9,6 +9,7 @@ JournalEntry.post() — the single gate that checks balance > 0, leaf & active a
 period, and records who / when. A reference already used gets a suffix (the document's number stays
 readable). ``source`` links the entry to its document (generic FK).
 """
+from django.utils import timezone
 import datetime
 from decimal import Decimal
 
@@ -33,7 +34,7 @@ def post_entry(*, date=None, reference, description, lines, user=None, source=No
             continue                                     # zero lines are dropped
         rows.append((account, debit, credit, desc[:500]))
     entry = JournalEntry.objects.create(
-        date=date or datetime.date.today(), reference=unique_reference(reference), description=description,
+        date=date or timezone.localdate(), reference=unique_reference(reference), description=description,
         status=JournalEntry.DRAFT, created_by=user if getattr(user, 'pk', None) else None,
         content_type=ContentType.objects.get_for_model(source) if source is not None else None,
         object_id=source.pk if source is not None else None,

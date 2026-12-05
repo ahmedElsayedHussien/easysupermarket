@@ -6,6 +6,7 @@ branch (header branch for admins — any warehouse when the header is on "all
 branches"; own branch for users). The destination may be any active warehouse,
 including another branch's (inter-branch transfer).
 """
+from django.utils import timezone
 import datetime
 from collections import OrderedDict
 from decimal import Decimal, InvalidOperation
@@ -139,7 +140,7 @@ def stock_transfer_create(request):
             try:
                 doc = post_transfer(from_wh, to_wh, list(merged.values()), user=request.user,
                                     notes=(request.POST.get('notes') or '').strip(),
-                                    date=parse_date(request.POST.get('date') or '') or datetime.date.today())
+                                    date=parse_date(request.POST.get('date') or '') or timezone.localdate())
             except ValueError as e:
                 raise _TransferAbort(str(e))
             messages.success(request, f'تم تنفيذ التحويل {doc.number}: {len(merged)} صنف من {from_wh.name} إلى {to_wh.name}.')

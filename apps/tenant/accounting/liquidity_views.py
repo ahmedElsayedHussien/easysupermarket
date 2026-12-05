@@ -20,6 +20,7 @@ users. Banks and e-wallets are company-wide (no branch).
     recharge (outflow), the full principal for a recharge on credit (inflow,
     the agent is owed). Positive nets count as inflow, negative as outflow.
 """
+from django.utils import timezone
 import datetime
 from decimal import Decimal
 
@@ -128,7 +129,7 @@ def liquidity_dashboard(request):
         r['bar_pct'] = float(r['balance'] / max_balance * 100) if max_balance > 0 and r['balance'] > 0 else 0
 
     # --- 30-day cash in / out (excluding transfers between our own accounts; see module doc) ---
-    today = datetime.date.today()
+    today = timezone.localdate()
     start = today - datetime.timedelta(days=FLOW_DAYS - 1)
     period_items = posted_items.filter(entry__date__gte=start, entry__date__lte=today)
     external = period_items.exclude(_internal_transfer_entry_filter()).exclude(_eservice_entry_filter())

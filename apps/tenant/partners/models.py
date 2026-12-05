@@ -4,6 +4,7 @@ Partners models: Partner (Customer/Supplier) and Payment.
 Partner is a unified model for both customers and suppliers.
 Payment tracks cash/card/bank transactions and links to the journal.
 """
+from django.utils import timezone
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.db.models import Sum
@@ -336,7 +337,7 @@ def _generate_payment_reference(year=None):
     Must be called inside the transaction that saves the Payment (see Payment.save).
     """
     from apps.tenant.core.sequences import next_sequence, max_numeric_suffix
-    year = year or datetime.date.today().year
+    year = year or timezone.localdate().year
     prefix = f'PAY-{year}-'
     num = next_sequence(f'partner_payment:{prefix}', seed=lambda: max_numeric_suffix(Payment.objects.all(), 'reference', prefix))
     return f'{prefix}{num:05d}'
@@ -438,7 +439,7 @@ class Payment(models.Model):
         if not self.reference:
             from django.db import transaction
             with transaction.atomic():
-                self.reference = _generate_payment_reference((self.date or datetime.date.today()).year)
+                self.reference = _generate_payment_reference((self.date or timezone.localdate()).year)
                 super().save(*args, **kwargs)
             return
         super().save(*args, **kwargs)

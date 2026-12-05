@@ -68,7 +68,7 @@ def shortage_report(request):
     import datetime
     from django.utils.dateparse import parse_date
     from . import rep_shortage as rs
-    today = datetime.date.today()
+    today = timezone.localdate()
     date_from = parse_date(request.GET.get('from') or '') or today.replace(day=1)
     date_to = parse_date(request.GET.get('to') or '') or today
     reps = filter_by_branch(SalesRep.objects.all(), request, 'employee__branch')

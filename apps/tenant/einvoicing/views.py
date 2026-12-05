@@ -1,3 +1,4 @@
+from django.utils import timezone
 from django.urls import reverse_lazy
 from django.views.generic import UpdateView, ListView
 from django.shortcuts import redirect, get_object_or_404
@@ -112,7 +113,7 @@ class EInvoiceHistoryListView(CustomPermissionRequiredMixin, ListView):
     def get_context_data(self, **kwargs):
         import datetime
         context = super().get_context_data(**kwargs)
-        context['sync_to'] = datetime.date.today()
+        context['sync_to'] = timezone.localdate()
         context['sync_from'] = context['sync_to'] - datetime.timedelta(days=6)
         return context
 
@@ -271,7 +272,7 @@ def sync_eta_documents(request):
         import datetime
         from django.utils.dateparse import parse_date
         from .services import sync_with_eta
-        today = datetime.date.today()
+        today = timezone.localdate()
         date_from = parse_date(request.POST.get('date_from') or '') or today - datetime.timedelta(days=6)
         date_to = parse_date(request.POST.get('date_to') or '') or today
         try:
@@ -292,7 +293,7 @@ def sync_eta_documents(request):
 def _received_period(params):
     import datetime
     from django.utils.dateparse import parse_date
-    today = datetime.date.today()
+    today = timezone.localdate()
     date_from = parse_date(params.get('date_from') or '') or today - datetime.timedelta(days=6)
     date_to = parse_date(params.get('date_to') or '') or today
     return date_from, date_to

@@ -2,6 +2,7 @@
 Posting a multi-item stock transfer (one StockTransfer document, FIFO cost per line, all lines or none).
 Used by the stock-transfer screen and by van loading / unloading (invoicing.van_services).
 """
+from django.utils import timezone
 import datetime
 from decimal import Decimal
 
@@ -22,7 +23,7 @@ def post_transfer(from_wh, to_wh, items, user=None, notes='', date=None, skip_ex
     if not items:
         raise ValueError('مفيش كميات تتحوّل.')
     with transaction.atomic():
-        doc = StockTransfer.objects.create(date=date or datetime.date.today(), from_warehouse=from_wh,
+        doc = StockTransfer.objects.create(date=date or timezone.localdate(), from_warehouse=from_wh,
                                            to_warehouse=to_wh, notes=notes or '', created_by=user)
         total = Decimal('0')
         for item in items:

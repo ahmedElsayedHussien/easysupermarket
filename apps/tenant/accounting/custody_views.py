@@ -1,4 +1,5 @@
 """العهد النقدية: القائمة والصرف، والتسوية / الإلغاء (custody_services)."""
+from django.utils import timezone
 from decimal import Decimal, InvalidOperation
 
 from django.contrib import messages
@@ -136,7 +137,7 @@ def tax_settlement_view(request):
         except (ValueError, InvalidOperation):
             messages.error(request, 'بيانات غير صالحة.')
         return redirect('accounting:tax_settlement')
-    today = datetime.date.today()
+    today = timezone.localdate()
     last_month_end = today.replace(day=1) - datetime.timedelta(days=1)
     return render(request, 'accounting/tax_settlement.html', {
         'title': 'التسوية الضريبية', 'pos': tax.position(today), 'last_month_end': last_month_end,

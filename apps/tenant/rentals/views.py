@@ -1,3 +1,4 @@
+from django.utils import timezone
 from django.shortcuts import render, redirect, get_object_or_404
 from django.http import HttpResponse
 from django.urls import reverse_lazy
@@ -172,7 +173,7 @@ class EquipmentUtilizationReportView(CustomPermissionRequiredMixin, View):
     permission_required = 'rentals.view_equipment'
     def get(self, request):
         import datetime
-        today = datetime.date.today()
+        today = timezone.localdate()
         equipments = Equipment.objects.prefetch_related('rentals').all()
         
         report_data = []
@@ -208,7 +209,7 @@ class OverdueRentalsReportView(CustomPermissionRequiredMixin, View):
     permission_required = 'rentals.view_rental'
     def get(self, request):
         import datetime
-        today = datetime.date.today()
+        today = timezone.localdate()
         
         overdue_rentals = Rental.objects.filter(
             status=Rental.STATUS_ACTIVE,
@@ -236,7 +237,7 @@ class DetailedRentalsReportView(CustomPermissionRequiredMixin, View):
 
     def get(self, request):
         import datetime
-        today = datetime.date.today()
+        today = timezone.localdate()
         
         start_date_str = request.GET.get('start_date', '').strip()
         end_date_str = request.GET.get('end_date', '').strip()
@@ -341,7 +342,7 @@ def export_detailed_rentals_excel(request):
     from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
     from openpyxl.utils import get_column_letter
 
-    today = datetime.date.today()
+    today = timezone.localdate()
     start_date_str = request.GET.get('start_date', '').strip()
     end_date_str = request.GET.get('end_date', '').strip()
     equipment_id = request.GET.get('equipment_id', '').strip()

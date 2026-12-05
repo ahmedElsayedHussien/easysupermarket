@@ -1,3 +1,4 @@
+from django.utils import timezone
 from django.shortcuts import render, redirect
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
@@ -147,7 +148,7 @@ def valuation_report(request):
 @custom_permission_required('inventory.view_inventorybatch', redirect_url='core:main_screen')
 def expiry_report(request):
     import datetime
-    today = datetime.date.today()
+    today = timezone.localdate()
     from apps.tenant.core.settings_helpers import setting
     warning_days = int(setting('expiry_warning_days', 30) or 30)
     warning_date = today + datetime.timedelta(days=warning_days)
@@ -783,7 +784,7 @@ def product_bulk_import(request):
                                             warehouse=row_wh,
                                             quantity=quantity,
                                             unit_cost=unit_cost_used,
-                                            batch_number=f'رصيد {datetime.date.today().strftime("%Y%m%d")}',
+                                            batch_number=f'رصيد {timezone.localdate().strftime("%Y%m%d")}',
                                             reference='رصيد افتتاحي (استيراد إكسيل)',
                                             movement_type='OPENING_BALANCE'
                                         )
@@ -812,7 +813,7 @@ def product_bulk_import(request):
                                             warehouse=row_wh,
                                             quantity=quantity,
                                             unit_cost=unit_cost_used,
-                                            batch_number=f'رصيد {datetime.date.today().strftime("%Y%m%d")}',
+                                            batch_number=f'رصيد {timezone.localdate().strftime("%Y%m%d")}',
                                             reference='رصيد افتتاحي (استيراد إكسيل)',
                                             movement_type='OPENING_BALANCE'
                                         )
@@ -843,7 +844,7 @@ def product_bulk_import(request):
                                             warehouse=row_wh,
                                             quantity=quantity,
                                             unit_cost=cost_price,
-                                            batch_number=f'رصيد {datetime.date.today().strftime("%Y%m%d")}',
+                                            batch_number=f'رصيد {timezone.localdate().strftime("%Y%m%d")}',
                                             reference='رصيد افتتاحي (استيراد إكسيل)',
                                             movement_type='OPENING_BALANCE'
                                         )
@@ -873,7 +874,7 @@ def product_bulk_import(request):
                 inv_acc = _get_system_account('1140')
                 opening_acc = _get_system_account('3999')
                 je = JournalEntry.objects.create(
-                    date=datetime.date.today(),
+                    date=timezone.localdate(),
                     reference=f'OPN-EXCEL-{int(datetime.datetime.now().timestamp())}',
                     description=f'رصيد افتتاحي بضاعة - استيراد إكسيل ({created_count + updated_count} صنف)',
                     status=JournalEntry.DRAFT,
@@ -1587,7 +1588,7 @@ def stocktake_create(request):
     if request.method == 'POST':
         warehouse_id = request.POST.get('warehouse')
         reason = request.POST.get('reason') or 'جرد فعلي وتسوية أرصدة المخزون'
-        date_str = request.POST.get('date') or datetime.date.today().isoformat()
+        date_str = request.POST.get('date') or timezone.localdate().isoformat()
         action = request.POST.get('action', 'save_and_confirm')
 
         try:

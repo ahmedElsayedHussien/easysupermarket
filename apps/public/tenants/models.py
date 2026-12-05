@@ -2,6 +2,7 @@
 Tenant and Domain models for django-tenants multi-tenancy.
 Each Tenant gets its own PostgreSQL schema.
 """
+from django.utils import timezone
 from django_tenants.models import TenantMixin, DomainMixin
 from django.db import models
 
@@ -42,7 +43,7 @@ class Tenant(TenantMixin):
         import datetime
         if self.on_trial:
             return True
-        if self.paid_until and self.paid_until >= datetime.date.today():
+        if self.paid_until and self.paid_until >= timezone.localdate():
             return True
         return False
 

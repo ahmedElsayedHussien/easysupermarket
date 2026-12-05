@@ -4,6 +4,7 @@
 Re-opening is allowed for the latest closed year only (the closing entry is reversed on the
 same date and the previous lock date is restored).
 """
+from django.utils import timezone
 import datetime
 from decimal import Decimal
 
@@ -44,7 +45,7 @@ def years_overview():
                        .annotate(y=ExtractYear('entry__date')).values_list('y', flat=True)), reverse=True)
     closes = {c.year: c for c in FiscalYearClose.objects.select_related('closing_entry', 'closed_by')}
     latest_closed = max(closes) if closes else None
-    today = datetime.date.today()
+    today = timezone.localdate()
     rows = []
     for y in years:
         row = year_summary(y)
@@ -59,7 +60,7 @@ def close_year(year, user=None):
     from apps.tenant.core.models import SystemSetting
     from apps.tenant.services.journal_service import _get_system_account, unique_reference
     end = datetime.date(year, 12, 31)
-    if end >= datetime.date.today():
+    if end >= timezone.localdate():
         raise ValidationError('ينفع تقفل السنة بعد ما تخلص بس.')
     if FiscalYearClose.objects.filter(year=year).exists():
         raise ValidationError(f'سنة {year} مقفولة بالفعل.')

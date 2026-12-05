@@ -7,6 +7,7 @@ Critical design decisions:
   - InventoryBatch tracks per-batch cost for accurate COGS calculation.
   - StockMovement provides a complete audit trail of every stock change.
 """
+from django.utils import timezone
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 from django.core.exceptions import ValidationError
@@ -545,14 +546,14 @@ class InventoryBatch(models.Model):
         """Returns True if the batch has passed its expiry date."""
         if self.expiry_date is None:
             return False
-        return self.expiry_date < datetime.date.today()
+        return self.expiry_date < timezone.localdate()
 
     @property
     def days_until_expiry(self):
         """Returns days until expiry (negative if already expired)."""
         if self.expiry_date is None:
             return None
-        return (self.expiry_date - datetime.date.today()).days
+        return (self.expiry_date - timezone.localdate()).days
 
     @property
     def total_value(self):
@@ -866,7 +867,7 @@ class StockTransfer(models.Model):
         if not self.number:
             from django.db import transaction
             from apps.tenant.core.sequences import max_numeric_suffix, next_sequence
-            prefix = f'STK-{(self.date or datetime.date.today()).year}-'
+            prefix = f'STK-{(self.date or timezone.localdate()).year}-'
             with transaction.atomic():
                 n = next_sequence(f'stock_transfer:{prefix}',
                                   seed=lambda: max_numeric_suffix(StockTransfer.objects.all(), 'number', prefix))

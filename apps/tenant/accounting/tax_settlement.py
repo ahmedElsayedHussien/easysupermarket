@@ -2,6 +2,7 @@
 التسوية الضريبية: إقفال ضريبة القيمة المضافة لفترة، وسداد المستحق، وسداد ضريبة الخصم والإضافة.
 Balances are read from the ledger up to the chosen date (database aggregates).
 """
+from django.utils import timezone
 import datetime
 from decimal import Decimal
 
@@ -30,7 +31,7 @@ def _balance(code, as_of, credit_side=True):
 
 
 def position(as_of=None):
-    as_of = as_of or datetime.date.today()
+    as_of = as_of or timezone.localdate()
     out_vat, _ = _balance(OUTPUT_VAT, as_of)
     in_vat, _ = _balance(INPUT_VAT, as_of, credit_side=False)
     payable, _ = _balance(VAT_PAYABLE, as_of)
@@ -116,7 +117,7 @@ def pay(kind, amount, treasury, bank, user=None, date=None):
     """Pay the VAT payable (2135) or the withholding tax collected from suppliers (2120)."""
     from apps.tenant.hr.payroll_payments import _source_account
     from apps.tenant.services.journal_service import _get_system_account
-    date = date or datetime.date.today()
+    date = date or timezone.localdate()
     code = VAT_PAYABLE if kind == TaxSettlement.VAT_PAY else WHT_PAYABLE
     amount = money(Decimal(amount or 0))
     with transaction.atomic():

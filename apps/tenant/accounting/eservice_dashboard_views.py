@@ -11,6 +11,7 @@ their own branch (admins: header branch / "all branches"; users: own branch).
 Also home of ``eservice_cash_effect_expression()`` - the SQL twin of
 ``EServiceTransaction.cash_effect`` used by shift reconciliation.
 """
+from django.utils import timezone
 import datetime
 from decimal import Decimal
 
@@ -99,7 +100,7 @@ def eservice_dashboard(request):
     from apps.tenant.services.journal_service import batch_get_account_balances
 
     T = EServiceTransaction
-    today = datetime.date.today()
+    today = timezone.localdate()
     month_start = today.replace(day=1)
     chart_start = today - datetime.timedelta(days=CHART_DAYS - 1)
 

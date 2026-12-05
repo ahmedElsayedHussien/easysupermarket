@@ -11,6 +11,7 @@ For a partner and a kind (SALE = what customers owe us, PURCHASE = what we owe s
 
 Everything is computed with a few grouped queries for any number of partners.
 """
+from django.utils import timezone
 import datetime
 from decimal import Decimal
 
@@ -48,7 +49,7 @@ def open_invoices(partners, kind, as_of=None, exclude_voucher_id=None, add_back=
     partners = list(partners)
     if not partners:
         return {}
-    today = as_of or datetime.date.today()
+    today = as_of or timezone.localdate()
     returned = Invoice.objects.filter(parent_invoice=OuterRef('pk'), status=Invoice.POSTED, invoice_type=RETURN_OF[kind])
     if as_of is not None:
         returned = returned.filter(date__lte=as_of)

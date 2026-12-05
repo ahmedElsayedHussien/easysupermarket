@@ -10,6 +10,7 @@ balance check), period-lock status, recent journal entries, every action.
 Ledger figures (P&L) are company-wide — journal lines have no branch. Drafts
 follow the usual branch rule (accounting.views scope_* helpers).
 """
+from django.utils import timezone
 import datetime
 from decimal import Decimal
 
@@ -76,7 +77,7 @@ def accounting_dashboard(request):
                          FixedAsset, InternalTransfer, JournalEntry, JournalItem, LoanInstallment, Voucher)
     from .views import scope_expenses, scope_transfers, scope_vouchers
 
-    today = datetime.date.today()
+    today = timezone.localdate()
     month_start = today.replace(day=1)
     soon = today + datetime.timedelta(days=DUE_SOON_DAYS)
     posted_items = JournalItem.objects.filter(entry__status=JournalEntry.POSTED)

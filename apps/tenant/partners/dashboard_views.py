@@ -11,6 +11,7 @@ Partners are company-wide (not branch-bound), so this page is not branch-scoped.
 Balances use the same rule as statements (partners.services.batch_get_partners_balances):
 final_balance > 0 -> the partner owes us; < 0 -> we owe the partner.
 """
+from django.utils import timezone
 import datetime
 from decimal import Decimal
 
@@ -83,7 +84,7 @@ def partners_dashboard(request):
     from apps.tenant.invoicing.models import Invoice
     from .services import batch_get_partners_balances
 
-    today = datetime.date.today()
+    today = timezone.localdate()
     dormant_days = int(setting('dormant_debt_days', 60) or 60)
     warn_pct = float(setting('credit_limit_warning_percent', 80) or 80)
     partners_qs = Partner.objects.filter(is_active=True).select_related('sector')

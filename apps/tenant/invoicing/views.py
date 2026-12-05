@@ -2001,7 +2001,7 @@ def process_invoice_return(request, invoice_id):
                 pos_machine=original_invoice.pos_machine,
                 branch=original_invoice.branch,
                 warehouse=original_invoice.warehouse,
-                date=datetime.date.today(),
+                date=timezone.localdate(),
                 payment_type=payment_type,
                 status=Invoice.DRAFT,
                 cashier=request.user,
@@ -2116,7 +2116,7 @@ def shift_report(request):
     from django.db.models.functions import Coalesce
     from decimal import Decimal
 
-    today = datetime.date.today()
+    today = timezone.localdate()
     invoices = Invoice.objects.filter(date=today, status='POSTED', cashier=request.user)
     agg = invoices.aggregate(
         total_cash=Coalesce(Sum('total_amount', filter=Q(payment_type='CASH')), Decimal('0.00')),

@@ -2,12 +2,13 @@
 فحص ساعة الجهاز عند التشغيل.
 
 The application works in Cairo time (settings.TIME_ZONE, tzdata — DST included, +3 in summer since 2023).
-Anything that still reads the machine's own clock (datetime.date.today(), field defaults, the OS scheduler)
+Anything that still reads the machine's own clock (the datetime module's own «today», field defaults, the OS scheduler)
 goes wrong when the machine is not on Cairo time: a server left on UTC, or a Windows box on «Cairo» with
 daylight saving turned off (one hour off all summer). This compares the machine's local clock with the
 correct Cairo time and only LOGS a warning — it never stops anything and never touches the database
 (AppConfig.ready() runs for every manage.py command, migrations and tests included).
 """
+from django.utils import timezone
 import datetime
 import logging
 

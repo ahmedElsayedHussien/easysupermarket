@@ -8,6 +8,7 @@ Lifecycle:
   DRAFT → confirm_invoice() → POSTED (triggers FIFO + accounting)
   DRAFT → CANCELLED (no financial effects)
 """
+from django.utils import timezone
 from django.db import models
 from apps.tenant.core.money import MoneyField, line_amounts
 from django.contrib.auth.models import User
@@ -39,7 +40,7 @@ def _generate_invoice_number(invoice_type: str, year: int = None) -> str:
         'RETURN_PURCHASE': 'RPUR',
     }
     prefix = prefix_map.get(invoice_type, 'INV')
-    year = year or datetime.date.today().year
+    year = year or timezone.localdate().year
     full_prefix = f'{prefix}-{year}-'
     num = next_sequence(
         f'INVOICE:{full_prefix}',
@@ -387,7 +388,7 @@ class Invoice(models.Model):
             # row lock is held until the invoice is committed.
             with transaction.atomic():
                 self.invoice_number = _generate_invoice_number(
-                    self.invoice_type, (self.date or datetime.date.today()).year)
+                    self.invoice_type, (self.date or timezone.localdate()).year)
                 super().save(*args, **kwargs)
             return
         super().save(*args, **kwargs)
@@ -713,7 +714,7 @@ def _generate_quotation_number() -> str:
     """
     from apps.tenant.core.sequences import next_sequence, max_numeric_suffix
 
-    year = datetime.date.today().year
+    year = timezone.localdate().year
     full_prefix = f'QUOTE-{year}-'
     num = next_sequence(
         f'QUOTATION:{full_prefix}',
@@ -957,7 +958,7 @@ class Quotation(models.Model):
                 partner=self.partner,
                 branch=self.branch,
                 warehouse=self.warehouse,
-                date=datetime.date.today(),
+                date=timezone.localdate(),
                 payment_type=Invoice.CREDIT,
                 status=Invoice.DRAFT,
                 cashier=user or self.created_by,
@@ -1133,7 +1134,7 @@ class PurchaseOrder(models.Model):
         if not self.number:
             from django.db import transaction
             from apps.tenant.core.sequences import max_numeric_suffix, next_sequence
-            prefix = f'PO-{(self.date or datetime.date.today()).year}-'
+            prefix = f'PO-{(self.date or timezone.localdate()).year}-'
             with transaction.atomic():
                 n = next_sequence(f'purchase_order:{prefix}',
                                   seed=lambda: max_numeric_suffix(PurchaseOrder.objects.all(), 'number', prefix))
@@ -1274,7 +1275,7 @@ def _numbered_save(obj, model, prefix_code, *args, **kwargs):
     if not obj.number:
         from django.db import transaction
         from apps.tenant.core.sequences import max_numeric_suffix, next_sequence
-        prefix = f'{prefix_code}-{(obj.date or datetime.date.today()).year}-'
+        prefix = f'{prefix_code}-{(obj.date or timezone.localdate()).year}-'
         with transaction.atomic():
             n = next_sequence(f'{model._meta.model_name}:{prefix}',
                               seed=lambda: max_numeric_suffix(model.objects.all(), 'number', prefix))

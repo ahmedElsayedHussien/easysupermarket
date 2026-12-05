@@ -14,6 +14,7 @@ available quantity is computed (the sum is done in Python over the locked rows),
 so two concurrent consumers can never both see the same stock.
 Every stock change creates an immutable StockMovement audit record.
 """
+from django.utils import timezone
 from django.db import transaction
 from decimal import Decimal
 from typing import List, Optional
@@ -178,7 +179,7 @@ def consume_fifo_batches(
     expired_qty = Decimal('0')
     if skip_expired:
         import datetime
-        today = datetime.date.today()
+        today = timezone.localdate()
         expired_qty = sum((b.quantity_remaining for b in batches if b.expiry_date and b.expiry_date < today),
                           Decimal('0'))
         batches = [b for b in batches if not (b.expiry_date and b.expiry_date < today)]
@@ -482,7 +483,7 @@ def transfer_stock(
     )
     if skip_expired:            # e.g. loading a sales rep's van: expired goods stay in the warehouse
         import datetime
-        today = datetime.date.today()
+        today = timezone.localdate()
         batches = [b for b in batches if not (b.expiry_date and b.expiry_date < today)]
     available = sum((b.quantity_remaining for b in batches), Decimal('0'))
     if available < quantity:

@@ -2,6 +2,7 @@
 العهد النقدية: صرف، تسوية بالمصروفات + مرتجع الخزينة، وتحويل الباقي لسلفة على المرتب.
 Account 1135 (ذمم الموظفين والعهد) holds the open custody until it is settled.
 """
+from django.utils import timezone
 import datetime
 from decimal import Decimal
 
@@ -57,7 +58,7 @@ def create_custody(employee, amount, treasury, purpose, date=None, user=None):
         if treasury_book_balance(treasury) < amount:
             raise ValidationError(f'رصيد الخزينة "{treasury}" مش مكفي لصرف {amount}.')
         custody = Custody.objects.create(employee=employee, amount=amount, treasury=treasury,
-                                         purpose=purpose.strip()[:255], date=date or datetime.date.today(),
+                                         purpose=purpose.strip()[:255], date=date or timezone.localdate(),
                                          created_by=user)
         treasury_acc = treasury.ensure_account()
         label = f'عهدة {custody.number} للموظف {_employee_name(employee)} - {custody.purpose}'
@@ -118,13 +119,13 @@ def settle_custody(custody, expenses, returned=ZERO, return_treasury=None, lefto
                                             for a, m, d in rows])
         if leftover > 0:
             from apps.tenant.hr.models import EmployeeLoan
-            today = datetime.date.today()
+            today = timezone.localdate()
             EmployeeLoan.objects.create(
                 employee=c.employee, source=EmployeeLoan.CUSTODY, amount=leftover, installments_count=1,
                 monthly_installment=leftover, start_year=today.year, start_month=today.month,
                 reason=f'باقي عهدة {c.number} لم يُسوَّ', created_by=user,
             )
-        c.status, c.settled_at = Custody.SETTLED, datetime.date.today()
+        c.status, c.settled_at = Custody.SETTLED, timezone.localdate()
         c.returned_amount, c.return_treasury = returned, money_treasury if (returned or extra) else None
         c.save(update_fields=['status', 'settled_at', 'returned_amount', 'return_treasury', 'settlement_entry'])
     return c

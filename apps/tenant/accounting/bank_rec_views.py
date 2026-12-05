@@ -1,4 +1,5 @@
 """التسوية البنكية (accounting.bank_reconciliation)."""
+from django.utils import timezone
 import datetime
 from decimal import Decimal, InvalidOperation
 
@@ -36,7 +37,7 @@ def bank_reconciliation_list(request):
         return redirect('accounting:bank_reconciliation_list')
     recs = BankReconciliation.objects.select_related('bank_account').order_by('-statement_date', '-id')[:100]
     return render(request, 'accounting/bank_reconciliation_list.html', {
-        'title': 'التسوية البنكية', 'banks': banks, 'recs': recs, 'today': datetime.date.today(),
+        'title': 'التسوية البنكية', 'banks': banks, 'recs': recs, 'today': timezone.localdate(),
         'can_add': request.user.has_perm('accounting.add_bankreconciliation'),
     })
 

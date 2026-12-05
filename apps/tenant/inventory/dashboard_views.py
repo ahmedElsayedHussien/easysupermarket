@@ -10,6 +10,7 @@ products, Excel import, opening balances, warehouses, categories, units).
 Branch rule (core.access): warehouses follow the header branch for admins
 ("all branches" = every warehouse) and the own branch for users.
 """
+from django.utils import timezone
 import datetime
 from decimal import Decimal
 
@@ -50,7 +51,7 @@ def inventory_dashboard(request):
         messages.error(request, 'عفواً، لا تملك صلاحية عرض لوحة المخزون.')
         return redirect('core:main_screen')
 
-    today = datetime.date.today()
+    today = timezone.localdate()
     stagnant_days = int(setting('stagnant_stock_days', 60) or 60)
     expiry_days = int(setting('expiry_warning_days', 30) or 30)
     expiry_tracking = bool(setting('enable_expiry_tracking', False))

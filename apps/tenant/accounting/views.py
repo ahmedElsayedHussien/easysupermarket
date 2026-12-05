@@ -2217,7 +2217,7 @@ class ChequeListView(CustomPermissionRequiredMixin, ListView):
             )
 
         import datetime
-        today = datetime.date.today()
+        today = timezone.localdate()
         if due_filter == 'today':
             qs = qs.filter(due_date=today)
         elif due_filter == 'week':
@@ -2235,7 +2235,7 @@ class ChequeListView(CustomPermissionRequiredMixin, ListView):
         context = super().get_context_data(**kwargs)
         from django.db.models import Sum, Count, Q
         import datetime
-        today = datetime.date.today()
+        today = timezone.localdate()
         week_later = today + datetime.timedelta(days=7)
 
         # Quick stats
@@ -2761,7 +2761,7 @@ class FixedAssetDepreciationRunView(CustomPermissionRequiredMixin, View):
     template_name = 'accounting/fixed_asset_depreciation_run.html'
 
     def get(self, request):
-        today = datetime.date.today()
+        today = timezone.localdate()
         year = int(request.GET.get('year', today.year))
         month = int(request.GET.get('month', today.month))
 
@@ -2830,8 +2830,8 @@ class FixedAssetDepreciationRunView(CustomPermissionRequiredMixin, View):
                 for err in errors:
                     error_details.append(f"{label}: {err}")
             messages.error(request, 'تعذر احتساب الإهلاك بسبب: ' + ' | '.join(error_details))
-            year = request.POST.get('year', datetime.date.today().year)
-            month = request.POST.get('month', datetime.date.today().month)
+            year = request.POST.get('year', timezone.localdate().year)
+            month = request.POST.get('month', timezone.localdate().month)
             return redirect(f"{reverse_lazy('accounting:fixed_asset_depreciation_run')}?year={year}&month={month}")
 
         year = form.cleaned_data['year']
