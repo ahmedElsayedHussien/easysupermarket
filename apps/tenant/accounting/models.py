@@ -2572,6 +2572,11 @@ class Cheque(models.Model):
         'JournalEntry', on_delete=models.SET_NULL, null=True, blank=True,
         related_name='cheque_endorse_entries', verbose_name='قيد التظهير'
     )
+    # «إعادة تقديم» a bounced cheque: the entry that put it back under collection (the same cheque, no new one)
+    entry_represent = models.ForeignKey(
+        'JournalEntry', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='cheque_represent_entries', verbose_name='قيد إعادة التقديم'
+    )
 
     attachment = models.ImageField(upload_to='cheques/', null=True, blank=True, verbose_name='صورة الشيك')
     notes = models.TextField(blank=True, verbose_name='ملاحظات')
@@ -2583,6 +2588,7 @@ class Cheque(models.Model):
         verbose_name = 'شيك'
         verbose_name_plural = 'الشيكات وأوراق القبض والدفع'
         ordering = ['-received_date', '-created_at']
+        permissions = [('revert_cheque', 'تصليح الشيك: تراجع عن آخر مرحلة، إلغاء شيك قبض، تحصيل قبل الاستحقاق')]
 
     def __str__(self):
         return f"{self.get_cheque_type_display()} #{self.cheque_number} - {self.amount} ج.م ({self.partner.name})"
@@ -2594,12 +2600,12 @@ class Cheque(models.Model):
             return
         locked = Cheque.objects.select_for_update(of=('self',)).get(pk=self.pk)
         for f in ('status', 'entry_receive_issue_id', 'entry_deposit_id', 'entry_clearance_id',
-                  'entry_bounce_id', 'entry_endorse_id'):
+                  'entry_bounce_id', 'entry_endorse_id', 'entry_represent_id'):
             setattr(self, f, getattr(locked, f))
 
     def _linked_entry_ids(self):
         return {eid for eid in (self.entry_receive_issue_id, self.entry_deposit_id, self.entry_clearance_id,
-                                self.entry_bounce_id, self.entry_endorse_id) if eid}
+                                self.entry_bounce_id, self.entry_endorse_id, self.entry_represent_id) if eid}
 
     def _stage_reference(self, stage, legacy_ref=None, linked_entry_id=None):
         """
@@ -2612,9 +2618,13 @@ class Cheque(models.Model):
         already = ValidationError('تم إثبات القيد المحاسبي لهذه المرحلة على هذا الشيك مسبقاً.')
         if linked_entry_id:
             raise already
-        ref = f"CHQ-{self.pk}-{stage}"
-        if JournalEntry.objects.filter(reference=ref).exists():
-            raise already
+        # the stage is not booked on the cheque now: an earlier entry under this reference was reversed (تراجع) or
+        # belongs to a cycle closed by a re-presentation — the next free reference, CHQ-<pk>-<STAGE>-2, -3…
+        ref = base = f"CHQ-{self.pk}-{stage}"
+        n = 1
+        while JournalEntry.objects.filter(reference=ref).exists():
+            n += 1
+            ref = f'{base}-{n}'
         if legacy_ref:
             legacy = JournalEntry.objects.filter(reference=legacy_ref).values_list('id', flat=True).first()
             if legacy and legacy in self._linked_entry_ids():
@@ -2662,24 +2672,65 @@ class Cheque(models.Model):
         return _get_system_account(PAYMENT_FEES_CODE)
 
     def get_partner_account(self):
-        """تحديد حساب الشريك المناسب (مدين للعملاء أو دائن للموردين أو الموحد)"""
+        """The partner's OWN account (receivable for a customer's cheque, payable for a supplier's) — never the
+        general 1130 / 2110 (a group account: the posting would fail with an unclear message)."""
         p = self.partner
         if self.cheque_type == ChequeType.RECEIVABLE:
-            if p.receivable_account:
-                return p.receivable_account
-            if p.account:
-                return p.account
-            # افتراضي ذمم مدينة
-            acc = Account.objects.filter(code='1130').first()
-            return acc
-        else: # PAYABLE
-            if p.payable_account:
-                return p.payable_account
-            if p.account:
-                return p.account
-            # افتراضي ذمم دائنة
-            acc = Account.objects.filter(code='2110').first()
-            return acc
+            acc = p.receivable_account or p.account
+        else:
+            acc = p.payable_account or p.account
+        if acc is None or acc.code in ('1130', '2110') or acc.children.exists():
+            raise ValidationError(f'الشريك «{p.name}» مالوش حساب خاص بيه — افتح شاشة الشريك واحفظها '
+                                  'علشان يتعمله حساب.')
+        return acc
+
+    # ── الشيك المتكرر ─────────────────────────────────────────────
+    def duplicate_of(self):
+        """Another cheque, not cancelled, of the same type and number on the same bank (the drawer's bank for a
+        received cheque, our bank account for an issued one) — or None."""
+        if not self.cheque_type or not self.cheque_number:
+            return None
+        qs = Cheque.objects.filter(cheque_type=self.cheque_type, cheque_number__iexact=self.cheque_number.strip()) \
+            .exclude(status=ChequeStatus.CANCELLED)
+        if self.pk:
+            qs = qs.exclude(pk=self.pk)
+        if self.cheque_type == ChequeType.RECEIVABLE:
+            qs = qs.filter(drawer_bank_name__iexact=(self.drawer_bank_name or '').strip())
+        else:
+            qs = qs.filter(bank_account_id=self.bank_account_id)
+        return qs.select_related('partner').first()
+
+    def _duplicate_error(self, other):
+        return ValidationError(f'الشيك رقم {other.cheque_number} على نفس البنك متسجّل قبل كده '
+                               f'({other.partner.name} — {other.amount:,.2f} ج.م — {other.get_status_display()}).')
+
+    def clean(self):
+        super().clean()
+        other = self.duplicate_of()
+        if other is not None:
+            raise self._duplicate_error(other)
+
+    def save(self, *args, **kwargs):
+        if self.cheque_number:
+            self.cheque_number = self.cheque_number.strip()
+        if kwargs.get('update_fields') is None and self.status != ChequeStatus.CANCELLED:
+            # checked when the cheque is made or its number / bank change — never blocks a stage of an old pair
+            keys = ('cheque_type', 'cheque_number', 'drawer_bank_name', 'bank_account_id')
+            stored = Cheque.objects.filter(pk=self.pk).values(*keys).first() if self.pk else None
+            if stored is None or any(stored[k] != getattr(self, k) for k in keys):
+                other = self.duplicate_of()
+                if other is not None:
+                    raise self._duplicate_error(other)
+        super().save(*args, **kwargs)
+
+    @staticmethod
+    def _may_revert(user):
+        return user is not None and user.has_perm('accounting.revert_cheque')
+
+    def _check_date_not_before_received(self, when, label):
+        if when and self.received_date and when < self.received_date:
+            raise ValidationError(f'{label} ({when:%Y-%m-%d}) قبل تاريخ استلام / تحرير الشيك '
+                                  f'({self.received_date:%Y-%m-%d}).')
 
     def log_action(self, action, from_status, to_status, user=None, notes=''):
         ChequeActionLog.objects.create(
@@ -2774,6 +2825,13 @@ class Cheque(models.Model):
                 raise ValidationError("يجب تحديد البنك أو الخزينة المراد تحصيل وإيداع الشيك بها.")
 
             clr_date = clearance_date or timezone.localdate()
+            self._check_date_not_before_received(clr_date, 'تاريخ التحصيل')
+            early_note = ''
+            if self.due_date and clr_date < self.due_date:
+                if not self._may_revert(user):
+                    raise ValidationError(f'الشيك مستحق {self.due_date:%Y-%m-%d} — مينفعش يتحصّل قبل استحقاقه '
+                                          f'({clr_date:%Y-%m-%d}).')
+                early_note = f' — تحصيل مبكر قبل الاستحقاق {self.due_date:%Y-%m-%d}'
             notes_rec_acc = self.get_notes_receivable_account()
             fee = Decimal(str(bank_fee or 0))
             net_amount = self.amount - fee
@@ -2815,7 +2873,8 @@ class Cheque(models.Model):
             self.bank_fee = fee
             self.entry_clearance = entry
             self.save()
-            self.log_action(f"تحصيل الشيك في {dest_name} (صافي: {net_amount:,.2f} ج.م)", old_status, self.status, user=user)
+            self.log_action(f"تحصيل الشيك في {dest_name} (صافي: {net_amount:,.2f} ج.م)", old_status, self.status, user=user,
+                            notes=early_note.strip(' —'))
 
     def action_bounce(self, bounce_reason, bounce_date=None, user=None):
         """
@@ -2831,6 +2890,7 @@ class Cheque(models.Model):
                 raise ValidationError("لا يمكن إثبات ارتداد الشيك إلا وهو في حالة تحت التحصيل.")
 
             bnc_date = bounce_date or timezone.localdate()
+            self._check_date_not_before_received(bnc_date, 'تاريخ الارتداد')
             partner_acc = self.get_partner_account()
             notes_rec_acc = self.get_notes_receivable_account()
 
@@ -2926,6 +2986,7 @@ class Cheque(models.Model):
                 raise ValidationError("لم يتم تحديد حساب بنك الشركة المسحوب منه.")
 
             clr_date = clearance_date or timezone.localdate()
+            self._check_date_not_before_received(clr_date, 'تاريخ الصرف')
             notes_pay_acc = self.get_notes_payable_account()
             bank_acc = self.bank_account.ensure_account()
 
@@ -2999,6 +3060,104 @@ class Cheque(models.Model):
             self.notes = f"{self.notes}\n[سبب الإلغاء]: {cancel_reason}".strip()
             self.save()
             self.log_action(f"إلغاء الشيك: {cancel_reason}", old_status, self.status, user=user)
+
+    # ── تصليح الشيك (accounting.revert_cheque) ───────────────────
+    def _reverse(self, entry, reason, user):
+        from apps.tenant.services.journal_service import reverse_journal_entry
+        return reverse_journal_entry(entry, reason=reason, user=user)
+
+    @staticmethod
+    def _reason(reason):
+        reason = (reason or '').strip()
+        if len(reason) < 3:
+            raise ValidationError('اكتب سبب التصليح.')
+        return reason
+
+    def action_revert_last(self, reason, user=None):
+        """«تراجع عن آخر مرحلة»: the last stage's entry is reversed (an ordinary reversal — no controlled-account
+        permission needed) and the cheque goes back to the status before it. Received: COLLECTED or BOUNCED →
+        UNDER_COLLECTION. Issued: CLEARED → ISSUED (the bank returned it)."""
+        if not self._may_revert(user):
+            raise ValidationError('تصليح الشيك محتاج صلاحية «تصليح الشيك».')
+        reason = self._reason(reason)
+        with transaction.atomic():
+            self._lock_and_refresh()
+            old_status = self.status
+            if self.cheque_type == ChequeType.RECEIVABLE and self.status == ChequeStatus.COLLECTED:
+                entry, back, label = self.entry_clearance, ChequeStatus.UNDER_COLLECTION, 'التحصيل'
+            elif self.cheque_type == ChequeType.RECEIVABLE and self.status == ChequeStatus.BOUNCED:
+                entry, back, label = self.entry_bounce, ChequeStatus.UNDER_COLLECTION, 'الارتداد'
+            elif self.cheque_type == ChequeType.PAYABLE and self.status == ChequeStatus.CLEARED:
+                entry, back, label = self.entry_clearance, ChequeStatus.ISSUED, 'الصرف'
+            else:
+                raise ValidationError(f'مفيش مرحلة تتراجع عنها والشيك «{self.get_status_display()}».')
+            if entry is None:
+                raise ValidationError(f'مرحلة {label} مالهاش قيد على الشيك ده.')
+            rev = self._reverse(entry, f'تراجع عن {label} — شيك {self.cheque_number}: {reason}', user)
+            if label == 'الارتداد':
+                self.entry_bounce, self.bounce_reason = None, ''
+            else:
+                self.entry_clearance, self.clearance_date = None, None
+                if self.cheque_type == ChequeType.RECEIVABLE:
+                    self.bank_fee = Decimal('0.00')
+            self.status = back
+            self.save()
+            self.log_action(f'تراجع عن {label} (قيد عكسي {rev.reference})', old_status, self.status, user=user,
+                            notes=reason)
+
+    def action_cancel_receivable(self, reason, user=None):
+        """«إلغاء شيك قبض» (wrong amount / customer): only while under collection — the receiving entry (or the
+        re-presentation's, when it was re-presented) is reversed, the customer owes again, status CANCELLED."""
+        if not self._may_revert(user):
+            raise ValidationError('إلغاء شيك القبض محتاج صلاحية «تصليح الشيك».')
+        reason = self._reason(reason)
+        with transaction.atomic():
+            self._lock_and_refresh()
+            if self.cheque_type != ChequeType.RECEIVABLE:
+                raise ValidationError('الإجراء ده لشيكات القبض بس — شيك الدفع ليه «إلغاء» بتاعه.')
+            if self.status not in (ChequeStatus.UNDER_COLLECTION, ChequeStatus.IN_PORTFOLIO):
+                raise ValidationError('شيك القبض بيتلغي وهو تحت التحصيل بس — لو اتحصّل أو ارتد اتراجع عن المرحلة الأول.')
+            entry = self.entry_represent or self.entry_receive_issue
+            if entry is None:
+                raise ValidationError('الشيك ده مالوش قيد استلام.')
+            old_status = self.status
+            rev = self._reverse(entry, f'إلغاء شيك قبض {self.cheque_number}: {reason}', user)
+            self.status = ChequeStatus.CANCELLED
+            self.notes = f'{self.notes}\n[سبب الإلغاء]: {reason}'.strip()
+            self.save()
+            self.log_action(f'إلغاء شيك القبض (قيد عكسي {rev.reference})', old_status, self.status, user=user,
+                            notes=reason)
+
+    def action_represent(self, represent_date=None, user=None):
+        """«إعادة تقديم» a bounced cheque (the customer says «قدّمه تاني»): the SAME cheque goes back under collection —
+        Dr أوراق قبض / Cr the customer, dated the re-presentation, logged."""
+        with transaction.atomic():
+            self._lock_and_refresh()
+            if self.cheque_type != ChequeType.RECEIVABLE or self.status != ChequeStatus.BOUNCED:
+                raise ValidationError('إعادة التقديم لشيك قبض مرتد بس.')
+            when = represent_date or timezone.localdate()
+            bounced_on = self.entry_bounce.date if self.entry_bounce_id else None
+            if bounced_on and when < bounced_on:
+                raise ValidationError(f'تاريخ إعادة التقديم ({when:%Y-%m-%d}) قبل تاريخ الارتداد ({bounced_on:%Y-%m-%d}).')
+            self._check_date_not_before_received(when, 'تاريخ إعادة التقديم')
+            partner_acc = self.get_partner_account()
+            notes_rec_acc = self.get_notes_receivable_account()
+            ref = self._stage_reference('REP')
+            entry = JournalEntry.objects.create(
+                date=when, reference=ref, status=JournalEntry.DRAFT,
+                description=f'إعادة تقديم شيك قبض رقم {self.cheque_number} للعميل {self.partner.name}')
+            JournalItem.objects.create(entry=entry, account=notes_rec_acc, debit=self.amount, credit=0,
+                                       description=f'إعادة تقديم ورقة قبض شيك {self.cheque_number}')
+            JournalItem.objects.create(entry=entry, account=partner_acc, debit=0, credit=self.amount,
+                                       description=f'سداد بشيك مُعاد تقديمه رقم {self.cheque_number}')
+            entry.post(user=user)
+            old_status = self.status
+            # the bounce stays in the ledger and the log; a new cycle starts (it may bounce again)
+            self.entry_bounce, self.bounce_reason = None, ''
+            self.entry_represent = entry
+            self.status = ChequeStatus.UNDER_COLLECTION
+            self.save()
+            self.log_action(f'إعادة تقديم الشيك ({when:%Y-%m-%d})', old_status, self.status, user=user)
 
 
 class ChequeActionLog(models.Model):

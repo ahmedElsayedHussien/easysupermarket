@@ -872,6 +872,7 @@ class ReceivableChequeForm(BaseGlassForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['partner'].queryset = Partner.objects.filter(is_active=True).order_by('name')
+        self.instance.cheque_type = ChequeType.RECEIVABLE
         self.fields['partner'].label = 'العميل / الشريك المستلم منه الشيك'
         self.fields['treasury'].queryset = Treasury.objects.all()
         self.fields['treasury'].label = 'الخزينة / الحافظة لحفظ الشيك'
@@ -902,6 +903,7 @@ class PayableChequeForm(BaseGlassForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['partner'].queryset = Partner.objects.filter(is_active=True).order_by('name')
+        self.instance.cheque_type = ChequeType.PAYABLE
         self.fields['partner'].label = 'المورد / الشريك المستفيد'
         self.fields['bank_account'].queryset = BankAccount.objects.all()
         self.fields['bank_account'].label = 'حساب بنك الشركة المسحوب منه'

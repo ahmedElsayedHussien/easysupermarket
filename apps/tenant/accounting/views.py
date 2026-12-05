@@ -2325,12 +2325,15 @@ class ReceivableChequeCreateView(CustomPermissionRequiredMixin, CreateView):
     def form_valid(self, form):
         form.instance.cheque_type = ChequeType.RECEIVABLE
         form.instance.created_by = self.request.user
-        cheque = form.save()
         try:
-            cheque.action_receive(user=self.request.user)
-            messages.success(self.request, f"تم استلام ورقة القبض شيك #{cheque.cheque_number} بمبلغ {cheque.amount:,.2f} ج.م وإثبات القيد المحاسبي بنجاح.")
-        except Exception as e:
-            messages.error(self.request, f"تم حفظ الشيك ولكن تعذر إنشاء القيد المحاسبي: {_error_text(e)}")
+            with transaction.atomic():                    # the cheque and its entry, or nothing
+                cheque = form.save()
+                cheque.action_receive(user=self.request.user)
+        except ValidationError as e:
+            form.instance.pk = None
+            form.add_error(None, _error_text(e))
+            return self.form_invalid(form)
+        messages.success(self.request, f"تم استلام ورقة القبض شيك #{cheque.cheque_number} بمبلغ {cheque.amount:,.2f} ج.م وإثبات القيد المحاسبي بنجاح.")
         return redirect('accounting:cheque_detail', pk=cheque.pk)
 
 
@@ -2350,12 +2353,15 @@ class PayableChequeCreateView(CustomPermissionRequiredMixin, CreateView):
     def form_valid(self, form):
         form.instance.cheque_type = ChequeType.PAYABLE
         form.instance.created_by = self.request.user
-        cheque = form.save()
         try:
-            cheque.action_issue(user=self.request.user)
-            messages.success(self.request, f"تم تحرير ورقة الدفع شيك #{cheque.cheque_number} بمبلغ {cheque.amount:,.2f} ج.م للمورد {cheque.partner.name} وتوليد القيد بنجاح.")
-        except Exception as e:
-            messages.error(self.request, f"تم حفظ الشيك ولكن تعذر توليد القيد المحاسبي: {_error_text(e)}")
+            with transaction.atomic():                    # the cheque and its entry, or nothing
+                cheque = form.save()
+                cheque.action_issue(user=self.request.user)
+        except ValidationError as e:
+            form.instance.pk = None
+            form.add_error(None, _error_text(e))
+            return self.form_invalid(form)
+        messages.success(self.request, f"تم تحرير ورقة الدفع شيك #{cheque.cheque_number} بمبلغ {cheque.amount:,.2f} ج.م للمورد {cheque.partner.name} وتوليد القيد بنجاح.")
         return redirect('accounting:cheque_detail', pk=cheque.pk)
 
 
@@ -2373,7 +2379,60 @@ class ChequeDetailView(CustomPermissionRequiredMixin, DetailView):
         context['clear_payable_form'] = ChequeClearPayableForm()
         context['cancel_payable_form'] = ChequeCancelPayableForm()
         context['action_logs'] = self.object.action_logs.select_related('user').all()
+        c = self.object
+        context['can_revert'] = self.request.user.has_perm('accounting.revert_cheque')
+        context['revertable'] = (c.cheque_type == ChequeType.RECEIVABLE and c.status in (ChequeStatus.COLLECTED, ChequeStatus.BOUNCED)) \
+            or (c.cheque_type == ChequeType.PAYABLE and c.status == ChequeStatus.CLEARED)
+        context['cancellable_receivable'] = c.cheque_type == ChequeType.RECEIVABLE and c.status in (
+            ChequeStatus.UNDER_COLLECTION, ChequeStatus.IN_PORTFOLIO)
+        context['representable'] = c.cheque_type == ChequeType.RECEIVABLE and c.status == ChequeStatus.BOUNCED
         return context
+
+
+class _ChequeFixView(CustomPermissionRequiredMixin, View):
+    """One POST action on a cheque (the model checks the status, the dates and accounting.revert_cheque)."""
+    permission_required = 'accounting.change_cheque'
+    done = ''
+
+    def act(self, cheque, request):
+        raise NotImplementedError
+
+    def post(self, request, pk):
+        cheque = get_object_or_404(Cheque, pk=pk)
+        try:
+            self.act(cheque, request)
+            messages.success(request, self.done.format(n=cheque.cheque_number))
+        except ValidationError as e:
+            messages.error(request, _error_text(e))
+        return redirect('accounting:cheque_detail', pk=cheque.pk)
+
+
+class ChequeRevertActionView(_ChequeFixView):
+    permission_required = 'accounting.revert_cheque'
+    done = 'اتراجعنا عن آخر مرحلة في الشيك #{n} بقيد عكسي.'
+
+    def act(self, cheque, request):
+        cheque.action_revert_last(reason=request.POST.get('reason'), user=request.user)
+
+
+class ChequeCancelReceivableActionView(_ChequeFixView):
+    permission_required = 'accounting.revert_cheque'
+    done = 'اتلغى شيك القبض #{n} ورجعت مديونية العميل بقيد عكسي.'
+
+    def act(self, cheque, request):
+        cheque.action_cancel_receivable(reason=request.POST.get('reason'), user=request.user)
+
+
+class ChequeRepresentActionView(_ChequeFixView):
+    done = 'اتعاد تقديم الشيك #{n} وبقى تحت التحصيل تاني.'
+
+    def act(self, cheque, request):
+        from django.utils.dateparse import parse_date
+        raw = request.POST.get('represent_date') or ''
+        when = parse_date(raw) if raw else None
+        if raw and when is None:
+            raise ValidationError('تاريخ غير صالح.')
+        cheque.action_represent(represent_date=when, user=request.user)
 
 
 class ChequeCollectActionView(CustomPermissionRequiredMixin, View):

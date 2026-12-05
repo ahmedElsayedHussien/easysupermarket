@@ -40,6 +40,11 @@
 
     <form method="post" enctype="multipart/form-data" class="needs-validation" novalidate>
         {% csrf_token %}
+        {% if form.non_field_errors %}
+        <div class="alert alert-danger" style="background: rgba(255,71,87,.15); border: 1px solid #ff4757; color: #ff8a95; border-radius: 8px;">
+            {% for e in form.non_field_errors %}<div>⚠️ {{ e }}</div>{% endfor %}
+        </div>
+        {% endif %}
         <div class="row g-3">
             <!-- الشريك (العميل أو المورد) -->
             <div class="col-md-8">

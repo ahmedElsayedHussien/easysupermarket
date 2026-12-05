@@ -182,6 +182,31 @@
                 <i class="fas fa-arrow-left"></i> العودة للقائمة
             </a>
 
+            {% if representable or can_revert and revertable or can_revert and cancellable_receivable %}
+            <div style="flex-basis: 100%; display: flex; gap: .6rem; flex-wrap: wrap; align-items: flex-end; margin-top: .4rem;">
+                {% if representable %}
+                <form method="post" action="{% url 'accounting:cheque_represent' cheque.pk %}" style="display:flex; gap:.4rem; align-items:flex-end;">
+                    {% csrf_token %}
+                    <label class="text-white-50 small">تاريخ إعادة التقديم<input type="date" name="represent_date" class="form-control form-control-sm"></label>
+                    <button class="btn btn-outline-warning btn-sm" style="font-weight:600;">🔁 إعادة تقديم الشيك</button>
+                </form>
+                {% endif %}
+                {% if can_revert and revertable %}
+                <form method="post" action="{% url 'accounting:cheque_revert' cheque.pk %}" style="display:flex; gap:.4rem; align-items:flex-end;" onsubmit="return confirm('تراجع عن آخر مرحلة بقيد عكسي؟');">
+                    {% csrf_token %}
+                    <input type="text" name="reason" required minlength="3" placeholder="سبب التراجع (إجباري)" class="form-control form-control-sm">
+                    <button class="btn btn-outline-danger btn-sm" style="font-weight:600;">↩️ تراجع عن آخر مرحلة</button>
+                </form>
+                {% endif %}
+                {% if can_revert and cancellable_receivable %}
+                <form method="post" action="{% url 'accounting:cheque_cancel_receivable' cheque.pk %}" style="display:flex; gap:.4rem; align-items:flex-end;" onsubmit="return confirm('إلغاء شيك القبض ورجوع مديونية العميل؟');">
+                    {% csrf_token %}
+                    <input type="text" name="reason" required minlength="3" placeholder="سبب الإلغاء (إجباري)" class="form-control form-control-sm">
+                    <button class="btn btn-outline-danger btn-sm" style="font-weight:600;">🚫 إلغاء شيك القبض</button>
+                </form>
+                {% endif %}
+            </div>
+            {% endif %}
             <!-- أزرار الإجراءات بحسب حالة الشيك -->
             {% if cheque.cheque_type == 'RECEIVABLE' %}
                 {% if cheque.status == 'UNDER_COLLECTION' or cheque.status == 'IN_PORTFOLIO' %}

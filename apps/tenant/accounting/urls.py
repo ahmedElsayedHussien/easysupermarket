@@ -119,6 +119,9 @@ urlpatterns = [
     path('cheques/<int:pk>/bounce/', views.ChequeBounceActionView.as_view(), name='cheque_bounce'),
     path('cheques/<int:pk>/clear-payable/', views.ChequeClearPayableActionView.as_view(), name='cheque_clear_payable'),
     path('cheques/<int:pk>/cancel-payable/', views.ChequeCancelPayableActionView.as_view(), name='cheque_cancel_payable'),
+    path('cheques/<int:pk>/revert/', views.ChequeRevertActionView.as_view(), name='cheque_revert'),
+    path('cheques/<int:pk>/cancel-receivable/', views.ChequeCancelReceivableActionView.as_view(), name='cheque_cancel_receivable'),
+    path('cheques/<int:pk>/represent/', views.ChequeRepresentActionView.as_view(), name='cheque_represent'),
 
     # Cheque Books (دفاتر الشيكات)
     path('cheque-books/', views.ChequeBookListView.as_view(), name='cheque_book_list'),
