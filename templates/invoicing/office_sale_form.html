@@ -63,6 +63,15 @@
             </table>
         </div>
         <p class="note" id="noRows">لسه مفيش أصناف.</p>
+        <div id="bonusBox" hidden style="margin-top:1rem;">
+            <h2>🎁 البونص</h2>
+            <p class="note">البونص بيتحسب لوحده من العروض الشغّالة (قناة المكتب، تاريخ الفاتورة، فرع المخزن) — تقدر تقلله أو تشيله، متقدرش تزوّده.</p>
+            <table class="tbl os-tbl" style="margin-top:.4rem;">
+                <thead><tr><th>العرض</th><th>الصنف</th><th>المستحق</th><th>البونص</th><th>في المخزن</th><th></th></tr></thead>
+                <tbody id="bonusRows"></tbody>
+            </table>
+            <p class="note warn" id="bonusNotes" hidden></p>
+        </div>
     </div>
 
     <div class="vn-panel">
@@ -109,6 +118,8 @@
                 quote: "{% url 'invoicing:office_sale_quote' %}"};
     var S = JSON.parse(document.getElementById('os-state').textContent) || {};
     S.lines = S.lines || [];
+    S.bonus = S.bonus || {};                  // {promotion_id: qty} the accountant lowered / removed — nothing else
+    var savedBonus = S.bonus_saved || null;   // a saved draft: its bonus, applied once after the first quote
     var $ = function (id) { return document.getElementById(id); };
     var csrf = document.querySelector('[name=csrfmiddlewaretoken]').value;
     var lastQuote = null;
@@ -289,6 +300,8 @@
                 treasury_id: $('treasury').value || null, paid_cash: $('paidCash').value || null,
                 due_date: $('dueDate').value || null, notes: $('notes').value,
                 partner_name: S.partner_name || '',
+                bonus: S.bonus,
+                bonus_seen: lastQuote ? lastQuote.bonus.reduce(function (o, b) { o[b.promotion_id] = b.qty; return o; }, {}) : {},
                 lines: S.lines.map(function (l) {
                     return {product_id: l.product_id, name: l.name, product_type: l.product_type, uoms: l.uoms,
                             uom_id: l.uom_id, qty: l.qty, price: CAN_PRICE ? l.price : null,
@@ -297,7 +310,7 @@
     }
     var requote = debounce(function () {
         var err = $('quoteError');
-        if (!S.lines.length) { err.hidden = true; lastQuote = null; showTotals(null); return; }
+        if (!S.lines.length) { err.hidden = true; lastQuote = null; showTotals(null); renderBonus(null); return; }
         var data = payloadData();
         data.lines = data.lines.filter(function (l) { return parseFloat(l.qty || 0) > 0; });
         if (!data.lines.length) { showTotals(null); return; }
@@ -322,8 +335,53 @@
                     if (p && (!CAN_PRICE || S.lines[i].price === null)) { if (CAN_PRICE) p.placeholder = r.price; else p.value = r.price; }
                 });
                 showTotals(j.quote);
+                if (savedBonus) {
+                    // a reopened draft keeps ITS bonus (never more than it had: «↺ المستحق» gives what is earned now)
+                    var changed = false;
+                    j.quote.bonus.forEach(function (b) {
+                        var saved = savedBonus[b.promotion_id] || '0';
+                        if (parseFloat(saved) < parseFloat(b.qty)) { S.bonus[b.promotion_id] = saved; changed = true; }
+                    });
+                    savedBonus = null;
+                    if (changed) { requote(); return; }
+                }
+                renderBonus(j.quote);
             }).catch(function () {});
     }, 300);
+    function renderBonus(q) {
+        var body = $('bonusRows'), list = q ? q.bonus : [];
+        body.innerHTML = '';
+        $('bonusBox').hidden = !list.length;
+        list.forEach(function (b) {
+            var tr = el('tr');
+            tr.appendChild(el('td', {}, '🎁 ' + b.name));
+            tr.appendChild(el('td', {}, b.product_name));
+            tr.appendChild(el('td', {class: 'num'}, parseFloat(b.earned).toLocaleString('en-US')));
+            var inp = el('input', {type: 'number', min: '0', max: b.max, step: 'any'});
+            inp.value = parseFloat(b.qty);
+            inp.title = 'أقصاه ' + parseFloat(b.max);
+            inp.addEventListener('change', function () { S.bonus[b.promotion_id] = inp.value === '' ? '0' : inp.value; requote(); });
+            tr.appendChild(el('td')).appendChild(inp);
+            var st = el('td', {class: 'num' + (b.short ? ' warn' : '')}, parseFloat(b.stock).toLocaleString('en-US') + (b.short ? ' ⚠️' : ''));
+            tr.appendChild(st);
+            var act = el('td');
+            if (parseFloat(b.qty) > 0) {
+                var rm = el('button', {type: 'button', class: 'vn-btn danger'}, 'شيل');
+                rm.addEventListener('click', function () { S.bonus[b.promotion_id] = '0'; requote(); });
+                act.appendChild(rm);
+            }
+            if (S.bonus[b.promotion_id] !== undefined) {
+                var back = el('button', {type: 'button', class: 'vn-btn'}, '↺ المستحق');
+                back.addEventListener('click', function () { delete S.bonus[b.promotion_id]; requote(); });
+                act.appendChild(back);
+            }
+            tr.appendChild(act);
+            body.appendChild(tr);
+        });
+        var notes = q ? q.bonus_notes : [];
+        $('bonusNotes').hidden = !notes.length;
+        $('bonusNotes').textContent = notes.join(' — ');
+    }
     function showTotals(q) {
         $('sGross').textContent = fmt(q ? q.gross : 0);
         $('sDisc').textContent = fmt(q ? q.discount : 0);

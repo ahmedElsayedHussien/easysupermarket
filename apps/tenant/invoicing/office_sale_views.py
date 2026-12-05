@@ -65,8 +65,12 @@ def _draft_state(invoice):
         if p.product_type == 'SERIALIZED':
             by_product[p.pk] = row
         rows.append(row)
+    saved_bonus = {}                                      # {promotion_id: qty} of the saved bonus lines
+    for pid, qty in invoice.lines.filter(is_bonus=True).values_list('promotion_id', 'quantity'):
+        saved_bonus[str(pid)] = str(Decimal(saved_bonus.get(str(pid), '0')) + qty)
     partner = invoice.partner
     return {
+        'bonus_saved': saved_bonus,
         'partner_id': invoice.partner_id, 'partner_name': partner.name if partner else '',
         'warehouse_id': invoice.warehouse_id, 'date': invoice.date.isoformat(), 'sales_rep_id': invoice.sales_rep_id,
         'discount_pct': str(invoice.discount_percentage or 0), 'payment': invoice.payment_type,

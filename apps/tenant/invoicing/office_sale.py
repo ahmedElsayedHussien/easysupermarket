@@ -202,6 +202,66 @@ def _lines(user, rows, partner, warehouse, header_pct):
     return out
 
 
+def _factor(line):
+    return (line['uom'].conversion_factor or Decimal('1')) if line['uom'] is not None else Decimal('1')
+
+
+def _office_bonus(lines, warehouse, partner, date, asked=None):
+    """«🎁 بونص» the priced ``lines`` earn — the office channel, the invoice's date, the warehouse's branch — computed
+    HERE (the screen never sends bonus lines, only the quantity it lowered or removed per promotion: ``asked``
+    {promotion_id: qty}; more than earned is refused). Never more than the warehouse holds after the sold quantities:
+    a shortfall lowers the bonus with a note. Returns ([{promotion, product, qty, max, earned, price, stock}], notes)."""
+    from apps.tenant.core.models import SystemSetting
+    from apps.tenant.pricing.promotions import OFFICE, compute_bonus
+    from apps.tenant.services.invoice_service import _stock_map
+    from .views import _pos_unit_price
+    sold, paid_price = {}, {}
+    for l in lines:
+        pid = l['product'].pk
+        sold[pid] = sold.get(pid, ZERO) + l['quantity'] * _factor(l)
+        paid_price.setdefault(pid, l['unit_price'] / _factor(l))
+    earned = compute_bonus([{'product_id': pid, 'base_qty': q} for pid, q in sold.items()],
+                           warehouse.branch_id, OFFICE, date)
+    asked = {str(k): v for k, v in (asked or {}).items()}
+    known = {str(e['promotion'].pk) for e in earned}
+    for pid, qty in asked.items():
+        if pid not in known and _dec(qty, 'كمية البونص') > 0:
+            raise ValidationError('مينفعش تزوّد بونص الفاتورة مش مستحقاه — راجع الأصناف.')
+    if not earned:
+        return [], []
+    stock = _stock_map([e['free_product'] for e in earned], warehouse)
+    negative_ok = bool(getattr(SystemSetting.get_settings(), 'allow_negative_stock', False))
+    used = dict(sold)
+    out, notes = [], []
+    for e in earned:
+        promo, product = e['promotion'], e['free_product']
+        if product.product_type == 'SERIALIZED':
+            notes.append(f'بونص «{promo.name}» صنف بالسيريال ({product.name}) — مبيتعملش من الشاشة دي.')
+            top = ZERO
+        elif product.product_type == 'SERVICE' or negative_ok or product.allow_negative_stock:
+            top = e['free_qty']
+        else:
+            room = max((stock.get(product.pk) or ZERO) - used.get(product.pk, ZERO), ZERO)
+            top = min(e['free_qty'], room)
+            if top < e['free_qty']:
+                notes.append(f'البونص المستحق {e["free_qty"].normalize():f} — الموجود في المخزن بعد المباع '
+                             f'{room.normalize():f} ({product.name}).')
+        qty = top
+        if str(promo.pk) in asked:
+            qty = _dec(asked[str(promo.pk)], 'كمية البونص')
+            if qty < 0:
+                raise ValidationError('كمية البونص مينفعش تكون بالسالب.')
+            if qty > top:
+                raise ValidationError(f'مينفعش تزوّد البونص: «{promo.name}» أقصاه {top.normalize():f}.')
+        used[product.pk] = used.get(product.pk, ZERO) + qty
+        price = paid_price.get(product.pk)
+        if price is None:
+            price = _pos_unit_price(product, None, partner, warehouse.branch, Decimal('1'))[0]
+        out.append({'promotion': promo, 'product': product, 'qty': qty, 'max': top, 'earned': e['free_qty'],
+                    'price': unit(price), 'stock': stock.get(product.pk) or ZERO})
+    return out, notes
+
+
 def _payment(data, user, total):
     """(payment_type, treasury, paid_cash, paid_credit) for the invoice's total."""
     from apps.tenant.accounting.forms import scoped_treasuries
@@ -257,6 +317,10 @@ def save_office_sale(data, user, invoice=None):
     if header_pct < 0 or header_pct > HUNDRED:
         raise ValidationError('خصم الفاتورة لازم يكون بين 0 و 100%.')
     lines = _lines(user, data.get('lines'), partner, warehouse, header_pct)
+    from .van_services import _check_bonus_seen
+    bonus, _notes = _office_bonus(lines, warehouse, partner, date, data.get('bonus'))
+    # the bonus shown on the screen when «حفظ» was pressed must still be there (a promotion stopped since → refused)
+    _check_bonus_seen(bonus, data.get('bonus_seen'), data.get('bonus'))
     due_date = _date(data.get('due_date'), 'تاريخ الاستحقاق')
     if due_date and due_date < date:
         raise ValidationError('تاريخ الاستحقاق قبل تاريخ الفاتورة.')
@@ -278,6 +342,10 @@ def save_office_sale(data, user, invoice=None):
                 inv.lines.all().delete()
             for l in lines:                                       # save() computes each line's figures
                 InvoiceLine.objects.create(invoice=inv, **{k: v for k, v in l.items() if k not in ('row', 'amounts')})
+            from .bonus import make_bonus_line
+            for b in bonus:                                       # check_bonus_lines (posting) has the last word
+                if b['qty'] > 0:
+                    make_bonus_line(inv, b['promotion'], b['qty'])
             inv.branch, inv.warehouse, inv.partner, inv.date, inv.sales_rep = (warehouse.branch, warehouse, partner,
                                                                               date, rep)
             inv.discount_percentage, inv.notes = header_pct, notes
@@ -339,6 +407,8 @@ def quote_office_sale(data, user):
     if header_pct < 0 or header_pct > HUNDRED:
         raise ValidationError('خصم الفاتورة لازم يكون بين 0 و 100%.')
     lines = _lines(user, data.get('lines'), partner, warehouse, header_pct)
+    date = _date(data.get('date'), 'التاريخ') or timezone.localdate()
+    bonus, bonus_notes = _office_bonus(lines, warehouse, partner, date, data.get('bonus'))
     products = {l['product'].pk: l['product'] for l in lines}
     stock = _stock_map(list(products.values()), warehouse)
     rows, t = {}, {k: ZERO for k in ('gross', 'discount', 'subtotal', 'tax', 'wht')}
@@ -348,7 +418,7 @@ def quote_office_sale(data, user):
         r = rows.setdefault(l['row'], {'row': l['row'], 'product_id': l['product'].pk, 'price': l['unit_price'],
                                        'qty': ZERO, 'base_qty': ZERO, 'gross': ZERO, 'discount': ZERO,
                                        'subtotal': ZERO, 'tax': ZERO, 'wht': ZERO, 'total': ZERO})
-        factor = (l['uom'].conversion_factor or Decimal('1')) if l['uom'] is not None else Decimal('1')
+        factor = _factor(l)
         r['qty'] += l['quantity']
         r['base_qty'] += l['quantity'] * factor
         for k in ('gross', 'discount', 'subtotal', 'tax', 'wht', 'total'):
@@ -357,12 +427,23 @@ def quote_office_sale(data, user):
             t[k] += a[k]
         if l['product'].product_type != 'SERVICE':
             needed[l['product'].pk] = needed.get(l['product'].pk, ZERO) + l['quantity'] * factor
+    for b in bonus:                                       # the stock must hold the sold goods AND the bonus
+        needed[b['product'].pk] = needed.get(b['product'].pk, ZERO) + b['qty']
     for r in rows.values():
         p = products[r['product_id']]
         r['service'] = p.product_type == 'SERVICE'
         r['stock'] = stock.get(p.pk, ZERO)
         r['short'] = not r['service'] and needed.get(p.pk, ZERO) > r['stock'] and not p.allow_negative_stock
-    return {'rows': [rows[k] for k in sorted(rows)], **t, 'total': t['subtotal'] + t['tax'] - t['wht']}
+    bonus_rows = []
+    for b in bonus:
+        p = b['product']
+        short = (p.product_type not in ('SERVICE',) and not p.allow_negative_stock
+                 and needed.get(p.pk, ZERO) > b['stock'])
+        bonus_rows.append({'promotion_id': b['promotion'].pk, 'name': b['promotion'].name, 'product_id': p.pk,
+                           'product_name': p.name, 'qty': b['qty'], 'max': b['max'], 'earned': b['earned'],
+                           'price': b['price'], 'stock': b['stock'], 'short': short})
+    return {'rows': [rows[k] for k in sorted(rows)], **t, 'total': t['subtotal'] + t['tax'] - t['wht'],
+            'bonus': bonus_rows, 'bonus_notes': bonus_notes}
 
 
 def customer_panel(partner):

@@ -441,3 +441,107 @@ class OfficeSaleScreenTests(OfficeSaleBase):
         key = lambda q: re.sub(r"\d+|'[^']*'", '#', q)[:160]
         extra = collections.Counter(map(key, five)) - collections.Counter(map(key, one))
         self.assertEqual(len(one), len(five), extra)
+
+
+class OfficeBonusTests(OfficeSaleBase):
+    """Phase 3: the bonus computed by the service itself (quote and save) — the screen sends only what it lowered."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        from apps.tenant.pricing import promotions as promos
+        from apps.tenant.pricing.models import Promotion
+        cls.promo = promos.save_promotion(Promotion(
+            name='10 + 1 مكتب', buy_product=cls.w.product, buy_qty=D('10'), free_product=cls.w.product,
+            free_qty=D('1'), for_rep_app=False, for_office=True, date_from=datetime.date(2026, 1, 1)), [])
+
+    def qty(self, q, **kw):
+        return self.save(lines=[{'product_id': self.w.product.pk, 'qty': str(q)}], **kw)
+
+    def quote(self, q, **kw):
+        from apps.tenant.invoicing.office_sale import quote_office_sale
+        return quote_office_sale(self.data(lines=[{'product_id': self.w.product.pk, 'qty': str(q)}], **kw), self.user)
+
+    def bonus_lines(self, inv):
+        return [(l.promotion_id, l.quantity) for l in inv.lines.filter(is_bonus=True)]
+
+    def test_the_quote_shows_the_bonus_of_the_office_channel(self):
+        b = self.quote(20)['bonus']
+        self.assertEqual([(x['promotion_id'], x['qty'], x['max'], x['price']) for x in b],
+                         [(self.promo.pk, D('2'), D('2'), D('8'))])
+        from apps.tenant.pricing.models import Promotion
+        Promotion.objects.filter(pk=self.promo.pk).update(for_office=False, for_rep_app=True)
+        self.assertEqual(self.quote(20)['bonus'], [])                      # a rep-app promotion: nothing here
+
+    def test_saving_makes_the_bonus_line_and_posting_takes_its_cost(self):
+        from apps.tenant.invoicing.tests.test_bonus_lines import balance
+        inv = self.qty(10)
+        self.assertEqual(self.bonus_lines(inv), [(self.promo.pk, D('1'))])
+        bonus = inv.lines.get(is_bonus=True)
+        self.assertEqual((bonus.unit_price, bonus.discount_pct, bonus.subtotal), (D('8'), D('100'), D('0')))
+        self.assertEqual(inv.total_amount, D('91.20'))                   # the bonus is free
+        inv = post_office_sale(inv, self.user)
+        self.assertEqual(inv.status, Invoice.POSTED)
+        self.assertEqual(balance('5260'), D('4'))
+        assertInventoryMatchesLedger(self)
+
+    def test_lowered_or_removed_never_raised(self):
+        pid = str(self.promo.pk)
+        self.assertEqual(self.bonus_lines(self.qty(20, bonus={pid: '1'})), [(self.promo.pk, D('1'))])
+        self.assertEqual(self.bonus_lines(self.qty(20, bonus={pid: '0'})), [])
+        with self.assertRaisesMessage(ValidationError, 'مينفعش تزوّد البونص'):
+            self.qty(20, bonus={pid: '3'})
+        with self.assertRaisesMessage(ValidationError, 'مش مستحقاه'):
+            self.qty(5, bonus={pid: '1'})
+
+    def test_the_stock_must_hold_the_sold_goods_and_the_bonus(self):
+        q = self.quote(100)
+        self.assertEqual((q['bonus'][0]['qty'], q['bonus'][0]['max'], q['bonus'][0]['earned']), (D('0'), D('0'), D('10')))
+        self.assertTrue(q['bonus_notes'])
+        self.assertEqual(self.bonus_lines(self.qty(99)), [(self.promo.pk, D('1'))])   # 9 earned, 1 left in stock
+        with self.assertRaisesMessage(ValidationError, 'مينفعش تزوّد البونص'):
+            self.qty(100, bonus={str(self.promo.pk): '1'})
+
+    def test_the_invoice_date_and_the_warehouse_branch_decide(self):
+        self.assertEqual(self.bonus_lines(self.qty(10, date='2025-12-31')), [])        # before the promotion
+        from apps.tenant.core.tests.factories import make_branch
+        self.promo.branches.set([make_branch()])                                      # another branch only
+        self.assertEqual(self.bonus_lines(self.qty(10)), [])
+
+    def test_a_promotion_stopped_after_the_quote_refuses_the_save(self):
+        from apps.tenant.pricing.promotions import stop_promotion
+        seen = {str(self.promo.pk): '1'}
+        stop_promotion(self.promo)
+        with self.assertRaisesMessage(ValidationError, 'مبقاش شغّال'):
+            self.qty(10, bonus_seen=seen)
+
+    def test_editing_the_draft_recomputes_the_bonus(self):
+        inv = self.qty(10)
+        again = self.save(invoice=inv, lines=[{'product_id': self.w.product.pk, 'qty': '30'}])
+        self.assertEqual(self.bonus_lines(again), [(self.promo.pk, D('3'))])
+        self.assertEqual(again.lines.filter(is_bonus=False).get().quantity, D('30'))
+
+    def test_a_return_of_an_office_sale_brings_the_bonus_back_end_to_end(self):
+        sale = post_office_sale(self.qty(10, payment='CASH'), self.user)
+        login(self.client, self.w.admin)
+        r = self.client.post(reverse('invoicing:process_invoice_return', args=[sale.id]),
+                             content_type='application/json',
+                             data=json.dumps({'items': [{'line_id': sale.lines.get(is_bonus=False).id, 'quantity': 5}],
+                                              'payment_type': 'CASH', 'treasury_id': self.w.treasury.pk})).json()
+        self.assertEqual(r.get('status'), 'success', r)
+        ret = Invoice.objects.get(parent_invoice=sale, invoice_type=Invoice.RETURN_SALE)
+        self.assertEqual((ret.source, ret.status), (Invoice.SOURCE_OFFICE, Invoice.POSTED))
+        self.assertEqual(sorted((l.is_bonus, l.quantity) for l in ret.lines.all()), [(False, D('5')), (True, D('1'))])
+        assertInventoryMatchesLedger(self)
+
+    def test_the_screen_saves_the_bonus_and_reopens_the_draft_with_it(self):
+        login(self.client, self.user)
+        payload = self.data(lines=[{'product_id': self.w.product.pk, 'qty': '20'}],
+                            bonus={str(self.promo.pk): '1'}, bonus_seen={str(self.promo.pk): '1'})
+        self.client.post(reverse('invoicing:office_sale_create'), {
+            'payload': json.dumps(payload), 'action': 'draft', 'idempotency_key': str(uuid.uuid4())})
+        inv = Invoice.objects.get(source=Invoice.SOURCE_OFFICE, invoice_type=Invoice.SALE, cashier=self.user)
+        self.assertEqual(self.bonus_lines(inv), [(self.promo.pk, D('1'))])
+        state = self.client.get(reverse('invoicing:office_sale_edit', args=[inv.pk])).context['state']
+        self.assertEqual(state['bonus_saved'], {str(self.promo.pk): '1.0000'})
+        self.assertEqual(len(state['lines']), 1)                                      # the bonus is not a typed line
