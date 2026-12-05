@@ -238,3 +238,52 @@ class RepDashboardRefreshAndDayTests(_VisitsBase):
         self.assertEqual(r.json()['date'], self.today.isoformat())
         login(self.client, make_user('dash_json_nobody', branch=self.w.branch, perms=('invoicing.view_salesrep',)))
         self.assertEqual(self.client.get(reverse('invoicing:rep_dashboard_data')).status_code, 302)
+
+
+class RepDashboardPastDayCreditTests(_VisitsBase):
+    """A past day: the credit, its overdue part and the oldest delay as they stood at the end of that day."""
+
+    def test_a_credit_invoice_paid_today_still_shows_on_yesterdays_card(self):
+        import datetime
+        from apps.tenant.core.tests.factories import make_invoice
+        yesterday = self.today - datetime.timedelta(days=1)
+        make_invoice(self.w, invoice_type='PURCHASE', lines=[(self.w.product, 5, 1)], payment_type='CREDIT')
+        make_invoice(self.w, lines=[(self.w.product, 1, 100)], payment_type='CREDIT', partner=self.cs[0],
+                     sales_rep=self.rep, date=yesterday, due_date=yesterday - datetime.timedelta(days=3))
+        self.collect(self.cs[0], '100')                                  # paid today, allocated to it
+        reps = SalesRep.objects.filter(pk=self.rep.pk).select_related('treasury')
+        past = rep_dashboard(reps, yesterday)['cards'][0]
+        now = rep_dashboard(reps, self.today)['cards'][0]
+        self.assertEqual((past['credit_used'], past['overdue'], past['oldest_late']), (D('100'), D('100'), 3))
+        self.assertEqual((now['credit_used'], now['overdue'], now['oldest_late']), (D('0'), D('0'), 0))
+        assertInventoryMatchesLedger(self)
+
+    def test_pending_orders_say_now_on_a_past_day_only(self):
+        import datetime
+        login(self.client, self.w.admin)
+        yesterday = (self.today - datetime.timedelta(days=1)).isoformat()
+        self.assertContains(self.client.get(reverse('invoicing:rep_dashboard'), {'date': yesterday}), '(دلوقتي)')
+        self.assertNotContains(self.client.get(reverse('invoicing:rep_dashboard')), '(دلوقتي)')
+        self.assertNotIn('(دلوقتي)', self.client.get(reverse('invoicing:rep_dashboard_data')).json()['html'])
+
+
+class OpenInvoicesAsOfTests(_VisitsBase):
+    """open_invoices(as_of=…) is a real cut at the end of that day: later invoices, returns and receipts left out."""
+
+    def test_later_invoices_and_payments_are_left_out(self):
+        import datetime
+        from apps.tenant.accounting.allocation_services import open_invoices
+        from apps.tenant.core.tests.factories import make_invoice
+        two_days_ago = self.today - datetime.timedelta(days=2)
+        yesterday = self.today - datetime.timedelta(days=1)
+        make_invoice(self.w, invoice_type='PURCHASE', lines=[(self.w.product, 5, 1)], payment_type='CREDIT')
+        old = make_invoice(self.w, lines=[(self.w.product, 1, 100)], payment_type='CREDIT', partner=self.cs[1],
+                           date=two_days_ago)
+        make_invoice(self.w, lines=[(self.w.product, 1, 50)], payment_type='CREDIT', partner=self.cs[1])   # today
+        self.collect(self.cs[1], '30')                                   # today, not allocated to «old»
+        then = open_invoices([self.cs[1]], 'SALE', as_of=yesterday)[self.cs[1].pk]
+        self.assertEqual([(r['invoice'].pk, r['outstanding']) for r in then['rows']], [(old.pk, D('100'))])
+        self.assertEqual(then['balance'], D('100'))
+        now = open_invoices([self.cs[1]], 'SALE')[self.cs[1].pk]
+        self.assertEqual(now['open_total'], D('120'))                    # 150 − 30 paid today
+        assertInventoryMatchesLedger(self)

@@ -204,11 +204,13 @@ def get_partner_full_statement(partner, start_date=None, end_date=None):
     }
 
 
-def batch_get_partners_balances(partner_ids=None, partner_qs=None):
+def batch_get_partners_balances(partner_ids=None, partner_qs=None, as_of=None):
     """
     أرصدة مجموعة شركاء من دفتر الأستاذ في استعلام واحد: {partner_id: {period_debit, period_credit,
     final_balance (مدين − دائن على حساباته), transactions_count, partner}}. القيود الملغاة بقيد عكسي
     (المستند الملغي) مش بتتعد في المجاميع ولا في عدد الحركات — الرصيد هو هو.
+    ``as_of``: الرصيد في آخر اليوم ده — كل القيود المرحّلة لحد التاريخ ده (قيد اتعكس بعده بيتعد؛ قيد وعكسه
+    الاتنين قبله بيلغوا بعض في المجموع).
     """
     if partner_qs is None:
         partner_qs = Partner.objects.filter(is_active=True)
@@ -219,7 +221,9 @@ def batch_get_partners_balances(partner_ids=None, partner_qs=None):
         return {}
     accounts = {p.pk: [a for a in _accounts(p) if a] for p in partners}
     all_ids = {a for ids in accounts.values() for a in ids}
-    sums = {r['account_id']: r for r in _partner_items(all_ids).order_by().values('account_id').annotate(
+    items = (_partner_items(all_ids) if as_of is None else
+             JournalItem.objects.filter(account_id__in=all_ids, entry__status='POSTED', entry__date__lte=as_of))
+    sums = {r['account_id']: r for r in items.order_by().values('account_id').annotate(
         d=Sum('debit'), c=Sum('credit'), n=Count('entry_id', distinct=True))}
     out = {}
     for p in partners:

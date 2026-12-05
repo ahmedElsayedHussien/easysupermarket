@@ -36,6 +36,8 @@ def open_invoices(partners, kind, as_of=None, exclude_voucher_id=None, add_back=
     """{partner_id: {'rows': [...], 'balance': side balance, 'open_total', 'not_on_invoices'}}.
 
     rows (oldest first): invoice, credit, returned, allocated, outstanding, due, days_overdue.
+    ``as_of``: everything as it stood at the end of that day — invoices and returns dated up to it, allocations of
+    receipts dated up to it, the partner's balance at the end of it, and days overdue counted to it.
     ``add_back``: a posted voucher being (re)allocated — its amount is put back on the balance
     so it is not already counted as an oldest-first settlement."""
     from apps.tenant.invoicing.models import Invoice
@@ -47,14 +49,21 @@ def open_invoices(partners, kind, as_of=None, exclude_voucher_id=None, add_back=
     if not partners:
         return {}
     today = as_of or datetime.date.today()
-    returned_sq = (Invoice.objects.filter(parent_invoice=OuterRef('pk'), status=Invoice.POSTED,
-                                          invoice_type=RETURN_OF[kind])
+    returned = Invoice.objects.filter(parent_invoice=OuterRef('pk'), status=Invoice.POSTED, invoice_type=RETURN_OF[kind])
+    if as_of is not None:
+        returned = returned.filter(date__lte=as_of)
+    returned_sq = (returned
                    .order_by().values('parent_invoice').annotate(s=Sum(_credit_part())).values('s'))
     allocs = VoucherAllocation.objects.filter(invoice=OuterRef('pk'), voucher__status=Voucher.POSTED)
+    if as_of is not None:
+        allocs = allocs.filter(voucher__date__lte=as_of)
     if exclude_voucher_id:
         allocs = allocs.exclude(voucher_id=exclude_voucher_id)
     alloc_sq = allocs.order_by().values('invoice').annotate(s=Sum('amount')).values('s')
-    invoices = (Invoice.objects.filter(partner__in=partners, status=Invoice.POSTED, invoice_type=kind)
+    invoices = Invoice.objects.filter(partner__in=partners, status=Invoice.POSTED, invoice_type=kind)
+    if as_of is not None:
+        invoices = invoices.filter(date__lte=as_of)
+    invoices = (invoices
                 .annotate(credit=_credit_part(),
                           returned=Coalesce(Subquery(returned_sq, output_field=MONEY), Value(ZERO), output_field=MONEY),
                           allocated=Coalesce(Subquery(alloc_sq, output_field=MONEY), Value(ZERO), output_field=MONEY))
@@ -63,7 +72,8 @@ def open_invoices(partners, kind, as_of=None, exclude_voucher_id=None, add_back=
     for inv in invoices:
         by_partner.setdefault(inv.partner_id, []).append(inv)
 
-    balances = batch_get_partners_balances(partner_qs=Partner.objects.filter(pk__in=[p.pk for p in partners]))
+    balances = batch_get_partners_balances(partner_qs=Partner.objects.filter(pk__in=[p.pk for p in partners]),
+                                           as_of=as_of)
     out = {}
     for p in partners:
         final = (balances.get(p.pk) or {}).get('final_balance') or ZERO

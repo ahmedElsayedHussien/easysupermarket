@@ -22,7 +22,7 @@
         <div class="kv"><span>💵 الفلوس معاه</span><b>{{ c.cash|floatformat:"2g" }}</b></div>
         <div class="kv"><span>📒 الآجل</span><b>{{ c.credit_used|floatformat:"2g" }}{% if c.credit_limit is not None %} / {{ c.credit_limit|floatformat:"2g" }} ({{ c.credit_pct }}%){% else %} — مفيش حد{% endif %}</b></div>
         <div class="kv"><span>⏳ منه متأخر</span><b>{{ c.overdue|floatformat:"2g" }}</b></div>
-        <div class="kv"><span>📋 طلبات مستنية</span><b>تحميل {{ c.pending_loading }} · تفريغ {{ c.pending_unloading }}</b></div>
+        <div class="kv"><span>📋 طلبات مستنية{% if not is_today %} (دلوقتي){% endif %}</span><b>تحميل {{ c.pending_loading }} · تفريغ {{ c.pending_unloading }}</b></div>
         <div class="kv"><span>🕒 آخر حركة</span><b>{% if c.last_activity %}{{ c.last_activity|time:"H:i" }}{% else %}—{% endif %}</b></div>
         <div class="links">
             {% if perms.invoicing.view_rep_visits %}<a href="{% url 'invoicing:rep_visits_report' %}?rep={{ c.rep.id }}&from={{ date|date:'Y-m-d' }}&to={{ date|date:'Y-m-d' }}">🧭 الالتزام</a>{% endif %}

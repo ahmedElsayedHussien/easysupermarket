@@ -53,8 +53,9 @@ def rep_dashboard(reps, date, now=None, alerts_only=False):
         collected[rep_of_box[row['treasury_id']]] = row
     no_sale_last = dict(RepVisit.objects.filter(rep_id__in=ids, date=date).order_by().values('rep_id')
                         .annotate(last=Max('created_at')).values_list('rep_id', 'last'))
-    cash = cash_balances(reps, as_of=None if date >= now.date() else date)   # a past day: at the end of it
-    open_rows = rep_open_rows(reps)
+    past = date < now.date()
+    cash = cash_balances(reps, as_of=date if past else None)          # a past day: at the end of it
+    open_rows = rep_open_rows(reps, as_of=date if past else None)     # a past day: credit at the end of it
     exposure = rep_credit_exposure(reps, open_rows=open_rows)
     loading = dict(LoadingOrder.objects.filter(rep_id__in=ids, status__in=[LoadingOrder.PENDING, LoadingOrder.APPROVED])
                    .order_by().values('rep_id').annotate(n=Count('id')).values_list('rep_id', 'n'))

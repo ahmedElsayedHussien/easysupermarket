@@ -367,6 +367,7 @@ def rep_dashboard_data(request):
     from django.template.loader import render_to_string
     from .rep_dashboard import as_json
     date, alerts_only, data = _rep_dashboard_data(request)
-    html = render_to_string('invoicing/_rep_dashboard_cards.html', {**data, 'date': date, 'alerts_only': alerts_only},
+    html = render_to_string('invoicing/_rep_dashboard_cards.html', {**data, 'date': date, 'alerts_only': alerts_only,
+                                                                       'is_today': date == timezone.localdate()},
                             request=request)
     return JsonResponse({'date': date.isoformat(), **as_json(data), 'html': html})
