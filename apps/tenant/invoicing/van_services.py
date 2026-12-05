@@ -685,7 +685,7 @@ def returnable_for(partner, product_ids=None, rep=None):
     With ``rep``: only that rep's own invoices (never POS or another rep's sales). Goods only."""
     from django.db.models import Case, DecimalField, F, When
     from django.db.models.functions import Coalesce
-    qs = InvoiceLine.objects.filter(invoice__partner=partner, invoice__status=Invoice.POSTED,
+    qs = InvoiceLine.objects.filter(is_bonus=False, invoice__partner=partner, invoice__status=Invoice.POSTED,
                                     invoice__invoice_type__in=[Invoice.SALE, Invoice.RETURN_SALE]).exclude(
         product__product_type__in=['SERVICE', 'SERIALIZED'])
     if rep is not None:
@@ -704,6 +704,7 @@ def returnable_for(partner, product_ids=None, rep=None):
 def _new_invoice(rep, user, kind, partner, cart, notes, **extra):
     from apps.tenant.services.invoice_service import confirm_invoice
     invoice = Invoice.objects.create(
+        source=Invoice.SOURCE_REP_APP,                        # the rep app: sales and returns (with or without invoice)
         invoice_type=kind, branch=rep.van_warehouse.branch, warehouse=rep.van_warehouse, partner=partner,
         date=timezone.localdate(), status=Invoice.DRAFT, cashier=user, sales_rep=rep,
         discount_percentage=cart['invoice_disc'], notes=(notes or '').strip()[:500] or

@@ -10,7 +10,7 @@ Lifecycle:
 """
 from django.utils import timezone
 from django.db import models
-from apps.tenant.core.money import MoneyField, line_amounts
+from apps.tenant.core.money import MoneyField, QtyField, line_amounts
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from decimal import Decimal
@@ -255,6 +255,13 @@ class Invoice(models.Model):
         related_name='cashier_invoices',
         verbose_name='الكاشير'
     )
+    # where the invoice was made — set by every creation path (UNKNOWN = not said: no bonus); promotions read it
+    SOURCE_POS, SOURCE_OFFICE, SOURCE_REP_APP, SOURCE_REP_SHORTAGE, SOURCE_UNKNOWN = (
+        'POS', 'OFFICE', 'REP_APP', 'REP_SHORTAGE', 'UNKNOWN')
+    SOURCE_CHOICES = [(SOURCE_POS, 'نقطة البيع'), (SOURCE_OFFICE, 'المكتب'), (SOURCE_REP_APP, 'تطبيق المندوب'),
+                      (SOURCE_REP_SHORTAGE, 'فاتورة عجز مندوب'), (SOURCE_UNKNOWN, 'غير محدد')]
+    source = models.CharField(max_length=12, choices=SOURCE_CHOICES, default=SOURCE_UNKNOWN, db_index=True,
+                              verbose_name='مصدر الفاتورة')
     pos_session = models.ForeignKey(
         POSSession,
         on_delete=models.PROTECT,
@@ -577,6 +584,15 @@ class InvoiceLine(models.Model):
     CONDITION_CHOICES = [(SOUND, 'سليم — يتباع تاني'), (DAMAGED, 'تالف')]
     return_condition = models.CharField(max_length=10, choices=CONDITION_CHOICES, default=SOUND,
                                         verbose_name='حالة المرتجع')
+    # «🎁 بونص»: a free line of a promotion (unit_price = the customer's price, discount 100% → net 0, tax 0); its
+    # FIFO cost goes to «مصروف عروض وبونص». The rule is snapshotted at posting (returns read it, not the promotion).
+    is_bonus = models.BooleanField(default=False, db_index=True, verbose_name='بونص')
+    promotion = models.ForeignKey('pricing.Promotion', on_delete=models.PROTECT, null=True, blank=True,
+                                  related_name='invoice_lines', verbose_name='العرض')
+    bonus_buy_qty = QtyField(max_digits=18, decimal_places=4, null=True, blank=True,
+                             verbose_name='كمية الشرط وقت الترحيل')
+    bonus_free_qty = QtyField(max_digits=18, decimal_places=4, null=True, blank=True,
+                              verbose_name='كمية البونص وقت الترحيل')
     # the warehouse the goods of this line really entered (a return) or left (a sale) — for a damaged return
     # the damaged-goods warehouse, not the invoice's; a cancel undoes the move there. Null on old lines.
     stock_warehouse = models.ForeignKey('inventory.Warehouse', on_delete=models.PROTECT, null=True, blank=True,
@@ -954,6 +970,7 @@ class Quotation(models.Model):
             self.restore_legacy_stock()
 
             invoice = Invoice.objects.create(
+                source=Invoice.SOURCE_OFFICE,                 # a quotation converted at the office
                 invoice_type=Invoice.SALE,
                 partner=self.partner,
                 branch=self.branch,

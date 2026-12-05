@@ -44,7 +44,7 @@ def inventory_turnover(request):
     date_from, date_to = _dates(request, 90)
     days = max((date_to - date_from).days + 1, 1)
     warehouses = _warehouses(request)
-    sold = {r['product_id']: r for r in InvoiceLine.objects.filter(
+    sold = {r['product_id']: r for r in InvoiceLine.objects.filter(is_bonus=False, 
         invoice__status=Invoice.POSTED, invoice__date__gte=date_from, invoice__date__lte=date_to,
         invoice__warehouse__in=warehouses, invoice__invoice_type__in=[Invoice.SALE, Invoice.RETURN_SALE],
     ).order_by().values('product_id').annotate(

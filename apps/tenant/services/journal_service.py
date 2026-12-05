@@ -351,11 +351,12 @@ def post_sale_invoice(invoice) -> 'JournalEntry':
     if invoice.payment_type not in ('CASH', 'SPLIT') or (invoice.payment_type == 'SPLIT' and (invoice.paid_cash or 0) <= 0):
         rounding_amount = Decimal('0')
 
-    # Total COGS from all lines
-    from django.db.models import Sum
-    total_cogs = invoice.lines.aggregate(
-        c=Sum('cogs_amount')
-    )['c'] or Decimal('0')
+    # Total COGS from all lines; the bonus lines' cost goes to «مصروف عروض وبونص», never cost of sales
+    from django.db.models import Q as _Q, Sum
+    cogs = invoice.lines.aggregate(c=Sum('cogs_amount', filter=_Q(is_bonus=False)),
+                                   b=Sum('cogs_amount', filter=_Q(is_bonus=True)))
+    total_cogs = cogs['c'] or Decimal('0')
+    bonus_cogs = cogs['b'] or Decimal('0')
 
     # --- Create Entry (Accounts Receivable) ---
     is_return = invoice.invoice_type == 'RETURN_SALE'
@@ -527,6 +528,14 @@ def post_sale_invoice(invoice) -> 'JournalEntry':
             credit=service_revenue_net,
             description=f'إيرادات المصنعيات والخدمات - {invoice.invoice_number}'
         ))
+
+    # the bonus cost: Dr «مصروف عروض وبونص» / Cr Inventory (no revenue, no tax)
+    if bonus_cogs > 0:
+        from apps.tenant.accounting.promotions_account import promotions_account
+        items_to_create.append(JournalItem(entry=entry, account=promotions_account(), debit=bonus_cogs,
+                                           credit=Decimal('0'), description=f'تكلفة بونص عروض - {invoice.invoice_number}'))
+        items_to_create.append(JournalItem(entry=entry, account=inventory_account, debit=Decimal('0'),
+                                           credit=bonus_cogs, description=f'إخراج مخزون بونص - {invoice.invoice_number}'))
 
     # COGS entry: Dr COGS / Cr Inventory
     if total_cogs > 0:

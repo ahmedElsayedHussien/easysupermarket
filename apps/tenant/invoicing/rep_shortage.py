@@ -93,6 +93,7 @@ def create_shortage_invoice(rep, source, rows, user=None, unloading_line_ids=())
             raise ValidationError('اكتب كمية لصنف واحد على الأقل.')
         label = ('فاتورة عجز توالف عربية' if source == DAMAGED else 'فاتورة عجز عربية') + f' {rep_name(rep)}'
         invoice = Invoice.objects.create(
+            source=Invoice.SOURCE_REP_SHORTAGE,               # never a bonus
             invoice_type=Invoice.SALE, payment_type=Invoice.CASH, partner=partner, sales_rep=rep,
             branch=warehouse.branch, warehouse=warehouse, treasury=rep.treasury, status=Invoice.DRAFT,
             date=timezone.localdate(),

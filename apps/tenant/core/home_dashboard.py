@@ -62,7 +62,7 @@ def day_figures(request, today):
     if sales_y > 0:
         change = round(float((sales - sales_y) / sales_y * 100), 1)
 
-    lines = filter_by_branch(InvoiceLine.objects.filter(
+    lines = filter_by_branch(InvoiceLine.objects.filter(is_bonus=False, 
         invoice__status=Invoice.POSTED, invoice__date=today, invoice__invoice_type__in=[S, R]),
         request, field='invoice__branch')
     agg = lines.aggregate(
@@ -124,7 +124,7 @@ def week_chart(request, today):
 
 def top_items(request, today):
     from apps.tenant.invoicing.models import Invoice, InvoiceLine
-    qs = filter_by_branch(InvoiceLine.objects.filter(
+    qs = filter_by_branch(InvoiceLine.objects.filter(is_bonus=False, 
         invoice__status=Invoice.POSTED, invoice__date=today, invoice__invoice_type=Invoice.SALE),
         request, field='invoice__branch')
     rows = list(qs.values('product_id', 'product__name')

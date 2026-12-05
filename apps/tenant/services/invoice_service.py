@@ -104,6 +104,14 @@ def _confirm_invoice_core(invoice_id: int):
             f'الفاتورة "{invoice.invoice_number}" لا تحتوي على بنود.'
         )
 
+    # البونص: a sale's bonus lines are checked against what it earns (rep app / office only); returns of a bonus, or
+    # from an invoice carrying one, wait for the bonus returns
+    from apps.tenant.invoicing.bonus import check_bonus_lines, check_bonus_returns
+    if invoice.invoice_type == Invoice.SALE:
+        check_bonus_lines(invoice, lines)
+    elif invoice.invoice_type == Invoice.RETURN_SALE:
+        check_bonus_returns(invoice, lines)
+
     # -------------------------------------------------------------------------
     # SALE and RETURN_PURCHASE invoice processing (Stock OUT)
     # -------------------------------------------------------------------------

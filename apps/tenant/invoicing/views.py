@@ -104,7 +104,7 @@ def pos_view(request):
         current_warehouse = warehouses.filter(branch=current_branch).first() if current_branch else None
     
     # Fetch latest sale prices for products
-    latest_sale_lines = InvoiceLine.objects.filter(
+    latest_sale_lines = InvoiceLine.objects.filter(is_bonus=False, 
         invoice__invoice_type='SALE',
         invoice__status='POSTED'
     ).order_by('-id').values('product_id', 'unit_price')[:1000]
@@ -619,6 +619,7 @@ def purchase_invoice_view(request):
                     ewallet_id = def_w.id if def_w else None
 
                 invoice = Invoice.objects.create(
+                    source=Invoice.SOURCE_OFFICE,             # purchases are made at the office
                     invoice_type=invoice_type,
                     partner=supplier,
                     warehouse=warehouse,
@@ -1508,6 +1509,7 @@ def complete_sale(request):
 
                 # Totals are recomputed from lines by recalculate_totals(); start from zero.
                 invoice = Invoice.objects.create(
+                    source=Invoice.SOURCE_POS,                # the POS (= the shop's sale): never a bonus
                     invoice_type=Invoice.SALE,
                     branch=branch,
                     warehouse=warehouse,
@@ -1992,6 +1994,7 @@ def process_invoice_return(request, invoice_id):
 
             # Create Return Invoice
             return_invoice = Invoice.objects.create(
+                source=original_invoice.source,               # a return takes the source of its invoice
                 invoice_type=return_type,
                 partner=original_invoice.partner,
                 treasury_id=treasury_id,
@@ -2186,6 +2189,7 @@ def sales_return_no_invoice(request):
 
             with transaction.atomic():
                 return_invoice = Invoice.objects.create(
+                    source=Invoice.SOURCE_OFFICE,             # a return without invoice made at the office
                     invoice_type=Invoice.RETURN_SALE, partner=partner, branch=branch, warehouse=warehouse,
                     treasury=treasury if payment_type == Invoice.CASH else None,
                     bank_account=bank_account, ewallet=ewallet, payment_type=payment_type,

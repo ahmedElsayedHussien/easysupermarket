@@ -1739,7 +1739,7 @@ def api_products(request):
         current_branch = get_branch_scope(request)
 
     from apps.tenant.invoicing.models import InvoiceLine
-    latest_sale_lines = InvoiceLine.objects.filter(
+    latest_sale_lines = InvoiceLine.objects.filter(is_bonus=False, 
         invoice__invoice_type='SALE',
         invoice__status='POSTED'
     ).order_by('-id').values('product_id', 'unit_price')[:1000]

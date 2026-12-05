@@ -557,7 +557,7 @@ def day(request):
     closing = _box_balance_until(rep, d)
     base = F('quantity') * Coalesce(F('uom__conversion_factor'), Decimal('1'))
     qty = DecimalField(max_digits=20, decimal_places=4)
-    items = list(InvoiceLine.objects.filter(invoice__in=[i.id for i in invoices if i.status == Invoice.POSTED]).order_by()
+    items = list(InvoiceLine.objects.filter(is_bonus=False, invoice__in=[i.id for i in invoices if i.status == Invoice.POSTED]).order_by()
                  .values('product__name').annotate(
                      sold=Coalesce(Sum(base, filter=Q(invoice__invoice_type=Invoice.SALE)), ZERO, output_field=qty),
                      back=Coalesce(Sum(base, filter=Q(invoice__invoice_type=Invoice.RETURN_SALE)), ZERO, output_field=qty),

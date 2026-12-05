@@ -206,7 +206,7 @@ def admin_dashboard(request):
         When(invoice_type='SALE', then=F('total_amount')),
         When(invoice_type='RETURN_SALE', then=-F('total_amount')),
         default=Decimal('0'), output_field=money))).values_list('date', 'net'))
-    day_lines = {r['invoice__date']: r for r in InvoiceLine.objects.filter(
+    day_lines = {r['invoice__date']: r for r in InvoiceLine.objects.filter(is_bonus=False, 
         invoice__invoice_type__in=['SALE', 'RETURN_SALE'], invoice__status='POSTED',
         invoice__date__gte=week_start, invoice__date__lte=today,
     ).order_by().values('invoice__date').annotate(
@@ -228,7 +228,7 @@ def admin_dashboard(request):
         profit_data.append(round(day_profit_margin, 1))
 
     # Calculate overall avg profit margin (Net Revenue - Net COGS)
-    all_time_lines = InvoiceLine.objects.filter(
+    all_time_lines = InvoiceLine.objects.filter(is_bonus=False, 
         invoice__invoice_type__in=['SALE', 'RETURN_SALE'],
         invoice__status='POSTED'
     ).aggregate(

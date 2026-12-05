@@ -188,7 +188,7 @@ class ProductSalesReportView(CsvExportMixin, CustomPermissionRequiredMixin, List
 
     def get_queryset(self):
         # Base query: Posted Sales Invoices and Returns
-        qs = InvoiceLine.objects.filter(
+        qs = InvoiceLine.objects.filter(is_bonus=False, 
             invoice__invoice_type__in=[Invoice.SALE, Invoice.RETURN_SALE],
             invoice__status=Invoice.POSTED
         )
@@ -287,7 +287,7 @@ class PeriodSalesReportView(CsvExportMixin, CustomPermissionRequiredMixin, ListV
         ]
 
     def get_queryset(self):
-        qs = InvoiceLine.objects.filter(
+        qs = InvoiceLine.objects.filter(is_bonus=False, 
             invoice__invoice_type__in=[Invoice.SALE, Invoice.RETURN_SALE],
             invoice__status=Invoice.POSTED
         )
@@ -395,7 +395,7 @@ class DetailedSalesReportView(CsvExportMixin, CustomPermissionRequiredMixin, Lis
         ]
 
     def get_queryset(self):
-        qs = InvoiceLine.objects.filter(
+        qs = InvoiceLine.objects.filter(is_bonus=False, 
             invoice__invoice_type__in=[Invoice.SALE, Invoice.RETURN_SALE],
             invoice__status=Invoice.POSTED
         ).select_related('invoice', 'invoice__partner', 'product')
@@ -507,7 +507,7 @@ class ItemProfitabilityReportView(CsvExportMixin, CustomPermissionRequiredMixin,
         ]
 
     def get_queryset(self):
-        qs = InvoiceLine.objects.filter(
+        qs = InvoiceLine.objects.filter(is_bonus=False, 
             invoice__invoice_type__in=[Invoice.SALE, Invoice.RETURN_SALE],
             invoice__status=Invoice.POSTED
         )
@@ -807,7 +807,7 @@ class ProductPurchasesReportView(CsvExportMixin, CustomPermissionRequiredMixin, 
         ]
 
     def get_queryset(self):
-        qs = InvoiceLine.objects.filter(
+        qs = InvoiceLine.objects.filter(is_bonus=False, 
             invoice__invoice_type=Invoice.PURCHASE,
             invoice__status=Invoice.POSTED
         )
@@ -904,7 +904,7 @@ class DetailedPurchasesReportView(CsvExportMixin, CustomPermissionRequiredMixin,
         ]
 
     def get_queryset(self):
-        qs = InvoiceLine.objects.filter(
+        qs = InvoiceLine.objects.filter(is_bonus=False, 
             invoice__invoice_type__in=[Invoice.PURCHASE, Invoice.RETURN_PURCHASE],
             invoice__status=Invoice.POSTED
         ).select_related('invoice', 'invoice__partner', 'product')
@@ -970,7 +970,7 @@ class PeriodPurchasesReportView(CsvExportMixin, CustomPermissionRequiredMixin, L
         ]
 
     def get_queryset(self):
-        qs = InvoiceLine.objects.filter(
+        qs = InvoiceLine.objects.filter(is_bonus=False, 
             invoice__invoice_type=Invoice.PURCHASE,
             invoice__status=Invoice.POSTED
         )
@@ -996,7 +996,7 @@ class PeriodPurchasesReportView(CsvExportMixin, CustomPermissionRequiredMixin, L
         ).order_by('-period')
         
         # Calculate Returns for the same periods
-        returns_qs = InvoiceLine.objects.filter(
+        returns_qs = InvoiceLine.objects.filter(is_bonus=False, 
             invoice__invoice_type=Invoice.RETURN_PURCHASE,
             invoice__status=Invoice.POSTED
         )
@@ -1061,7 +1061,7 @@ class PurchasePriceVariationReportView(CsvExportMixin, CustomPermissionRequiredM
     def get_queryset(self):
         from django.db.models import Min, Max, Avg, Subquery, OuterRef
         
-        qs = InvoiceLine.objects.filter(
+        qs = InvoiceLine.objects.filter(is_bonus=False, 
             invoice__invoice_type=Invoice.PURCHASE,
             invoice__status=Invoice.POSTED
         )
@@ -1084,7 +1084,7 @@ class PurchasePriceVariationReportView(CsvExportMixin, CustomPermissionRequiredM
 
         # We need the last purchase price per product
         # Subquery to get the unit_price of the most recent purchase line for a product
-        last_price_base = filter_by_branch(InvoiceLine.objects.filter(
+        last_price_base = filter_by_branch(InvoiceLine.objects.filter(is_bonus=False, 
             product_id=OuterRef('product__id'),
             invoice__invoice_type=Invoice.PURCHASE,
             invoice__status=Invoice.POSTED
@@ -1802,7 +1802,7 @@ class ItemMovementReportView(CsvExportMixin, CustomPermissionRequiredMixin, List
         if object_list:
             from apps.tenant.invoicing.models import InvoiceLine
             references = [obj.reference for obj in object_list if obj.reference]
-            inv_lines = filter_by_branch(InvoiceLine.objects.filter(
+            inv_lines = filter_by_branch(InvoiceLine.objects.filter(is_bonus=False, 
                 invoice__invoice_number__in=references
             ), self.request, 'invoice__branch').select_related('invoice') if references else []
             
@@ -2075,13 +2075,13 @@ class IncomeStatementReportView(BranchRestrictedDenyMixin, CustomPermissionRequi
         net_revenue = net_sales - net_returns
 
         # 3. Cost of Goods Sold (COGS)
-        sales_cogs = filter_by_branch(InvoiceLine.objects.filter(
+        sales_cogs = filter_by_branch(InvoiceLine.objects.filter(is_bonus=False, 
             invoice__invoice_type=Invoice.SALE,
             invoice__status=Invoice.POSTED,
             invoice__date__range=[date_from_obj, date_to_obj]
         ), self.request, 'invoice__branch').aggregate(total_cogs=Sum('cogs_amount'))['total_cogs'] or 0
         
-        returns_cogs = filter_by_branch(InvoiceLine.objects.filter(
+        returns_cogs = filter_by_branch(InvoiceLine.objects.filter(is_bonus=False, 
             invoice__invoice_type=Invoice.RETURN_SALE,
             invoice__status=Invoice.POSTED,
             invoice__date__range=[date_from_obj, date_to_obj]
@@ -2250,7 +2250,7 @@ class IncomeStatementDetailView(BranchRestrictedDenyMixin, CustomPermissionRequi
         elif detail_type == 'cogs':
             title = "تفاصيل تكلفة البضاعة المباعة (COGS)"
             badge_type = "cogs"
-            qs = InvoiceLine.objects.filter(
+            qs = InvoiceLine.objects.filter(is_bonus=False, 
                 invoice__invoice_type__in=[Invoice.SALE, Invoice.RETURN_SALE],
                 invoice__status=Invoice.POSTED,
                 invoice__date__range=[date_from_obj, date_to_obj]
