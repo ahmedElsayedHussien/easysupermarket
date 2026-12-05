@@ -224,7 +224,7 @@ class ShiftFiguresAgreeTests(TestCase):
 
     def test_three_screens_agree_and_closed_report_keeps_counted_figures(self):
         from apps.tenant.accounting.models import Voucher
-        from apps.tenant.core.reports_views import get_pos_session_details
+        from apps.tenant.core.reports_views.shifts import get_pos_session_details
         from apps.tenant.invoicing.views import get_shift_stats_data
         c = login(self.client, self.w.cashier)
         c.post(reverse('invoicing:pos_open_shift'), {'treasury_id': self.w.treasury.pk})

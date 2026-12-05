@@ -94,7 +94,7 @@ class EServiceShiftCashTests(TestCase):
         self.assertAlmostEqual(data['eservice_cash'], 102)
 
     def test_shift_report_detail_includes_eservice(self):
-        from apps.tenant.core.reports_views import get_pos_session_details
+        from apps.tenant.core.reports_views.shifts import get_pos_session_details
         make_op(self.w, self.machine, T.CASH_OUT, D('200'), rev=D('4'), session=self.session)  # -196
         dt = get_pos_session_details(self.session)
         self.assertEqual(dt['total_eservice_cash'], D('-196'))

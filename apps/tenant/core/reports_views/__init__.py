@@ -1,11 +1,12 @@
 """التقارير (core.reports_views): a package; every name the old module had is re-exported here, so urls.py and
 every old import keep working."""
-from .sales import (  # noqa: F401
+from ._common import (
     EXPORT_MAX_ROWS,
     _date_param,
-    _scope_treasuries,
     BranchRestrictedDenyMixin,
     CsvExportMixin,
+)
+from .sales import (
     ProductSalesReportView,
     PeriodSalesReportView,
     DetailedSalesReportView,
@@ -14,6 +15,8 @@ from .sales import (  # noqa: F401
     UserSalesReportView,
     CustomerDebtsReportView,
     SalesReturnsReportView,
+)
+from .purchases import (
     ProductPurchasesReportView,
     DetailedPurchasesReportView,
     PeriodPurchasesReportView,
@@ -23,6 +26,8 @@ from .sales import (  # noqa: F401
     SupplierDebtsReportView,
     UserPurchasesReportView,
     PurchaseReturnsReportView,
+)
+from .inventory import (
     LowStockReportView,
     OverstockReportView,
     ProductExpiryReportView,
@@ -30,25 +35,93 @@ from .sales import (  # noqa: F401
     WarehouseStockReportView,
     ItemMovementReportView,
     SlowMovingReportView,
+)
+from .income import (
     _get_operating_expense_account_ids,
     IncomeStatementReportView,
     IncomeStatementDetailView,
     ExpenseReportView,
+)
+from .treasury import (
+    _scope_treasuries,
     TreasuryStatementReportView,
     LiquidityPositionReportView,
     CashVouchersReportView,
     InternalTransfersReportView,
+    CashFlowReportView,
+)
+from .shifts import (
     get_pos_session_details,
     ShiftReportView,
     ShiftDetailView,
     shift_detail_api,
+)
+from .shift_export import (
+    export_shift_detail_excel,
+)
+from .ledger import (
     TrialBalanceReportView,
     _ledger_quick_ranges,
     GeneralLedgerReportView,
+)
+from .taxes import (
     TaxReportView,
     EInvoicingReportView,
-    export_shift_detail_excel,
+)
+from .assets_loans import (
     FixedAssetReportView,
     LoanReportView,
-    CashFlowReportView,
 )
+
+__all__ = [
+    'EXPORT_MAX_ROWS',
+    '_date_param',
+    'BranchRestrictedDenyMixin',
+    'CsvExportMixin',
+    'ProductSalesReportView',
+    'PeriodSalesReportView',
+    'DetailedSalesReportView',
+    'CustomerBalancesReportView',
+    'ItemProfitabilityReportView',
+    'UserSalesReportView',
+    'CustomerDebtsReportView',
+    'SalesReturnsReportView',
+    'ProductPurchasesReportView',
+    'DetailedPurchasesReportView',
+    'PeriodPurchasesReportView',
+    'PurchasePriceVariationReportView',
+    'SupplierBalancesReportView',
+    'PartnersReportView',
+    'SupplierDebtsReportView',
+    'UserPurchasesReportView',
+    'PurchaseReturnsReportView',
+    'LowStockReportView',
+    'OverstockReportView',
+    'ProductExpiryReportView',
+    'InventoryValuationReportView',
+    'WarehouseStockReportView',
+    'ItemMovementReportView',
+    'SlowMovingReportView',
+    '_get_operating_expense_account_ids',
+    'IncomeStatementReportView',
+    'IncomeStatementDetailView',
+    'ExpenseReportView',
+    '_scope_treasuries',
+    'TreasuryStatementReportView',
+    'LiquidityPositionReportView',
+    'CashVouchersReportView',
+    'InternalTransfersReportView',
+    'CashFlowReportView',
+    'get_pos_session_details',
+    'ShiftReportView',
+    'ShiftDetailView',
+    'shift_detail_api',
+    'export_shift_detail_excel',
+    'TrialBalanceReportView',
+    '_ledger_quick_ranges',
+    'GeneralLedgerReportView',
+    'TaxReportView',
+    'EInvoicingReportView',
+    'FixedAssetReportView',
+    'LoanReportView',
+]
