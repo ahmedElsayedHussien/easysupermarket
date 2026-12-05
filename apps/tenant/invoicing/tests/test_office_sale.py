@@ -730,3 +730,64 @@ class OfficeQuotationPriceGuardTests(OfficeSaleBase):
         post_office_sale(inv, self.user)
         self.assertEqual(type(self.q).objects.get(pk=self.q.pk).status, type(self.q).CONVERTED)
         assertInventoryMatchesLedger(self)
+
+
+class OfficeQuotationGoneDraftTests(OfficeSaleBase):
+    """A quotation whose office draft was deleted or cancelled is free again: opened or converted anew, a new link."""
+    setUp = OfficeQuotationTests.setUp
+    opened = OfficeQuotationTests.opened
+    submit = OfficeQuotationTests.submit
+
+    def draft(self):
+        self.submit(self.opened())
+        return Invoice.objects.get(source=Invoice.SOURCE_OFFICE, invoice_type=Invoice.SALE, status=Invoice.DRAFT)
+
+    def office_drafts(self):
+        return Invoice.objects.filter(source=Invoice.SOURCE_OFFICE, invoice_type=Invoice.SALE, status=Invoice.DRAFT)
+
+    def test_a_deleted_draft_unlinks_the_quotation(self):
+        draft = self.draft()
+        Invoice.objects.filter(pk=draft.pk).delete()
+        self.q.refresh_from_db()
+        self.assertIsNone(self.q.converted_invoice_id)                     # SET_NULL
+        state = self.opened()                                              # opens again, a new draft
+        self.assertEqual(state['quotation_id'], self.q.pk)
+        self.submit(state)
+        self.q.refresh_from_db()
+        self.assertEqual(self.q.converted_invoice_id, self.office_drafts().get().pk)
+
+    def test_a_deleted_draft_lets_the_old_convert_work(self):
+        from apps.tenant.services.invoice_service import confirm_invoice
+        Invoice.objects.filter(pk=self.draft().pk).delete()
+        inv = self.q.convert_to_invoice(user=self.user)
+        confirm_invoice(inv.id)
+        self.q.refresh_from_db()
+        self.assertEqual((self.q.status, self.q.converted_invoice_id), (type(self.q).CONVERTED, inv.pk))
+        assertInventoryMatchesLedger(self)
+
+    def test_a_cancelled_draft_counts_as_gone_for_the_open_button(self):
+        from apps.tenant.services.invoice_service import cancel_invoice
+        old = self.draft()
+        cancel_invoice(old.pk, user=self.user)
+        self.assertEqual(Invoice.objects.get(pk=old.pk).status, Invoice.CANCELLED)
+        r = self.client.get(self.open_url)                                 # not sent back to the cancelled draft
+        self.assertEqual(r.status_code, 200)
+        self.submit(r.context['state'])
+        new = self.office_drafts().get()
+        self.q.refresh_from_db()
+        self.assertEqual(self.q.converted_invoice_id, new.pk)              # a new link
+        post_office_sale(new, self.user)
+        self.q.refresh_from_db()
+        self.assertEqual(self.q.status, type(self.q).CONVERTED)
+        assertInventoryMatchesLedger(self)
+
+    def test_a_cancelled_draft_counts_as_gone_for_the_old_convert(self):
+        from apps.tenant.services.invoice_service import cancel_invoice, confirm_invoice
+        old = self.draft()
+        cancel_invoice(old.pk, user=self.user)
+        inv = self.q.convert_to_invoice(user=self.user)                    # passes, a new link
+        confirm_invoice(inv.id)
+        self.q.refresh_from_db()
+        self.assertEqual((self.q.status, self.q.converted_invoice_id), (type(self.q).CONVERTED, inv.pk))
+        self.assertNotEqual(inv.pk, old.pk)
+        assertInventoryMatchesLedger(self)
