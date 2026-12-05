@@ -188,6 +188,25 @@ class RepresentTests(ChequeBase):
         self.assertEqual(bal(notes), D('0'))
         self.assertEqual(self.fresh(c).status, ChequeStatus.COLLECTED)
 
+    def test_cancelling_after_a_re_presentation_reverses_exactly_one_entry(self):
+        notes = Cheque.get_notes_receivable_account()
+        customer_before, notes_before = bal(self.customer_acc), bal(notes)
+        c = self.received(amount='450')                                    # 1) receive
+        c.action_bounce('رصيد غير كافي', bounce_date=TODAY - DAY, user=self.manager)   # 2) bounce
+        self.fresh(c).action_represent(TODAY, user=self.manager)           # 3) re-present
+        reversals_before = c.action_logs.count()
+        self.fresh(c).action_cancel_receivable('العميل دفع كاش بدله', user=self.manager)  # 4) cancel
+        c = self.fresh(c)
+        self.assertEqual(c.status, ChequeStatus.CANCELLED)
+        self.assertEqual((bal(self.customer_acc), bal(notes)), (customer_before, notes_before))
+        # one reversal only: the re-presentation's (receive, bounce, re-present, its reversal = 4 entries)
+        from apps.tenant.accounting.models import JournalEntry
+        self.assertEqual(JournalEntry.objects.filter(reference__startswith=f'CHQ-{c.pk}-').count(), 3)
+        self.assertEqual(JournalEntry.objects.filter(reversal_of__reference__startswith=f'CHQ-{c.pk}-').count(), 1)
+        self.assertEqual(JournalEntry.objects.get(reversal_of__reference__startswith=f'CHQ-{c.pk}-').reversal_of_id,
+                         c.entry_represent_id)
+        self.assertEqual(c.action_logs.count(), reversals_before + 1)
+
     def test_the_screen_re_presents(self):
         c = self.received()
         c.action_bounce('x', bounce_date=TODAY, user=self.manager)
