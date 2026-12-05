@@ -243,3 +243,64 @@ class PromotionsAccountTests(TestCase):
         clear_cache()
         with self.assertRaisesMessage(ValidationError, 'اربطه من شاشة ربط الحسابات'):
             promotions_account()
+
+
+class PromotionStopAndLockTests(TestCase):
+    """Stopping needs no validation; a used promotion keeps its rule (buy / free product and quantity)."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.w = build_world()
+
+    def setUp(self):
+        self.manager = make_user('promo_lock_manager', branch=self.w.branch,
+                                 perms=('pricing.view_promotion', 'pricing.manage_promotion'))
+        login(self.client, self.manager)
+
+    def test_stopping_works_after_its_product_was_stopped_and_starting_again_is_refused(self):
+        from apps.tenant.inventory.models import Product
+        p = promo(self.w)
+        Product.objects.filter(pk=self.w.product.pk).update(is_active=False)
+        self.client.post(reverse('pricing:promotion_toggle', args=[p.pk]))
+        p.refresh_from_db()
+        self.assertFalse(p.is_active)                                    # stopped without the validation
+        r = self.client.post(reverse('pricing:promotion_toggle', args=[p.pk]), follow=True)
+        self.assertContains(r, 'مش نشط')
+        p.refresh_from_db()
+        self.assertFalse(p.is_active)                                    # starting is validated: refused
+
+    def test_a_used_promotion_keeps_its_rule(self):
+        from unittest import mock
+        p = promo(self.w, date_to=datetime.date(2026, 12, 31))
+        gift = make_product(self.w.category, 'هدية مقفولة')
+        b2 = make_branch('فرع القفل')
+        with mock.patch.object(svc, 'promotion_used', return_value=True):
+            for field, value in (('buy_qty', D('5')), ('free_qty', D('3')), ('free_product', gift),
+                                 ('buy_product', gift)):
+                fresh = Promotion.objects.get(pk=p.pk)
+                setattr(fresh, field, value)
+                with self.subTest(field), self.assertRaisesMessage(ValidationError, 'اعمل عرض جديد بالشرط الجديد'):
+                    svc.save_promotion(fresh, [])
+            fresh = Promotion.objects.get(pk=p.pk)                       # what may still change
+            fresh.name, fresh.date_to = 'اسم جديد', datetime.date(2027, 1, 15)
+            fresh.for_office = True
+            svc.save_promotion(fresh, [b2.pk])
+            svc.stop_promotion(fresh)
+        p.refresh_from_db()
+        self.assertEqual((p.name, p.date_to, p.for_office, p.is_active, list(p.branches.all())),
+                         ('اسم جديد', datetime.date(2027, 1, 15), True, False, [b2]))
+        self.assertEqual((p.buy_qty, p.free_qty), (D('10'), D('1')))
+
+    def test_the_form_of_a_used_promotion_locks_the_rule(self):
+        from unittest import mock
+        p = promo(self.w)
+        url = reverse('pricing:promotion_edit', args=[p.pk])
+        with mock.patch.object(svc, 'promotion_used', return_value=True):
+            page = self.client.get(url)
+            self.assertContains(page, 'الشرط والبونص مقفولين')
+            self.assertContains(page, 'name="buy_qty" min="0" step="any" disabled')
+            self.client.post(url, {'name': 'اسم من الشاشة', 'buy_product': self.w.product.pk, 'buy_qty': '99',
+                                   'free_qty': '9', 'date_from': '2026-12-01', 'for_rep_app': 'on',
+                                   'is_active': 'on'})
+        p.refresh_from_db()
+        self.assertEqual((p.name, p.buy_qty, p.free_qty), ('اسم من الشاشة', D('10'), D('1')))

@@ -50,10 +50,11 @@ def promotion_form(request, pk=None):
         try:
             products = {str(p.pk): p for p in _products()}
             promo.name = (request.POST.get('name') or '').strip()[:150]
-            promo.buy_product = products.get(request.POST.get('buy_product') or '')
-            promo.free_product = products.get(request.POST.get('free_product') or '') or promo.buy_product
-            promo.buy_qty = _qty(request.POST.get('buy_qty'), 'كمية الشرط')
-            promo.free_qty = _qty(request.POST.get('free_qty'), 'كمية البونص')
+            if not (promo.pk and svc.promotion_used(promo)):              # a used promotion keeps its rule
+                promo.buy_product = products.get(request.POST.get('buy_product') or '')
+                promo.free_product = products.get(request.POST.get('free_product') or '') or promo.buy_product
+                promo.buy_qty = _qty(request.POST.get('buy_qty'), 'كمية الشرط')
+                promo.free_qty = _qty(request.POST.get('free_qty'), 'كمية البونص')
             promo.max_free_per_invoice = _qty(request.POST.get('max_free_per_invoice'), 'أقصى بونص', required=False)
             promo.date_from = parse_date(request.POST.get('date_from') or '') or promo.date_from
             promo.date_to = parse_date(request.POST.get('date_to') or '')
@@ -68,6 +69,7 @@ def promotion_form(request, pk=None):
             messages.error(request, ' '.join(e.messages))
     return render(request, 'pricing/promotion_form.html', {
         'title': 'تعديل عرض' if pk else 'عرض جديد', 'promo': promo, 'products': _products(),
+        'used': bool(promo.pk) and svc.promotion_used(promo),
         'branches': branches, 'chosen': set(promo.branches.values_list('pk', flat=True)) if promo.pk else set()})
 
 
@@ -76,9 +78,12 @@ def promotion_form(request, pk=None):
 @custom_permission_required('pricing.manage_promotion', redirect_url='pricing:promotion_list')
 def promotion_toggle(request, pk):
     promo = get_object_or_404(Promotion, pk=pk)
-    promo.is_active = not promo.is_active
     try:
-        svc.save_promotion(promo, list(promo.branches.values_list('pk', flat=True)))
+        if promo.is_active:
+            svc.stop_promotion(promo)                                   # stopping: is_active only
+        else:
+            promo.is_active = True                                       # starting: the full validation
+            svc.save_promotion(promo, list(promo.branches.values_list('pk', flat=True)))
         messages.success(request, f'العرض «{promo.name}» ' + ('اشتغل.' if promo.is_active else 'اتوقف.'))
     except ValidationError as e:
         messages.error(request, ' '.join(e.messages))

@@ -58,8 +58,30 @@ def validate_promotion(promo, branch_ids):
                                       f'«{other.name}» — وقّفه أو غيّر الفترة.')
 
 
+LOCKED_WHEN_USED = ('buy_product_id', 'buy_qty', 'free_product_id', 'free_qty')
+
+
+def check_used_promotion(promo):
+    """A promotion already used on a posted invoice keeps its rule: buy / free product and quantity. The name, the
+    end date, stopping it, its branches and channels may still change (they only touch what comes next)."""
+    if promo.pk is None or not promotion_used(promo):
+        return
+    from .models import Promotion
+    saved = Promotion.objects.filter(pk=promo.pk).values(*LOCKED_WHEN_USED).first()
+    if saved and any(saved[f] != getattr(promo, f) for f in LOCKED_WHEN_USED):
+        raise ValidationError('العرض ده اتستخدم في فواتير — اعمل عرض جديد بالشرط الجديد.')
+
+
+def stop_promotion(promo):
+    """Stopping never needs the full validation (a product of it may have been stopped since): is_active only."""
+    promo.is_active = False
+    promo.save(update_fields=['is_active'])
+    return promo
+
+
 def save_promotion(promo, branch_ids, user=None):
     """Validate and save ``promo`` with its branches (one transaction)."""
+    check_used_promotion(promo)
     validate_promotion(promo, branch_ids)
     with transaction.atomic():
         if promo.pk is None and user is not None:
