@@ -299,7 +299,7 @@ class LoanReportView(CsvExportMixin, CustomPermissionRequiredMixin, TemplateView
     def export_csv(self, rows):
         import csv
         response = HttpResponse(content_type='text/csv; charset=utf-8-sig')
-        response['Content-Disposition'] = f'attachment; filename="loans_report.csv"'
+        response['Content-Disposition'] = 'attachment; filename="loans_report.csv"'
         response.write('\ufeff')
         writer = csv.writer(response)
         writer.writerow(self.get_csv_headers())

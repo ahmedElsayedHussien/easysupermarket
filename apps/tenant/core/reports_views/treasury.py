@@ -20,7 +20,7 @@ class TreasuryStatementReportView(CustomPermissionRequiredMixin, TemplateView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         from apps.tenant.accounting.models import Treasury, BankAccount, EWallet, JournalItem, JournalEntry
-        from django.db.models import Sum, F
+        from django.db.models import Sum
         from django.utils import timezone
         import datetime
         from decimal import Decimal
@@ -310,7 +310,7 @@ class CashVouchersReportView(CustomPermissionRequiredMixin, TemplateView):
             elif account_filter.startswith('wallet_'):
                 queryset = queryset.filter(ewallet_id=account_filter.split('_')[1])
 
-        from django.db.models import Sum, Q, Count
+        from django.db.models import Sum, Q
         from django.db.models.functions import Coalesce
 
         v_agg = queryset.aggregate(

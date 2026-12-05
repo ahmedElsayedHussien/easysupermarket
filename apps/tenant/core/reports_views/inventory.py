@@ -367,7 +367,6 @@ class ItemMovementReportView(CsvExportMixin, CustomPermissionRequiredMixin, List
 
     def get_queryset(self):
         from apps.tenant.inventory.models import StockMovement
-        from django.db.models import Q
         from datetime import datetime, timedelta
         
         qs = StockMovement.objects.all().select_related('product', 'warehouse')

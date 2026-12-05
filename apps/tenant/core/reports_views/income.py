@@ -44,7 +44,6 @@ class IncomeStatementReportView(BranchRestrictedDenyMixin, CustomPermissionRequi
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         from apps.tenant.invoicing.models import Invoice, InvoiceLine
-        from apps.tenant.accounting.models import Expense
         from django.db.models import Sum
         from django.utils import timezone
         import datetime
@@ -125,7 +124,7 @@ class IncomeStatementReportView(BranchRestrictedDenyMixin, CustomPermissionRequi
         gross_profit = net_revenue - net_cogs
 
         # 5. Operating Expenses (All posted ledger movements on expense accounts hierarchy)
-        from apps.tenant.accounting.models import JournalItem, Account, JournalEntry
+        from apps.tenant.accounting.models import JournalItem, JournalEntry
         operating_expense_account_ids = _get_operating_expense_account_ids()
         operating_expense_items = JournalItem.objects.filter(
             account_id__in=operating_expense_account_ids,
@@ -415,7 +414,7 @@ class ExpenseReportView(BranchRestrictedDenyMixin, CustomPermissionRequiredMixin
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        from apps.tenant.accounting.models import JournalItem, Account, JournalEntry, Voucher, Expense
+        from apps.tenant.accounting.models import JournalItem, JournalEntry, Voucher, Expense
         from django.utils import timezone
         import datetime
         from decimal import Decimal
@@ -457,7 +456,6 @@ class ExpenseReportView(BranchRestrictedDenyMixin, CustomPermissionRequiredMixin
         all_expenses = {e.expense_number: e.id for e in Expense.objects.all().only('id', 'expense_number')}
 
         items = []
-        accounts_map = {}
 
         for it in expense_items:
             net_amt = (it.debit or Decimal('0')) - (it.credit or Decimal('0'))
