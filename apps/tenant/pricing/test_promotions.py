@@ -209,16 +209,37 @@ class PromotionsAccountTests(TestCase):
         Account.objects.rebuild()
         self.assertEqual(self.tree(), before)
 
-    def test_unmapped_or_stopped_is_refused_with_a_clear_message(self):
+    def test_a_stopped_account_is_refused_with_a_clear_message(self):
         from apps.tenant.accounting.account_mapping import clear_cache
-        from apps.tenant.accounting.models import Account, AccountMapping
+        from apps.tenant.accounting.models import Account
         from apps.tenant.accounting.promotions_account import promotions_account
         Account.objects.filter(code='5260').update(is_active=False)
         clear_cache()
         with self.assertRaisesMessage(ValidationError, 'حساب «مصروف عروض وبونص» مش مربوط'):
             promotions_account()
-        Account.objects.filter(code='5260').update(is_active=True)
+
+    def test_back_to_default_on_the_mapping_screen_still_finds_it(self):
+        from apps.tenant.accounting import account_mapping as amap
+        from apps.tenant.accounting.models import Account, AccountMapping
+        from apps.tenant.accounting.promotions_account import promotions_account
+        self.assertIn('5260', [r['code'] for r in amap.roles()])           # listed like the others
+        login(self.client, self.w.admin)
+        page = self.client.get(reverse('accounting:account_mapping'))
+        self.assertContains(page, 'مصروف عروض وبونص')
+        other = Account.objects.create(code='5261', name='عروض — فرع', account_type='EXPENSE',
+                                       parent=Account.objects.get(code='5200'))
+        self.client.post(reverse('accounting:account_mapping'), {'code': '5260', 'account': other.pk})
+        self.assertEqual(promotions_account(), other)
+        self.client.post(reverse('accounting:account_mapping'), {'code': '5260', 'action': 'reset'})
+        self.assertFalse(AccountMapping.objects.filter(code='5260').exists())
+        self.assertEqual(promotions_account(), Account.objects.get(code='5260'))      # the default, ours
+
+    def test_back_to_default_never_uses_someone_elses_5260(self):
+        from apps.tenant.accounting.account_mapping import clear_cache
+        from apps.tenant.accounting.models import Account, AccountMapping
+        from apps.tenant.accounting.promotions_account import promotions_account
+        Account.objects.filter(code='5260').update(name='مصاريف دعاية وإعلان')
         AccountMapping.objects.filter(code='5260').delete()
         clear_cache()
         with self.assertRaisesMessage(ValidationError, 'اربطه من شاشة ربط الحسابات'):
-            promotions_account()                                         # no fallback to the code
+            promotions_account()

@@ -6,7 +6,8 @@ already have an account 5260 made by hand for something else.
 - ensure_promotions_account(parent): run by setup_chart_of_accounts after every migrate. Keeps an existing mapping;
   otherwise maps our account — creating it on 5260, or on the next free code (with a warning) when 5260 is taken
   by another account, whose name is never changed.
-- promotions_account(): what a posting uses — the mapped, active account, or a clear ValidationError.
+- promotions_account(): what a posting uses — the mapped, active account; with no mapping (e.g. «رجوع للافتراضي»
+  on the mapping screen) the default account 5260 ONLY if it is ours (its name); else a clear ValidationError.
 """
 import logging
 
@@ -18,9 +19,13 @@ logger = logging.getLogger(__name__)
 
 
 def promotions_account():
-    """The account the promotions' cost is posted to — by the mapping only (no fallback to the code)."""
+    """The account the promotions' cost is posted to: the mapped one; unmapped («رجوع للافتراضي»), the default 5260
+    only when it really is «مصروف عروض وبونص» — a company's own 5260 for something else is never used."""
     from .account_mapping import mapped_account
+    from .models import Account
     acc = mapped_account(PROMO_CODE)
+    if acc is None:
+        acc = Account.objects.filter(code=PROMO_CODE, name=PROMO_NAME, is_active=True).first()
     if acc is None:
         raise ValidationError('حساب «مصروف عروض وبونص» مش مربوط — اربطه من شاشة ربط الحسابات.')
     return acc
