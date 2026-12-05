@@ -92,7 +92,6 @@ class PeriodTotalsByEntryDateTests(TestCase):
 
     def test_november_shift_corrected_in_december(self):
         import datetime
-        from types import SimpleNamespace
         from unittest import mock
         from django.utils import timezone
         stock_in(self.w.product, self.w.warehouse, 50, D('4'))
@@ -105,11 +104,8 @@ class PeriodTotalsByEntryDateTests(TestCase):
         session.refresh_from_db()
         post_shift_variance(session, 'EXPENSE', self.w.admin)
 
-        class Dec3(datetime.date):
-            @classmethod
-            def today(cls):
-                return datetime.date(2026, 12, 3)
-        with mock.patch('apps.tenant.accounting.posting.datetime', SimpleNamespace(date=Dec3)):
+        # «today» is timezone.localdate() (the Cairo date) — pinned to Dec 3rd
+        with mock.patch.object(timezone, 'localdate', return_value=datetime.date(2026, 12, 3)):
             c = correct_payment(sale, ClosedShiftPaymentCorrection.CARD, self.w.admin, 'فيزا',
                                 bank_account=self.bank)
         self.assertEqual(c.journal_entry.date, datetime.date(2026, 12, 3))
