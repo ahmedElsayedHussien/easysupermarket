@@ -858,6 +858,7 @@ def rep_sale(rep, user, rows, partner=None, payment='CASH', paid_amount=None, di
             SalesRep.objects.select_for_update().filter(pk=rep.pk).first()
             _check_stock(rep.van_warehouse, goods, 'رصيد العربية مش كفاية (بعد اللي محجوز في طلبات تفريغ مفتوحة)',
                          have=sellable_van_stock(rep, [p.id for p in goods]))
+            check_credit_limit(partner, credit)                   # again, the customer's row locked this time
             # حد الآجل: checked by confirm_invoice below (check_rep_credit), under this same lock
             invoice, confirm = _new_invoice(rep, user, Invoice.SALE, partner, cart, notes, treasury=rep.treasury,
                                             payment_type='CASH', due_date=due_date if credit > 0 else None,

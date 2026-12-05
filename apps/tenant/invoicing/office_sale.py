@@ -299,7 +299,11 @@ def post_office_sale(invoice, user):
             raise ValidationError(f'الفاتورة {inv.invoice_number} مش مسودة — اترحّلت أو اتلغت.')
         if is_date_locked(inv.date):
             raise ValidationError(lock_error_message(inv.date))
-        check_credit_limit(inv.partner, credit_part(inv), user=user, invoice=inv)
+        if inv.sales_rep_id:
+            # the rep's row before the customer's — the order of the rep app (rep, then customer): no dead-lock
+            from .models import SalesRep
+            SalesRep.objects.select_for_update().filter(pk=inv.sales_rep_id).first()
+        check_credit_limit(inv.partner, credit_part(inv), user=user, invoice=inv)   # locks the customer's row
         try:
             confirm_invoice(inv.pk)
         except ValueError as e:                                   # stock / serial messages of the FIFO engine

@@ -56,10 +56,23 @@ def check_credit_limit(partner, new_credit, user=None, invoice=None):
     """حد ائتمان العميل (Partner.credit_limit > 0): his balance + the new credit part must not pass it. One rule for
     the rep app and the office sale. ``user`` holding invoicing.override_overdue_block goes through and it is logged
     on ``invoice`` (AuditLog); pass no user where nobody may override (the rep from his van). The POS and the
-    quotation conversion do not call it."""
+    quotation conversion do not call it.
+
+    Inside a transaction (the posting) the customer's row is locked first and his balance read fresh: two credit
+    sales of one customer at the same moment are counted one after the other, never both against the same room
+    (like check_rep_credit with the rep's row)."""
+    from django.db import transaction
+    from apps.tenant.partners.models import Partner
     new_credit = money(new_credit or ZERO)
     limit = money(getattr(partner, 'credit_limit', None) or ZERO) if partner is not None else ZERO
     if new_credit <= 0 or limit <= 0:
+        return
+    rows = Partner.objects.filter(pk=partner.pk)
+    if transaction.get_connection().in_atomic_block:
+        rows = rows.select_for_update(of=('self',))
+    partner = rows.get()                                      # a fresh row: no cached balance, the current limit
+    limit = money(partner.credit_limit or ZERO)
+    if limit <= 0:
         return
     balance = money(Decimal(str(partner.customer_balance or 0)))
     if balance + new_credit <= limit:

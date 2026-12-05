@@ -241,6 +241,25 @@ class CreditLimitTests(OfficeSaleBase):
         self.assertEqual(Invoice.objects.get(pk=inv.pk).status, Invoice.DRAFT)
         assertInventoryMatchesLedger(self)
 
+    def test_a_draft_saved_under_the_limit_is_refused_once_another_sale_used_the_room(self):
+        draft = self.save(lines=[{'product_id': self.w.product.pk, 'qty': '3'}])     # 27.36 + 10 <= 50
+        other = post_office_sale(self.save(lines=[{'product_id': self.w.product.pk, 'qty': '2'}]), self.user)
+        self.assertEqual(other.status, Invoice.POSTED)                                # now 10 + 18.24
+        with self.assertRaisesMessage(ValidationError, 'حد الائتمان (50.00)'):
+            post_office_sale(draft, self.user)                                        # 28.24 + 27.36 > 50
+        self.assertEqual(Invoice.objects.get(pk=draft.pk).status, Invoice.DRAFT)
+        assertInventoryMatchesLedger(self)
+
+    def test_posting_locks_the_customer_row(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        with CaptureQueriesContext(connection) as ctx:
+            post_office_sale(self.save(lines=[{'product_id': self.w.product.pk, 'qty': '1'}]), self.user)
+        locked = [q['sql'] for q in ctx.captured_queries
+                  if 'FOR UPDATE' in q['sql'] and '"partners_partner"' in q['sql'].split('FOR UPDATE')[0].split('FROM')[1]]
+        self.assertTrue(locked, 'the customer row must be locked while posting')
+        assertInventoryMatchesLedger(self)
+
     def test_cash_or_the_cash_part_never_counts(self):
         self.assertEqual(post_office_sale(self.save(payment='CASH'), self.user).status, Invoice.POSTED)
         self.assertEqual(post_office_sale(self.save(payment='SPLIT', paid_cash='10'), self.user).status,
