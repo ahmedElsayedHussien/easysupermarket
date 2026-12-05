@@ -642,10 +642,17 @@ class JournalItemForm(BaseGlassForm):
             'credit': forms.NumberInput(attrs={'class': 'item-credit', 'step': '0.0001'}),
         }
     
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, user=None, controlled=None, **kwargs):
         super().__init__(*args, **kwargs)
         # Prevent selecting parent accounts (only leaf nodes)
-        self.fields['account'].queryset = Account.objects.filter(is_active=True, rght=F('lft') + 1)
+        qs = Account.objects.filter(is_active=True, rght=F('lft') + 1)
+        # الحسابات المحكومة: marked 🔒 (kept in the list, so a line on one gets the clear refusal at saving)
+        if controlled:
+            from .controlled import PERM
+            mark = ('🔒 بيتحكم فيه السيستم' if user is not None and user.has_perm(PERM)
+                    else '🔒 بيتحكم فيه السيستم — محتاج صلاحية')
+            self.fields['account'].label_from_instance = (lambda a: f'{a} {mark}' if a.pk in controlled else str(a))
+        self.fields['account'].queryset = qs
         self.fields['debit'].required = False
         self.fields['credit'].required = False
 

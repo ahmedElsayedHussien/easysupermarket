@@ -13,6 +13,11 @@
 
     <form method="POST" id="journal-entry-form" novalidate>
         {% csrf_token %}
+        {% if may_post_controlled %}
+        <div class="alert" style="background: rgba(234,179,8,.12); border: 1px solid rgba(234,179,8,.45); color: #fde68a; padding: .7rem 1rem; border-radius: 8px; margin-bottom: 1rem;">
+            ⚠️ الحسابات المعلّمة 🔒 بيتحكم فيها السيستم من مستنداته (المخزون، خزن المناديب، الشيكات). القيد عليها بيعدّي بصلاحيتك وبيتسجل في سجل التعديلات — استخدمه للتصحيح بس.
+        </div>
+        {% endif %}
         
         {% if form.errors or items_formset.errors %}
         <div class="alert alert-danger" style="background: rgba(255, 71, 87, 0.2); border: 1px solid #ff4757; color: #ff4757; padding: 1rem; border-radius: 8px; margin-bottom: 1rem;">

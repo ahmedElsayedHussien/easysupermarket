@@ -1906,20 +1906,20 @@ class ManualJournalEntryCreateView(CustomPermissionRequiredMixin, CreateView):
     permission_required = 'accounting.add_journalentry'
     success_url = reverse_lazy('accounting:journal_list')
 
-    def dispatch(self, request, *args, **kwargs):
-        if not is_admin_user(request.user):
-            messages.error(request, 'عفواً، إنشاء القيود المحاسبية اليدوية مقتصر على الأدمن والمديرين فقط.')
-            return redirect('core:main_screen')
-        return super().dispatch(request, *args, **kwargs)
-
+    # open to accounting.add_journalentry (the mixin); the controlled accounts are judged per line at posting
 
     def get_context_data(self, **kwargs):
+        from .controlled import PERM, controlled_accounts
         context = super().get_context_data(**kwargs)
+        if not hasattr(self, '_controlled'):
+            self._controlled = controlled_accounts()
+        form_kwargs = {'user': self.request.user, 'controlled': self._controlled}
         if self.request.POST:
-            context['items_formset'] = JournalItemFormSet(self.request.POST)
+            context['items_formset'] = JournalItemFormSet(self.request.POST, form_kwargs=form_kwargs)
         else:
-            context['items_formset'] = JournalItemFormSet()
+            context['items_formset'] = JournalItemFormSet(form_kwargs=form_kwargs)
         context['title'] = 'إنشاء قيد يومية يدوي'
+        context['may_post_controlled'] = self.request.user.has_perm(PERM)
         return context
 
     def form_valid(self, form):
@@ -1934,6 +1934,10 @@ class ManualJournalEntryCreateView(CustomPermissionRequiredMixin, CreateView):
                     self.object.save()
                     items_formset.instance = self.object
                     items_formset.save()
+                    # الحسابات المحكومة: refused (everything rolled back), or allowed with a warning + AuditLog
+                    from .controlled import check_manual_entry
+                    for warning in check_manual_entry(self.object, self.request.user):
+                        messages.warning(self.request, f'⚠️ {warning}')
 
                     if self.object.is_balanced():
                         try:

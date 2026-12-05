@@ -142,6 +142,7 @@ SECTIONS = [
         ('accounting.delete_expense', 'حذف مصروف'),
         ('accounting.view_journalentry', 'عرض القيود اليومية ولوحة المحاسبة'),
         ('accounting.add_journalentry', 'إنشاء قيد يدوي'),
+        ('accounting.post_to_controlled_accounts', 'قيد يدوي على حسابات بيتحكم فيها السيستم (المخزون، خزن المناديب، الشيكات) — بتحذير وبيتسجل'),
         ('accounting.view_account', 'عرض شجرة الحسابات والميزانية وقائمة الدخل وميزان المراجعة'),
         ('accounting.add_account', 'إضافة حساب في الشجرة'),
         ('accounting.change_account', 'تعديل حساب في الشجرة'),
@@ -250,7 +251,9 @@ _INVENTORY = ['inventory.view_product', 'inventory.add_product', 'inventory.chan
               'partners.view_partner', 'core.view_inventory_reports', 'core.view_purchases_reports',
               'invoicing.view_loadingorder', 'invoicing.approve_loadingorder', 'invoicing.issue_loadingorder',
               'invoicing.view_unloadingorder', 'invoicing.receive_unloadingorder']
-_ACCOUNTANT = ([p for p in ALL_PERMS if p.startswith('accounting.') and '.delete_' not in p]
+# given by hand only, never by a role's defaults
+_NO_DEFAULT = {'accounting.post_to_controlled_accounts'}
+_ACCOUNTANT = ([p for p in ALL_PERMS if p.startswith('accounting.') and '.delete_' not in p and p not in _NO_DEFAULT]
                + ['invoicing.view_invoice', 'invoicing.change_invoice', 'invoicing.add_office_sale', 'partners.view_partner',
                   'partners.change_partner', 'einvoicing.view_einvoicelog', 'einvoicing.change_einvoicelog',
                   'core.view_sales_reports', 'core.view_purchases_reports', 'core.view_accounting_reports',
@@ -263,7 +266,7 @@ _SALES_REP = ['invoicing.use_rep_app', 'partners.add_partner']
 _ADMIN_ONLY = {'core.view_systemsetting', 'core.view_auditlog', 'accounting.add_fiscalyearclose',
                'accounting.change_accountmapping', 'accounting.reopen_periodclose', 'core.add_branch', 'core.change_branch', 'core.delete_branch',
                'einvoicing.change_taxintegrationsettings'}
-_MANAGER = [p for p in ALL_PERMS if p not in _ADMIN_ONLY]
+_MANAGER = [p for p in ALL_PERMS if p not in _ADMIN_ONLY and p not in _NO_DEFAULT]
 
 ROLE_DEFAULTS = {
     'CASHIER': _CASHIER,

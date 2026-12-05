@@ -359,6 +359,7 @@ class JournalEntry(models.Model):
         verbose_name_plural = 'قيود اليومية'
         ordering = ['-date', '-created_at']
         indexes = [models.Index(fields=['status', 'date'], name='je_status_date_idx')]   # reports / balances
+        permissions = [('post_to_controlled_accounts', 'قيد يدوي على حسابات بيتحكم فيها السيستم')]
 
     def _check_period_lock(self, update_fields=None):
         """
