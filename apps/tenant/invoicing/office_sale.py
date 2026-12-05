@@ -103,12 +103,24 @@ def check_quotation_open(quotation):
                               f'{inv.invoice_number}.')
 
 
-def quotation_prices(quotation):
-    """{(product_id, uom_id or None): unit price} of the quotation's lines: those prices go through on its invoice
-    without the price permission (the customer was quoted them)."""
+def quotation_prices(quotation, date, partner):
+    """({(product_id, uom_id or None): unit price}, reason) — the quoted prices that go through on the quotation's
+    invoice without the price permission. ``quotation`` is ALWAYS the one the server linked (the draft's, from the
+    database; on a new invoice the one being linked to it), never a number trusted from the screen. Only while the
+    quotation holds: confirmed (POSTED), not past its valid_until on the invoice ``date``, and for the SAME customer;
+    otherwise ({}, the reason) — the customer's price list applies, an old price needs the permission. A changed
+    customer keeps the link (CONVERTED is still marked, no second conversion) — only the prices stop."""
+    from .models import Quotation
     if quotation is None:
-        return {}
-    return {(l.product_id, l.uom_id): l.unit_price for l in quotation.lines.all()}
+        return {}, None
+    number = quotation.quotation_number
+    if quotation.status != Quotation.POSTED:
+        return {}, f'عرض السعر {number} مش متأكد'
+    if quotation.valid_until and date and date > quotation.valid_until:
+        return {}, f'عرض السعر {number} انتهى في {quotation.valid_until:%Y-%m-%d}'
+    if partner is None or partner.pk != quotation.partner_id:
+        return {}, f'عرض السعر {number} لعميل تاني'
+    return {(l.product_id, l.uom_id): l.unit_price for l in quotation.lines.all()}, None
 
 
 def _warehouse(user, warehouse_id):
@@ -148,7 +160,7 @@ def _partner(partner_id, payment):
     return partner
 
 
-def _lines(user, rows, partner, warehouse, header_pct, quoted=None):
+def _lines(user, rows, partner, warehouse, header_pct, quoted=None, quoted_reason=None):
     """The priced lines (dicts ready for InvoiceLine), one per serial for a serialized product. Every price is
     checked against the engine, every discount against the user's cap, every net price against the minimum."""
     from apps.tenant.inventory.models import Product, ProductUoM, SerialItem
@@ -190,8 +202,9 @@ def _lines(user, rows, partner, warehouse, header_pct, quoted=None):
                 quoted_price = quoted.get((p.pk, None))
         if abs(asked - engine) > PRICE_TOLERANCE:
             if not can_price and not (quoted_price is not None and abs(asked - quoted_price) <= PRICE_TOLERANCE):
+                why = f' ({quoted_reason} — أسعاره مبتعدّيش)' if quoted_reason else ''
                 raise ValidationError(f'"{p.name}": السعر ({asked:.2f}) لازم يكون سعر العميل ({engine:.2f}) — '
-                                      'تعديل السعر محتاج صلاحية.')
+                                      f'تعديل السعر محتاج صلاحية{why}.')
             price = unit(asked)
         else:
             price = engine
@@ -372,7 +385,8 @@ def save_office_sale(data, user, invoice=None):
             check_quotation_open(quotation)
     else:
         quotation = Quotation.objects.filter(converted_invoice=invoice).first()
-    lines = _lines(user, data.get('lines'), partner, warehouse, header_pct, quotation_prices(quotation))
+    quoted, quoted_reason = quotation_prices(quotation, date, partner)
+    lines = _lines(user, data.get('lines'), partner, warehouse, header_pct, quoted, quoted_reason)
     from .van_services import _check_bonus_seen
     kept = data.get('bonus_kept')
     bonus, _notes = _office_bonus(lines, warehouse, partner, date, data.get('bonus'), kept)
@@ -479,9 +493,11 @@ def quote_office_sale(data, user):
     header_pct = _dec(data.get('discount_pct'), 'خصم الفاتورة', default=ZERO)
     if header_pct < 0 or header_pct > HUNDRED:
         raise ValidationError('خصم الفاتورة لازم يكون بين 0 و 100%.')
-    quotation = office_sale_quotation(user, data.get('quotation_id')) if data.get('quotation_id') else None
-    lines = _lines(user, data.get('lines'), partner, warehouse, header_pct, quotation_prices(quotation))
     date = _date(data.get('date'), 'التاريخ') or timezone.localdate()
+    # display only (saving takes the quotation from the database): the quoted prices the screen may show
+    quotation = office_sale_quotation(user, data.get('quotation_id')) if data.get('quotation_id') else None
+    quoted, quoted_reason = quotation_prices(quotation, date, partner)
+    lines = _lines(user, data.get('lines'), partner, warehouse, header_pct, quoted, quoted_reason)
     bonus, bonus_notes = _office_bonus(lines, warehouse, partner, date, data.get('bonus'), data.get('bonus_kept'))
     products = {l['product'].pk: l['product'] for l in lines}
     stock = _stock_map(list(products.values()), warehouse)
@@ -517,7 +533,7 @@ def quote_office_sale(data, user):
                            'product_name': p.name, 'qty': b['qty'], 'max': b['max'], 'earned': b['earned'],
                            'price': b['price'], 'stock': b['stock'], 'short': short})
     return {'rows': [rows[k] for k in sorted(rows)], **t, 'total': t['subtotal'] + t['tax'] - t['wht'],
-            'bonus': bonus_rows, 'bonus_notes': bonus_notes}
+            'bonus': bonus_rows, 'bonus_notes': bonus_notes, 'quotation_note': quoted_reason or ''}
 
 
 def customer_panel(partner):

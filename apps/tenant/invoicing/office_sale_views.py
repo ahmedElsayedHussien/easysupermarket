@@ -66,8 +66,10 @@ def _draft_state(invoice):
             by_product[p.pk] = row
         rows.append(row)
     from .models import Quotation
-    quotation = Quotation.objects.filter(converted_invoice=invoice).only('id', 'quotation_number').first()
-    if quotation is not None:                             # its lines keep the quoted prices
+    from .office_sale import quotation_prices
+    quotation = Quotation.objects.filter(converted_invoice=invoice).first()
+    quoted, quotation_note = quotation_prices(quotation, invoice.date, invoice.partner)
+    if quoted:                                            # its lines keep the quoted prices (while the quotation holds)
         for row in rows:
             row['from_quote'] = True
     saved_bonus = {}                                      # {promotion_id: qty} of the saved bonus lines
@@ -78,6 +80,8 @@ def _draft_state(invoice):
         'bonus_saved': saved_bonus,
         'quotation_id': quotation.pk if quotation else None,
         'quotation_number': quotation.quotation_number if quotation else '',
+        'quotation_partner_id': quotation.partner_id if quotation else None,
+        'quotation_note': quotation_note or '',
         'partner_id': invoice.partner_id, 'partner_name': partner.name if partner else '',
         'warehouse_id': invoice.warehouse_id, 'date': invoice.date.isoformat(), 'sales_rep_id': invoice.sales_rep_id,
         'discount_pct': str(invoice.discount_percentage or 0), 'payment': invoice.payment_type,
@@ -137,6 +141,9 @@ def _quotation_state(quotation, user):
     from django.db.models import Prefetch
     from apps.tenant.inventory.models import ProductUoM
     uoms = Prefetch('product__uoms', queryset=ProductUoM.objects.select_related('uom').order_by('-is_base', 'id'))
+    from .office_sale import quotation_prices
+    today = timezone.localdate()
+    quoted, note = quotation_prices(quotation, today, quotation.partner)
     rows = []
     for l in quotation.lines.select_related('product').prefetch_related(uoms).order_by('id'):
         p = l.product
@@ -144,13 +151,15 @@ def _quotation_state(quotation, user):
         rows.append({**_product_json(p, p.uoms.all()), 'product_id': p.pk,
                      'uom_id': l.uom_id or (base.pk if base else None),
                      'qty': '0' if p.product_type == 'SERIALIZED' else str(l.quantity),
-                     'price': str(l.unit_price), 'discount_pct': str(l.discount_pct or 0), 'serial_ids': [],
-                     'from_quote': True})
+                     # a quotation that no longer holds: the customer's price list (the quoted price needs the permission)
+                     'price': str(l.unit_price) if quoted or user.has_perm('invoicing.change_office_sale_price') else None,
+                     'discount_pct': str(l.discount_pct or 0), 'serial_ids': [], 'from_quote': bool(quoted)})
     warehouse_ok = office_sale_warehouses(user).filter(pk=quotation.warehouse_id).exists()
     return {'quotation_id': quotation.pk, 'quotation_number': quotation.quotation_number,
+            'quotation_partner_id': quotation.partner_id, 'quotation_note': note or '',
             'partner_id': quotation.partner_id, 'partner_name': quotation.partner.name,
             'warehouse_id': quotation.warehouse_id if warehouse_ok else None,
-            'date': timezone.localdate().isoformat(), 'payment': 'CREDIT',
+            'date': today.isoformat(), 'payment': 'CREDIT',
             'discount_pct': str(quotation.discount_percentage or 0),
             'notes': f'من عرض السعر رقم {quotation.quotation_number}', 'lines': rows}
 

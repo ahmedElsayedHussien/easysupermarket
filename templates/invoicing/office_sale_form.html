@@ -25,7 +25,8 @@
     <div class="vn-panel">
         <div class="vn-head"><h1>🧾 {{ title }}</h1>
             <a class="vn-btn" href="{% url 'invoicing:sales_invoice_list' %}" style="margin-inline-start:auto;">↩ فواتير المبيعات</a></div>
-        {% if state.quotation_number %}<p class="note" style="color:var(--neon-cyan);">📋 من عرض السعر رقم {{ state.quotation_number }} — أسعار العرض بتعدّي زي ما هي، ولما الفاتورة تترحّل العرض بيتعلّم «محوّل».</p>{% endif %}
+        {% if state.quotation_number %}<p class="note" style="color:var(--neon-cyan);">📋 من عرض السعر رقم {{ state.quotation_number }} — أسعار العرض بتعدّي زي ما هي طول ما العرض ساري ولنفس العميل، ولما الفاتورة تترحّل العرض بيتعلّم «محوّل».</p>{% endif %}
+        <p class="note warn" id="quotationNote" hidden></p>
         <p class="note">الأسعار من قايمة أسعار العميل، والأرقام اللي على الشاشة هي اللي هتتحفظ بالظبط (بتتحسب على السيرفر).{% if not can_price %} تعديل السعر محتاج صلاحية.{% endif %}</p>
     </div>
 
@@ -168,6 +169,10 @@
     $('discount').addEventListener('input', requote);
 
     // --- customer -----------------------------------------------------------------------------------------
+    function dropQuoted() {               // another customer: the quoted prices stop (the server refuses them anyway)
+        S.lines.forEach(function (l) { if (l.from_quote) { l.from_quote = false; if (!CAN_PRICE) l.price = null; } });
+        render();
+    }
     function showPanel(c) {
         var box = $('customerPanel');
         box.innerHTML = '';
@@ -195,6 +200,7 @@
                 if (c.phone) d.appendChild(el('small', {}, c.phone));
                 d.addEventListener('mousedown', function () {
                     S.partner_id = c.id; S.partner_name = c.name; $('customerInput').value = c.name;
+                    if (S.quotation_id && String(c.id) !== String(S.quotation_partner_id)) dropQuoted();
                     box.hidden = true; loadPanel(); requote();
                 });
                 box.appendChild(d);
@@ -322,6 +328,8 @@
                 if (!j.success) { err.textContent = '⚠️ ' + j.error; err.hidden = false; return; }
                 err.hidden = true;
                 lastQuote = j.quote;
+                $('quotationNote').hidden = !j.quote.quotation_note;
+                $('quotationNote').textContent = j.quote.quotation_note ? '⚠️ ' + j.quote.quotation_note + ' — الأسعار من قايمة العميل.' : '';
                 var sent = S.lines.map(function (l, i) { return parseFloat(l.qty || 0) > 0 ? i : null; }).filter(function (i) { return i !== null; });
                 j.quote.rows.forEach(function (r) {
                     var i = sent[r.row];

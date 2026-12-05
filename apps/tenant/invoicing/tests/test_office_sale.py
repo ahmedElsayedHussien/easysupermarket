@@ -590,7 +590,7 @@ class OfficeQuotationTests(OfficeSaleBase):
         from apps.tenant.invoicing.models import Quotation, QuotationLine
         login(self.client, self.user)
         self.q = Quotation.objects.create(partner=self.w.customer, branch=self.w.branch, warehouse=self.w.warehouse,
-                                          discount_percentage=D('5'))
+                                          discount_percentage=D('5'), status=Quotation.POSTED)
         # quoted at 9.50 (the customer's list says 8): the quoted price goes through without the price permission
         QuotationLine.objects.create(quotation=self.q, product=self.w.product, quantity=D('4'), unit_price=D('9.50'),
                                      discount_pct=D('2'))
@@ -619,7 +619,7 @@ class OfficeQuotationTests(OfficeSaleBase):
         line = inv.lines.get()
         self.assertEqual((line.unit_price, line.discount_pct, inv.discount_percentage), (D('9.5'), D('2'), D('5')))
         self.q.refresh_from_db()
-        self.assertEqual((self.q.status, self.q.converted_invoice_id), (Quotation.DRAFT, inv.pk))   # not yet
+        self.assertEqual((self.q.status, self.q.converted_invoice_id), (Quotation.POSTED, inv.pk))  # not yet
         with self.assertRaisesMessage(ValidationError, 'لازم يكون سعر العميل'):
             self.save(lines=[{'product_id': self.w.product.pk, 'qty': '4', 'price': '9.50'}])   # no quotation: refused
         edit_url = reverse('invoicing:office_sale_edit', args=[inv.pk])
@@ -672,4 +672,61 @@ class OfficeQuotationTests(OfficeSaleBase):
         self.assertNotIn(pos.pk, ids('OFFICE'))
         self.assertEqual(ids('POS') & {office.pk, pos.pk}, {pos.pk})
         self.assertTrue({office.pk, pos.pk} <= ids(''))
+        assertInventoryMatchesLedger(self)
+
+
+class OfficeQuotationPriceGuardTests(OfficeSaleBase):
+    """The quoted prices pass without the permission ONLY from the quotation the server linked, while it holds:
+    confirmed, within valid_until on the invoice date, for the same customer."""
+    setUp = OfficeQuotationTests.setUp
+    opened = OfficeQuotationTests.opened
+
+    def quoted_line(self, **kw):
+        return [{'product_id': self.w.product.pk, 'qty': '4', 'price': '9.50', 'discount_pct': '2', **kw}]
+
+    def test_a_draft_not_linked_cannot_borrow_a_quotation_number_from_the_screen(self):
+        inv = self.save()                                                  # a plain draft, no quotation
+        with self.assertRaisesMessage(ValidationError, 'لازم يكون سعر العميل'):
+            self.save(invoice=inv, quotation_id=self.q.pk, lines=self.quoted_line())
+        with self.assertRaisesMessage(ValidationError, 'لازم يكون سعر العميل'):
+            self.save(invoice=inv, quotation_id=self.q.pk, lines=self.quoted_line(price='9.00'))
+        self.assertIsNone(type(self.q).objects.get(pk=self.q.pk).converted_invoice_id)
+
+    def test_an_expired_quotation_gives_the_customer_price_list(self):
+        type(self.q).objects.filter(pk=self.q.pk).update(valid_until=timezone.localdate() - datetime.timedelta(days=1))
+        s = self.opened()
+        self.assertIn('انتهى', s['quotation_note'])
+        self.assertEqual((s['lines'][0]['price'], s['lines'][0]['from_quote']), (None, False))
+        with self.assertRaisesMessage(ValidationError, 'انتهى'):
+            self.save(quotation_id=self.q.pk, lines=self.quoted_line())
+        inv = self.save(quotation_id=self.q.pk, lines=self.quoted_line(price=None))
+        self.assertEqual(inv.lines.get().unit_price, D('8'))               # the customer's price list
+        # still valid on the invoice date (the day it ends): the quoted price goes
+        type(self.q).objects.filter(pk=self.q.pk).update(valid_until=timezone.localdate())
+        again = self.save(invoice=inv, lines=self.quoted_line())
+        self.assertEqual(again.lines.get().unit_price, D('9.5'))
+
+    def test_an_unconfirmed_or_cancelled_quotation_never_gives_its_prices(self):
+        from apps.tenant.invoicing.models import Quotation
+        type(self.q).objects.filter(pk=self.q.pk).update(status=Quotation.DRAFT)
+        with self.assertRaisesMessage(ValidationError, 'مش متأكد'):
+            self.save(quotation_id=self.q.pk, lines=self.quoted_line())
+        type(self.q).objects.filter(pk=self.q.pk).update(status=Quotation.CANCELLED)
+        with self.assertRaisesMessage(ValidationError, 'ملغى'):
+            self.save(quotation_id=self.q.pk, lines=self.quoted_line(price=None))
+
+    def test_another_customer_never_gets_the_quoted_price(self):
+        other = make_partner('عميل تاني', 'CUSTOMER')
+        with self.assertRaisesMessage(ValidationError, 'لعميل تاني'):
+            self.save(quotation_id=self.q.pk, partner_id=other.pk, lines=self.quoted_line())
+        # a linked draft whose customer is changed: the prices stop, the link stays (CONVERTED when posted)
+        inv = self.save(quotation_id=self.q.pk, lines=self.quoted_line())
+        with self.assertRaisesMessage(ValidationError, 'لعميل تاني'):
+            self.save(invoice=inv, partner_id=other.pk, lines=self.quoted_line())
+        inv = self.save(invoice=inv, partner_id=other.pk, lines=self.quoted_line(price=None))
+        self.assertEqual(inv.lines.get().unit_price, D('10'))              # the other customer's (card) price
+        self.assertIn('لعميل تاني', self.client.get(
+            reverse('invoicing:office_sale_edit', args=[inv.pk])).context['state']['quotation_note'])
+        post_office_sale(inv, self.user)
+        self.assertEqual(type(self.q).objects.get(pk=self.q.pk).status, type(self.q).CONVERTED)
         assertInventoryMatchesLedger(self)
