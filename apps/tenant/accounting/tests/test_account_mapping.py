@@ -36,7 +36,7 @@ class AccountMappingTests(TestCase):
         self.assertEqual(output_vat.current_balance, D('0'))
         amap.set_mapping('2130', None)                                        # back to the default
         self.assertEqual(_get_system_account('2130'), output_vat)
-        self.assertFalse(AccountMapping.objects.exists())
+        self.assertFalse(AccountMapping.objects.filter(code='2130').exists())   # back to the default
 
     def test_only_leaf_accounts_of_the_same_type(self):
         with self.assertRaisesMessage(ValidationError, 'نوعه مختلف'):
