@@ -116,11 +116,21 @@ class AccountForm(BaseGlassForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        from django.db.models import Q
-        # Show main/group accounts only (accounts with children OR main category levels 0, 1, 2)
+        from django.db.models import Exists, OuterRef, Q
+        from .models import JournalItem
+        # Show main/group accounts only (accounts with children OR main category levels 0, 1, 2) — never an account
+        # with postings of its own (the model refuses it too)
         qs = Account.objects.filter(is_active=True).filter(
             Q(children__isnull=False) | Q(level__lte=2)
-        ).distinct()
+        ).filter(~Exists(JournalItem.objects.filter(account=OuterRef('pk')))).distinct()
+        if self.instance and self.instance.pk:
+            reason = self.instance.code_lock_reason()
+            if reason:
+                self.fields['code'].disabled = True
+                self.fields['code'].help_text = f'الكود مقفول: {reason}. الاسم يتعدل عادي.'
+            if self.instance.subtree_has_postings():
+                self.fields['account_type'].disabled = True
+                self.fields['account_type'].help_text = 'النوع مقفول: الحساب أو حساب تحته عليه حركات.'
         
         if self.instance and self.instance.pk:
             # Exclude current account and its descendants to prevent circular hierarchy

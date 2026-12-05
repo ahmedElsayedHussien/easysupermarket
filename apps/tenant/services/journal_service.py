@@ -156,11 +156,15 @@ def reverse_journal_entry(entry, reason: str = '', user=None, date=None) -> 'Jou
     items = list(original.items.all())
     if not items:
         raise ValidationError(f'القيد {original.reference} لا يحتوي على بنود لعكسها.')
+    if date is not None and date < original.date:
+        raise ValidationError(f'تاريخ القيد العكسي ({date:%Y-%m-%d}) قبل تاريخ القيد الأصلي '
+                              f'{original.reference} ({original.date:%Y-%m-%d}).')
+    date = date or max(timezone.localdate(), original.date)
     description = f'قيد عكسي للقيد {original.reference}'
     if reason:
         description += f' - {reason}'
     reversal = JournalEntry.objects.create(
-        date=date or timezone.localdate(),
+        date=date,
         reference=_next_reference('REV'),
         description=description,
         status=JournalEntry.DRAFT,

@@ -68,6 +68,12 @@
             </tfoot>
         </table>
         
+        {% if can_delete_draft %}
+        <form method="post" action="{% url 'accounting:journal_delete_draft' entry.pk %}" class="mt-4" onsubmit="return confirm('مسح المسودة {{ entry.reference }}؟');">
+            {% csrf_token %}
+            <button class="btn-action" style="color:#ff4757;"><i class="fas fa-trash"></i> مسح المسودة</button>
+        </form>
+        {% endif %}
         {% if can_reverse %}
         <form method="post" action="{% url 'accounting:journal_reverse' entry.pk %}" class="mt-4"
               style="display:flex;flex-wrap:wrap;gap:.5rem;align-items:flex-end;border:1px dashed var(--border-bright);border-radius:10px;padding:.75rem;">

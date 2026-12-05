@@ -15,6 +15,7 @@ urlpatterns = [
     path('journals/create/', views.ManualJournalEntryCreateView.as_view(), name='journal_create'),
     path('journals/<int:pk>/', views.JournalEntryDetailView.as_view(), name='journal_detail'),
     path('journals/<int:pk>/reverse/', views.journal_reverse, name='journal_reverse'),
+    path('journals/<int:pk>/delete-draft/', views.journal_delete_draft, name='journal_delete_draft'),
     
     # Reports & Chart of Accounts
     path('chart-of-accounts/', views.chart_of_accounts, name='chart_of_accounts'),

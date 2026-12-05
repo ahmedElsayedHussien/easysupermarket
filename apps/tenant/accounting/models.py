@@ -235,7 +235,59 @@ class Account(MPTTModel):
     # sales returns / discounts): flagged automatically when created.
     DEFAULT_CONTRA_CODES = frozenset({'1220', '5110', '4120', '4130'})
 
+    def code_lock_reason(self, code=None):
+        """Why this account's code may not change (None = it may): it has postings, it is a code of the default
+        chart (the system finds it by code), or an operation is mapped to it."""
+        if not self.pk:
+            return None
+        from apps.tenant.core.management.commands.setup_chart_of_accounts import default_chart_codes
+        if JournalItem.objects.filter(account_id=self.pk).exists():
+            return 'عليه حركات'
+        if (code or self.code) in default_chart_codes():
+            return 'من أكواد شجرة الحسابات الأساسية (السيستم بيدوّر عليه بالكود)'
+        if AccountMapping.objects.filter(account_id=self.pk).exists():
+            return 'مربوط في «ربط الحسابات»'
+        return None
+
+    def subtree_has_postings(self):
+        """This account or any account under it has journal items."""
+        if not self.pk:
+            return False
+        return JournalItem.objects.filter(account__in=self.get_descendants(include_self=True)).exists()
+
+    def _guard_structure(self):
+        """The rules the screen shows, kept by the model too: a parent never has postings of its own; the code is
+        locked (code_lock_reason); the type — or a move under a parent of another type — is locked once the account
+        or one under it has postings. The name stays editable."""
+        if self.parent_id:
+            stored_parent = None
+            if not self._state.adding and self.pk:
+                stored_parent = Account.objects.filter(pk=self.pk).values_list('parent_id', flat=True).first()
+            if (self._state.adding or stored_parent != self.parent_id) and \
+                    JournalItem.objects.filter(account_id=self.parent_id).exists():
+                parent = Account.objects.filter(pk=self.parent_id).values_list('code', 'name').first()
+                raise ValidationError(f'الحساب «{parent[0]} {parent[1]}» عليه حركات — مينفعش يبقى حساب أب. '
+                                      'اختار حساب رئيسي (تجميعي).')
+        if self._state.adding or not self.pk:
+            return
+        old = Account.objects.filter(pk=self.pk).values('code', 'account_type', 'parent_id').first()
+        if old is None:
+            return
+        if old['code'] != self.code:
+            reason = self.code_lock_reason(old['code'])
+            if reason:
+                raise ValidationError(f'كود الحساب {old["code"]} مقفول: {reason}. الاسم يتعدل عادي.')
+        new_parent_type = None
+        if self.parent_id and old['parent_id'] != self.parent_id:
+            new_parent_type = Account.objects.filter(pk=self.parent_id).values_list('account_type', flat=True).first()
+        type_moves = old['account_type'] != self.account_type or (
+            new_parent_type is not None and new_parent_type != old['account_type'])
+        if type_moves and self.subtree_has_postings():
+            raise ValidationError('نوع الحساب مقفول: الحساب أو حساب تحته عليه حركات — ونقله تحت أب من نوع تاني '
+                                  'بنفس القاعدة.')
+
     def save(self, *args, **kwargs):
+        self._guard_structure()
         if self._state.adding and self.code in self.DEFAULT_CONTRA_CODES:
             self.is_contra = True
         # A contra-revenue account is by definition a contra account (keeps both flags consistent).
@@ -494,15 +546,19 @@ class JournalEntry(models.Model):
                 raise ValidationError(
                     f'القيد غير متوازن. إجمالي المدين: {debit:.4f}, إجمالي الدائن: {credit:.4f}. الفرق: {diff:.4f}'
                 )
-            groups = list(Account.objects.filter(journal_items__entry=self, children__isnull=False)
-                          .distinct().values_list('code', 'name'))
-            if groups:
-                raise ValidationError('مينفعش ترحيل على حساب رئيسي (تجميعي) — اختار حساب فرعي: '
-                                      + '، '.join(f'{c} {n}' for c, n in groups))
-            inactive = list(Account.objects.filter(journal_items__entry=self, is_active=False)
-                            .distinct().values_list('code', 'name'))
-            if inactive:
-                raise ValidationError('مينفعش ترحيل على حساب موقوف: ' + '، '.join(f'{c} {n}' for c, n in inactive))
+            # a reversal gives back a movement that was posted already: a stopped account, or one that became a
+            # group since, never blocks it (balance and the closed period still do)
+            if not self.reversal_of_id:
+                groups = list(Account.objects.filter(journal_items__entry=self, children__isnull=False)
+                              .distinct().values_list('code', 'name'))
+                if groups:
+                    raise ValidationError('مينفعش ترحيل على حساب رئيسي (تجميعي) — اختار حساب فرعي: '
+                                          + '، '.join(f'{c} {n}' for c, n in groups))
+                inactive = list(Account.objects.filter(journal_items__entry=self, is_active=False)
+                                .distinct().values_list('code', 'name'))
+                if inactive:
+                    raise ValidationError('مينفعش ترحيل على حساب موقوف: '
+                                          + '، '.join(f'{c} {n}' for c, n in inactive))
             self.status = self.POSTED
             self.posted_at = timezone.now()
             if user is not None and getattr(user, 'pk', None):

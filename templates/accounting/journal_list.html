@@ -34,6 +34,14 @@
                 <label for="end_date" style="display: block; margin-bottom: 0.5rem; color: #94a3b8; font-size: 0.85rem;">إلى تاريخ</label>
                 <input type="date" name="end_date" id="end_date" value="{{ end_date }}" style="padding: 0.8rem 1rem; border-radius: 8px; background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(255,255,255,0.1); color: #fff; font-family: var(--font-arabic);">
             </div>
+            <div>
+                <label for="status" style="display: block; margin-bottom: 0.5rem; color: #94a3b8; font-size: 0.85rem;">الحالة</label>
+                <select name="status" id="status" style="padding: 0.8rem 1rem; border-radius: 8px; background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(255,255,255,0.1); color: #fff; font-family: var(--font-arabic);">
+                    <option value="">الكل</option>
+                    <option value="POSTED" {% if status == 'POSTED' %}selected{% endif %}>مرحّل</option>
+                    <option value="DRAFT" {% if status == 'DRAFT' %}selected{% endif %}>مسودة</option>
+                </select>
+            </div>
             <div style="display: flex; gap: 0.5rem;">
                 <button type="submit" class="btn-action" style="padding: 0.8rem 1.5rem; background: rgba(0, 229, 255, 0.2); color: #fff !important; font-weight: bold; cursor: pointer;"><i class="fas fa-search"></i> بحث</button>
                 <a href="{% url 'accounting:journal_list' %}" class="btn-action" style="padding: 0.8rem 1.5rem; color: #fff !important;"><i class="fas fa-times"></i> إلغاء</a>
@@ -79,6 +87,11 @@
                         <a href="{% url 'accounting:journal_detail' entry.id %}" class="btn-action" title="عرض التفاصيل">
                             <i class="fas fa-eye"></i>
                         </a>
+                        {% if is_admin and entry.status == 'DRAFT' and not entry.content_type_id %}
+                        <form method="post" action="{% url 'accounting:journal_delete_draft' entry.id %}" style="display:inline;" onsubmit="return confirm('مسح المسودة {{ entry.reference }}؟');">
+                            {% csrf_token %}<button class="btn-action" title="مسح المسودة" style="color:#ff4757;"><i class="fas fa-trash"></i></button>
+                        </form>
+                        {% endif %}
                     </td>
                 </tr>
                 {% empty %}
@@ -102,8 +115,8 @@
 
         <div class="pagination" style="display: flex; gap: 0.5rem; align-items: center; margin: 0;">
             {% if page_obj.has_previous %}
-            <a href="?page=1{% if search_query %}&search_query={{ search_query }}{% endif %}{% if start_date %}&start_date={{ start_date }}{% endif %}{% if end_date %}&end_date={{ end_date }}{% endif %}" class="btn btn-sm btn-ghost" style="padding: 0.4rem 0.8rem; border-radius: 6px; text-decoration: none; color: #cbd5e1; border: 1px solid rgba(255, 255, 255, 0.2); font-size: 0.85rem;" title="الصفحة الأولى">⏮️ الأولى</a>
-            <a href="?page={{ page_obj.previous_page_number }}{% if search_query %}&search_query={{ search_query }}{% endif %}{% if start_date %}&start_date={{ start_date }}{% endif %}{% if end_date %}&end_date={{ end_date }}{% endif %}" class="btn btn-sm btn-orange" style="padding: 0.4rem 0.9rem; border-radius: 6px; text-decoration: none; color: #fff; background: #ff7300; border: 1px solid #ff7300; font-weight: 700; box-shadow: 0 0 10px rgba(255, 115, 0, 0.35); font-size: 0.85rem;" title="الصفحة السابقة">⬅️ السابق</a>
+            <a href="?page=1{% if search_query %}&search_query={{ search_query }}{% endif %}{% if start_date %}&start_date={{ start_date }}{% endif %}{% if end_date %}&end_date={{ end_date }}{% endif %}{% if status %}&status={{ status }}{% endif %}" class="btn btn-sm btn-ghost" style="padding: 0.4rem 0.8rem; border-radius: 6px; text-decoration: none; color: #cbd5e1; border: 1px solid rgba(255, 255, 255, 0.2); font-size: 0.85rem;" title="الصفحة الأولى">⏮️ الأولى</a>
+            <a href="?page={{ page_obj.previous_page_number }}{% if search_query %}&search_query={{ search_query }}{% endif %}{% if start_date %}&start_date={{ start_date }}{% endif %}{% if end_date %}&end_date={{ end_date }}{% endif %}{% if status %}&status={{ status }}{% endif %}" class="btn btn-sm btn-orange" style="padding: 0.4rem 0.9rem; border-radius: 6px; text-decoration: none; color: #fff; background: #ff7300; border: 1px solid #ff7300; font-weight: 700; box-shadow: 0 0 10px rgba(255, 115, 0, 0.35); font-size: 0.85rem;" title="الصفحة السابقة">⬅️ السابق</a>
             {% endif %}
 
             <span style="padding: 0.4rem 1rem; background: rgba(255, 255, 255, 0.08); color: #fff; font-weight: bold; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.15); font-size: 0.85rem;">
@@ -111,8 +124,8 @@
             </span>
 
             {% if page_obj.has_next %}
-            <a href="?page={{ page_obj.next_page_number }}{% if search_query %}&search_query={{ search_query }}{% endif %}{% if start_date %}&start_date={{ start_date }}{% endif %}{% if end_date %}&end_date={{ end_date }}{% endif %}" class="btn btn-sm btn-orange" style="padding: 0.4rem 0.9rem; border-radius: 6px; text-decoration: none; color: #fff; background: #ff7300; border: 1px solid #ff7300; font-weight: 700; box-shadow: 0 0 10px rgba(255, 115, 0, 0.35); font-size: 0.85rem;" title="الصفحة التالية">التالي ➡️</a>
-            <a href="?page={{ page_obj.paginator.num_pages }}{% if search_query %}&search_query={{ search_query }}{% endif %}{% if start_date %}&start_date={{ start_date }}{% endif %}{% if end_date %}&end_date={{ end_date }}{% endif %}" class="btn btn-sm btn-ghost" style="padding: 0.4rem 0.8rem; border-radius: 6px; text-decoration: none; color: #cbd5e1; border: 1px solid rgba(255, 255, 255, 0.2); font-size: 0.85rem;" title="الصفحة الأخيرة">الأخيرة ⏭️</a>
+            <a href="?page={{ page_obj.next_page_number }}{% if search_query %}&search_query={{ search_query }}{% endif %}{% if start_date %}&start_date={{ start_date }}{% endif %}{% if end_date %}&end_date={{ end_date }}{% endif %}{% if status %}&status={{ status }}{% endif %}" class="btn btn-sm btn-orange" style="padding: 0.4rem 0.9rem; border-radius: 6px; text-decoration: none; color: #fff; background: #ff7300; border: 1px solid #ff7300; font-weight: 700; box-shadow: 0 0 10px rgba(255, 115, 0, 0.35); font-size: 0.85rem;" title="الصفحة التالية">التالي ➡️</a>
+            <a href="?page={{ page_obj.paginator.num_pages }}{% if search_query %}&search_query={{ search_query }}{% endif %}{% if start_date %}&start_date={{ start_date }}{% endif %}{% if end_date %}&end_date={{ end_date }}{% endif %}{% if status %}&status={{ status }}{% endif %}" class="btn btn-sm btn-ghost" style="padding: 0.4rem 0.8rem; border-radius: 6px; text-decoration: none; color: #cbd5e1; border: 1px solid rgba(255, 255, 255, 0.2); font-size: 0.85rem;" title="الصفحة الأخيرة">الأخيرة ⏭️</a>
             {% endif %}
         </div>
     </div>

@@ -163,13 +163,8 @@ class JournalEntryListView(CustomPermissionRequiredMixin, ListView):
     context_object_name = 'entries'
     paginate_by = 20
 
-    def dispatch(self, request, *args, **kwargs):
-        if not is_admin_user(request.user):
-            messages.error(request, 'عفواً، الدخول إلى قيود اليومية مقتصر على الأدمن والمديرين فقط.')
-            return redirect('core:main_screen')
-        return super().dispatch(request, *args, **kwargs)
+    # open to accounting.view_journalentry (the mixin) — the manual entry is open to its permission too
 
-    
     def get_queryset(self):
         from django.db.models import DecimalField, Sum, Value
         from django.db.models.functions import Coalesce
@@ -194,7 +189,10 @@ class JournalEntryListView(CustomPermissionRequiredMixin, ListView):
             queryset = queryset.filter(date__gte=start_date)
         if end_date:
             queryset = queryset.filter(date__lte=end_date)
-            
+        status = self.request.GET.get('status')
+        if status in (JournalEntry.DRAFT, JournalEntry.POSTED):
+            queryset = queryset.filter(status=status)
+
         return queryset
         
     def get_context_data(self, **kwargs):
@@ -204,6 +202,8 @@ class JournalEntryListView(CustomPermissionRequiredMixin, ListView):
         context['start_date'] = self.request.GET.get('start_date', '')
         context['end_date'] = self.request.GET.get('end_date', '')
         context['search_query'] = self.request.GET.get('search_query', '')
+        context['status'] = self.request.GET.get('status', '')
+        context['is_admin'] = is_admin_user(self.request.user)
         context.update(_lock_context())
         return context
 
@@ -218,16 +218,12 @@ class JournalEntryDetailView(CustomPermissionRequiredMixin, DetailView):
         return (JournalEntry.objects.select_related('reversal_of', 'reversed_by', 'created_by')
                 .prefetch_related('items__account'))
 
-    def dispatch(self, request, *args, **kwargs):
-        if not is_admin_user(request.user):
-            messages.error(request, 'عفواً، الدخول إلى تفاصيل القيد المحاسبي مقتصر على الأدمن والمديرين فقط.')
-            return redirect('core:main_screen')
-        return super().dispatch(request, *args, **kwargs)
-
-    
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['title'] = f'تفاصيل القيد {self.object.reference}'
+        context['is_admin'] = is_admin_user(self.request.user)
+        context['can_delete_draft'] = (context['is_admin'] and self.object.status == JournalEntry.DRAFT
+                                       and not self.object.content_type_id)
         context.update(_lock_context())
         from apps.tenant.core.settings_helpers import is_date_locked
         context['entry_locked'] = is_date_locked(self.object.date)
@@ -264,6 +260,30 @@ def journal_reverse(request, pk):
         return redirect('accounting:journal_detail', pk=pk)
     messages.success(request, f'اتعمل القيد العكسي {rev.reference}.')
     return redirect('accounting:journal_detail', pk=rev.pk)
+
+
+@login_required
+@require_POST
+def journal_delete_draft(request, pk):
+    """The admin deletes a manual DRAFT entry (left from before the manual entry became all or nothing). A posted
+    entry, or one of a document, never."""
+    if not is_admin_user(request.user):
+        messages.error(request, 'مسح المسودات للأدمن بس.')
+        return redirect('accounting:journal_list')
+    entry = get_object_or_404(JournalEntry, pk=pk)
+    if entry.status != JournalEntry.DRAFT or entry.content_type_id:
+        messages.error(request, f'القيد {entry.reference} مش مسودة يدوية — مبيتمسحش.')
+        return redirect('accounting:journal_detail', pk=pk)
+    try:
+        with transaction.atomic():
+            reference = entry.reference
+            entry.delete()
+    except ValidationError as e:
+        messages.error(request, _error_text(e))
+        return redirect('accounting:journal_detail', pk=pk)
+    messages.success(request, f'اتمسحت المسودة {reference}.')
+    from django.urls import reverse
+    return redirect(f"{reverse('accounting:journal_list')}?status=DRAFT")
 
 # Treasury Views
 class TreasuryListView(CustomPermissionRequiredMixin, ListView):
@@ -1923,39 +1943,36 @@ class ManualJournalEntryCreateView(CustomPermissionRequiredMixin, CreateView):
         return context
 
     def form_valid(self, form):
+        """All or nothing: the entry is saved AND posted, or nothing is kept — the page comes back with the reason and
+        the lines as typed (never a draft left behind)."""
+        from .controlled import check_manual_entry
         context = self.get_context_data()
         items_formset = context['items_formset']
-        if items_formset.is_valid():
-            try:
-                with transaction.atomic():
-                    self.object = form.save(commit=False)
-                    self.object.created_by = self.request.user
-                    self.object.status = JournalEntry.DRAFT
-                    self.object.save()
-                    items_formset.instance = self.object
-                    items_formset.save()
-                    # الحسابات المحكومة: refused (everything rolled back), or allowed with a warning + AuditLog
-                    from .controlled import check_manual_entry
-                    for warning in check_manual_entry(self.object, self.request.user):
-                        messages.warning(self.request, f'⚠️ {warning}')
-
-                    if self.object.is_balanced():
-                        try:
-                            with transaction.atomic():
-                                self.object.post()
-                            messages.success(self.request, f'تم حفظ وترحيل القيد المحاسبي {self.object.reference} بنجاح.')
-                        except ValidationError as e:
-                            self.object.status = JournalEntry.DRAFT
-                            messages.warning(self.request, f'تم حفظ القيد كمسودة. تعذر الترحيل التلقائي: {_error_text(e)}')
-                    else:
-                        messages.warning(self.request, 'تم حفظ القيد كمسودة نظراً لعدم اتزان المدين والدائن.')
-            except ValidationError as e:
-                # e.g. the date is in the closed accounting period (model-level lock)
-                form.add_error(None, _error_text(e))
-                return self.form_invalid(form)
-            return super().form_valid(form)
-        else:
+        if not items_formset.is_valid():
             return self.form_invalid(form)
+        try:
+            with transaction.atomic():
+                entry = form.save(commit=False)
+                entry.created_by = self.request.user
+                entry.status = JournalEntry.DRAFT
+                entry.save()
+                items_formset.instance = entry
+                items_formset.save()
+                # الحسابات المحكومة: refused, or allowed with a warning + AuditLog
+                warnings = check_manual_entry(entry, self.request.user)
+                if not entry.is_balanced():
+                    raise ValidationError('القيد مش متوازن — المدين لازم يساوي الدائن.')
+                entry.post(user=self.request.user)
+        except ValidationError as e:
+            # e.g. the closed period, a controlled account, a stopped account: nothing was kept
+            form.instance.pk, form.instance.reference, form.instance.status = None, '', JournalEntry.DRAFT
+            form.add_error(None, f'القيد ماتحفظش: {_error_text(e)}')
+            return self.form_invalid(form)
+        self.object = entry
+        for warning in warnings:
+            messages.warning(self.request, f'⚠️ {warning}')
+        messages.success(self.request, f'تم حفظ وترحيل القيد المحاسبي {entry.reference} بنجاح.')
+        return redirect(self.get_success_url())
 
 
 # ===========================================================================
