@@ -622,7 +622,7 @@ class JournalEntryForm(OpenPeriodDateMixin, BaseGlassForm):
     date = forms.DateField(
         label='التاريخ',
         widget=forms.DateInput(attrs={'type': 'date'}),
-        initial=datetime.date.today
+        initial=timezone.localdate
     )
     
     class Meta:
@@ -928,7 +928,7 @@ class ChequeCollectForm(forms.Form):
     )
     clearance_date = forms.DateField(
         label='تاريخ التحصيل الفعلي',
-        initial=datetime.date.today,
+        initial=timezone.localdate,
         widget=forms.DateInput(attrs={'type': 'date', 'class': 'form-control bg-dark text-white border-secondary'})
     )
     bank_fee = forms.DecimalField(
@@ -958,7 +958,7 @@ class ChequeBounceForm(forms.Form):
     """نموذج إثبات ارتداد ورفض الشيك"""
     bounce_date = forms.DateField(
         label='تاريخ الارتداد والرفض',
-        initial=datetime.date.today,
+        initial=timezone.localdate,
         widget=forms.DateInput(attrs={'type': 'date', 'class': 'form-control bg-dark text-white border-secondary'})
     )
     bounce_reason = forms.CharField(
@@ -971,7 +971,7 @@ class ChequeClearPayableForm(forms.Form):
     """نموذج إثبات صرف شيك الدفع من حساب بنك الشركة"""
     clearance_date = forms.DateField(
         label='تاريخ الصرف والخصم من البنك',
-        initial=datetime.date.today,
+        initial=timezone.localdate,
         widget=forms.DateInput(attrs={'type': 'date', 'class': 'form-control bg-dark text-white border-secondary'})
     )
 
@@ -1109,7 +1109,7 @@ class FixedAssetDisposalForm(forms.Form):
 
     disposal_date = forms.DateField(
         label='تاريخ الاستبعاد / البيع',
-        initial=datetime.date.today,
+        initial=timezone.localdate,
         widget=forms.DateInput(attrs={'type': 'date', 'class': 'form-control bg-dark text-white border-secondary'})
     )
     disposal_amount = forms.DecimalField(
@@ -1177,7 +1177,7 @@ class FixedAssetDepreciationRunForm(forms.Form):
     run_date = forms.DateField(
         label='تاريخ ترحيل القيد',
         required=False,
-        initial=datetime.date.today,
+        initial=timezone.localdate,
         input_formats=['%Y-%m-%d', '%d/%m/%Y', '%d-%m-%Y', '%Y/%m/%d', '%m/%d/%Y', '%d.%m.%Y'],
         widget=forms.DateInput(format='%Y-%m-%d', attrs={'type': 'date', 'class': 'form-control bg-dark text-white border-secondary'})
     )
@@ -1315,7 +1315,7 @@ class LoanInstallmentPayForm(forms.Form):
 
     payment_date = forms.DateField(
         label='تاريخ السداد الفعلي',
-        initial=datetime.date.today,
+        initial=timezone.localdate,
         widget=forms.DateInput(attrs={'type': 'date', 'class': 'form-control bg-dark text-white border-secondary'})
     )
     payment_destination = forms.ChoiceField(

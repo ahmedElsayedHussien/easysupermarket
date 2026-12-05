@@ -767,7 +767,7 @@ class Quotation(models.Model):
         related_name='quotations',
         verbose_name='المستودع'
     )
-    date = models.DateField(default=datetime.date.today, verbose_name='تاريخ العرض')
+    date = models.DateField(default=timezone.localdate, verbose_name='تاريخ العرض')
     valid_until = models.DateField(null=True, blank=True, verbose_name='تاريخ انقضاء الصلاحية (اختياري)')
     status = models.CharField(
         max_length=15, choices=STATUS_CHOICES, default=DRAFT, verbose_name='الحالة'
@@ -1109,7 +1109,7 @@ class PurchaseOrder(models.Model):
     OPEN_STATUSES = (DRAFT, SENT, PARTIAL)
 
     number = models.CharField(max_length=30, unique=True, editable=False, verbose_name='رقم أمر الشراء')
-    date = models.DateField(default=datetime.date.today, verbose_name='التاريخ')
+    date = models.DateField(default=timezone.localdate, verbose_name='التاريخ')
     supplier = models.ForeignKey('partners.Partner', on_delete=models.PROTECT, related_name='purchase_orders',
                                  verbose_name='المورد')
     branch = models.ForeignKey('core.Branch', on_delete=models.PROTECT, related_name='purchase_orders', verbose_name='الفرع')
@@ -1292,7 +1292,7 @@ class LoadingOrder(models.Model):
                       (ISSUED, 'اتصرف واترحل'), (CANCELLED, 'ملغي')]
 
     number = models.CharField(max_length=30, unique=True, editable=False, verbose_name='رقم الطلب')
-    date = models.DateField(default=datetime.date.today, verbose_name='التاريخ')
+    date = models.DateField(default=timezone.localdate, verbose_name='التاريخ')
     rep = models.ForeignKey('invoicing.SalesRep', on_delete=models.PROTECT, related_name='loading_orders',
                             verbose_name='المندوب')
     from_warehouse = models.ForeignKey('inventory.Warehouse', on_delete=models.PROTECT, related_name='+',
@@ -1360,7 +1360,7 @@ class UnloadingOrder(models.Model):
     STATUS_CHOICES = [(PENDING, 'مستني الاستلام'), (RECEIVED, 'اتستلم واترحل'), (CANCELLED, 'ملغي')]
 
     number = models.CharField(max_length=30, unique=True, editable=False, verbose_name='رقم الطلب')
-    date = models.DateField(default=datetime.date.today, verbose_name='التاريخ')
+    date = models.DateField(default=timezone.localdate, verbose_name='التاريخ')
     rep = models.ForeignKey('invoicing.SalesRep', on_delete=models.PROTECT, related_name='unloading_orders',
                             verbose_name='المندوب')
     from_warehouse = models.ForeignKey('inventory.Warehouse', on_delete=models.PROTECT, related_name='+',
@@ -1465,7 +1465,7 @@ class RepCashHandover(models.Model):
     (Dr الخزنة المستلمة / Cr خزنة المندوب). العجز ممكن يتحمّل على المندوب
     (Dr 1135 ذمم الموظفين / Cr خزنة المندوب) ويتخصم من مرتبه كسلفة عجز."""
     number = models.CharField(max_length=30, unique=True, editable=False, verbose_name='رقم التوريد')
-    date = models.DateField(default=datetime.date.today, verbose_name='التاريخ')
+    date = models.DateField(default=timezone.localdate, verbose_name='التاريخ')
     rep = models.ForeignKey('invoicing.SalesRep', on_delete=models.PROTECT, related_name='handovers',
                             verbose_name='المندوب')
     expected = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal('0'),

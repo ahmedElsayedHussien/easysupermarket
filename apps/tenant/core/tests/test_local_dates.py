@@ -16,7 +16,9 @@ from apps.tenant.core.tests.factories import build_world, login
 # «today» from anything but timezone.localdate(): the UTC date of timezone.now(), or the machine's own clock
 # (date.today(), datetime.now().date(), datetime.today()) — wrong when the server is not on Cairo time
 TODAY_CALLS = re.compile(r'timezone\.now\(\)\.date\(\)|\bdate\.today\(\)|\bdatetime\.now\(\)\.date\(\)'
-                         r'|\bdatetime\.today\(\)')
+                         r'|\bdatetime\.today\(\)'
+                         # a field / form default read from the machine's clock (no parentheses: it is called later)
+                         r'|\b(?:default|initial)\s*=\s*(?:datetime\.)?date\.today\b')
 
 
 class NoUtcTodayTests(SimpleTestCase):
@@ -34,9 +36,10 @@ class NoUtcTodayTests(SimpleTestCase):
 
     def test_the_guard_catches_every_form(self):
         for bad in ('x = timezone.now().date()', 'x = datetime.date.today()', 'x = date.today()',
-                    'x = datetime.datetime.now().date()', 'x = datetime.now().date()', 'x = datetime.today()'):
+                    'x = datetime.datetime.now().date()', 'x = datetime.now().date()', 'x = datetime.today()',
+                    'date = models.DateField(default=datetime.date.today)', 'f = forms.DateField(initial=date.today)'):
             self.assertTrue(TODAY_CALLS.search(bad), bad)
-        for fine in ('x = timezone.localdate()', 'default=datetime.date.today', 'x = self.date.today_total'):
+        for fine in ('x = timezone.localdate()', 'default=timezone.localdate', 'x = self.date.today_total'):
             self.assertFalse(TODAY_CALLS.search(fine), fine)
 
 

@@ -140,7 +140,7 @@ class Rental(models.Model):
     equipment = models.ForeignKey(Equipment, on_delete=models.PROTECT, related_name='rentals', verbose_name='المعدة')
     customer = models.ForeignKey(Partner, on_delete=models.PROTECT, limit_choices_to={'partner_type__in': [Partner.CUSTOMER, Partner.BOTH]}, related_name='rentals', verbose_name='العميل')
 
-    start_date = models.DateField(default=datetime.date.today, verbose_name='تاريخ بداية الإيجار')
+    start_date = models.DateField(default=timezone.localdate, verbose_name='تاريخ بداية الإيجار')
     days_rented = models.PositiveIntegerField(verbose_name='عدد أيام الإيجار', default=1)
     end_date = models.DateField(verbose_name='تاريخ العودة المتوقع', blank=True, null=True)
 

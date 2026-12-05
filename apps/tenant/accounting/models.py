@@ -893,7 +893,7 @@ class Expense(models.Model):
     ]
 
     expense_number = models.CharField(max_length=30, unique=True, blank=True, verbose_name='رقم المصروف')
-    date = models.DateField(default=datetime.date.today, verbose_name='تاريخ المصروف')
+    date = models.DateField(default=timezone.localdate, verbose_name='تاريخ المصروف')
     branch = models.ForeignKey('core.Branch', on_delete=models.PROTECT, verbose_name='الفرع')
     
     expense_account = models.ForeignKey(Account, on_delete=models.PROTECT, related_name='expenses_debited', limit_choices_to={'account_type': Account.EXPENSE}, verbose_name='حساب المصروف')
@@ -1070,7 +1070,7 @@ class Voucher(models.Model):
 
     voucher_type = models.CharField(max_length=15, choices=VOUCHER_TYPE_CHOICES, verbose_name='نوع السند')
     voucher_number = models.CharField(max_length=20, unique=True, editable=False, verbose_name='رقم السند')
-    date = models.DateField(default=datetime.date.today, verbose_name='التاريخ')
+    date = models.DateField(default=timezone.localdate, verbose_name='التاريخ')
     amount = models.DecimalField(max_digits=18, decimal_places=2, verbose_name='المبلغ')
     
     partner = models.ForeignKey(
@@ -1577,7 +1577,7 @@ class EServiceTransaction(models.Model):
     transaction_number = models.CharField(
         max_length=30, unique=True, blank=True, verbose_name='رقم العملية'
     )
-    date = models.DateField(default=datetime.date.today, verbose_name='التاريخ')
+    date = models.DateField(default=timezone.localdate, verbose_name='التاريخ')
     transaction_type = models.CharField(
         max_length=20, choices=TRANSACTION_TYPE_CHOICES, verbose_name='نوع العملية'
     )
@@ -2057,7 +2057,7 @@ class InternalTransfer(models.Model):
     SHORTAGE_ACCOUNT_CODE = '5400'    # عجز وزيادة الخزينة
 
     transfer_number = models.CharField(max_length=30, unique=True, editable=False, verbose_name='رقم سند التحويل')
-    date = models.DateField(default=datetime.date.today, verbose_name='تاريخ التحويل')
+    date = models.DateField(default=timezone.localdate, verbose_name='تاريخ التحويل')
     amount = models.DecimalField(max_digits=18, decimal_places=2, verbose_name='المبلغ المحول')
 
     # Source Account
@@ -2449,7 +2449,7 @@ class Cheque(models.Model):
     cheque_number = models.CharField(max_length=50, verbose_name='رقم الشيك', db_index=True)
     amount = models.DecimalField(max_digits=18, decimal_places=2, verbose_name='المبلغ (ج.م)')
     
-    received_date = models.DateField(default=datetime.date.today, verbose_name='تاريخ الاستلام / التحرير')
+    received_date = models.DateField(default=timezone.localdate, verbose_name='تاريخ الاستلام / التحرير')
     due_date = models.DateField(verbose_name='تاريخ الاستحقاق', db_index=True)
     clearance_date = models.DateField(null=True, blank=True, verbose_name='تاريخ التحصيل / الصرف الفعلي')
     
@@ -3506,7 +3506,7 @@ class Custody(models.Model):
     STATUS_CHOICES = ((OPEN, 'مفتوحة'), (SETTLED, 'مسوّاة'), (CANCELLED, 'ملغاة'))
 
     number = models.CharField(max_length=30, unique=True, editable=False, verbose_name='رقم العهدة')
-    date = models.DateField(default=datetime.date.today, verbose_name='تاريخ الصرف')
+    date = models.DateField(default=timezone.localdate, verbose_name='تاريخ الصرف')
     employee = models.ForeignKey('core.Employee', on_delete=models.PROTECT, related_name='custodies', verbose_name='الموظف')
     amount = models.DecimalField(max_digits=18, decimal_places=2, verbose_name='المبلغ')
     purpose = models.CharField(max_length=255, verbose_name='الغرض')
@@ -3627,7 +3627,7 @@ class TaxSettlement(models.Model):
                     (WHT_PAY, 'سداد ضريبة الخصم والإضافة'))
 
     kind = models.CharField(max_length=10, choices=KIND_CHOICES, verbose_name='النوع')
-    date = models.DateField(default=datetime.date.today, verbose_name='التاريخ')
+    date = models.DateField(default=timezone.localdate, verbose_name='التاريخ')
     period_end = models.DateField(verbose_name='حتى تاريخ')
     output_vat = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal('0'), verbose_name='ضريبة المبيعات')
     input_vat = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal('0'), verbose_name='ضريبة المشتريات')
@@ -3715,7 +3715,7 @@ class IntermediarySettlement(models.Model):
     / Cr مستحقات الشركة (المبلغ كله)."""
     company = models.ForeignKey(IntermediaryCompany, on_delete=models.PROTECT, related_name='settlements',
                                 verbose_name='الشركة')
-    date = models.DateField(default=datetime.date.today, verbose_name='التاريخ')
+    date = models.DateField(default=timezone.localdate, verbose_name='التاريخ')
     gross = models.DecimalField(max_digits=18, decimal_places=2, verbose_name='المبلغ المسدد من مستحقاتها')
     fee = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal('0'), verbose_name='عمولة التحصيل')
     vat = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal('0'),

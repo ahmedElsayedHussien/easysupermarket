@@ -676,7 +676,7 @@ class StockAdjustment(models.Model):
         related_name='adjustments',
         verbose_name=_('المستودع')
     )
-    date = models.DateField(default=datetime.date.today, verbose_name=_('التاريخ'))
+    date = models.DateField(default=timezone.localdate, verbose_name=_('التاريخ'))
     reason = models.CharField(max_length=255, verbose_name=_('السبب / البيان'))
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='DRAFT', verbose_name=_('الحالة'))
     created_by = models.ForeignKey(
@@ -838,7 +838,7 @@ class StockTransfer(models.Model):
     STATUS_CHOICES = [(STATUS_POSTED, _('مرحل'))]
 
     number = models.CharField(max_length=30, unique=True, editable=False, verbose_name=_('رقم التحويل'))
-    date = models.DateField(default=datetime.date.today, verbose_name=_('التاريخ'))
+    date = models.DateField(default=timezone.localdate, verbose_name=_('التاريخ'))
     from_warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, related_name='stock_transfers_out',
                                        verbose_name=_('من مستودع'))
     to_warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, related_name='stock_transfers_in',
