@@ -68,6 +68,17 @@ def office_sale_warehouses(user):
     return qs
 
 
+def office_sale_reps(user):
+    """The active reps the user may put on an office invoice: of his branch scope only (like the routes screen)."""
+    from apps.tenant.accounting.forms import _branch_scope
+    from .models import SalesRep
+    qs = SalesRep.objects.filter(is_active=True).select_related('employee__user', 'employee__branch')
+    restricted, branch = _branch_scope(user)
+    if restricted:
+        qs = qs.filter(employee__branch=branch) if branch else qs.none()
+    return qs
+
+
 def _warehouse(user, warehouse_id):
     from apps.tenant.inventory.models import Warehouse
     w = office_sale_warehouses(user).filter(pk=warehouse_id or 0).first()
@@ -125,7 +136,7 @@ def _lines(user, rows, partner, warehouse, header_pct):
     with_wht = bool(partner.subject_to_withholding_tax)
     branch = warehouse.branch
     used_serials, out, caps = set(), [], []
-    for r in rows:
+    for row_no, r in enumerate(rows):
         p = products.get(int(r['product_id'])) if str(r['product_id']).isdigit() else None
         if p is None or not p.is_active:
             raise ValidationError(f'الصنف رقم {r["product_id"]} مش موجود أو موقوف.')
@@ -183,7 +194,8 @@ def _lines(user, rows, partner, warehouse, header_pct):
             if (min_price > 0 and not below_min and a['subtotal'] / q < min_price - PRICE_TOLERANCE):
                 raise ValidationError(f'"{p.name}": السعر بعد الخصم أقل من أدنى سعر بيع ({min_price:.2f}).')
             out.append({'product': p, 'uom': puom, 'quantity': q, 'unit_price': price, 'discount_pct': own_pct,
-                        'discount_fixed': disc, 'tax_rate': tax_rate, 'wht_rate': wht_rate, 'serial_item': serial})
+                        'discount_fixed': disc, 'tax_rate': tax_rate, 'wht_rate': wht_rate, 'serial_item': serial,
+                        'row': row_no, 'amounts': a})
     error = _discount_cap_error(user, header_pct, caps)
     if error:
         raise ValidationError(error)
@@ -236,8 +248,10 @@ def save_office_sale(data, user, invoice=None):
         raise ValidationError(lock_error_message(date))
     rep = None
     if data.get('sales_rep_id'):
-        rep = SalesRep.objects.filter(pk=data['sales_rep_id'], is_active=True).first()
+        rep = office_sale_reps(user).filter(pk=data['sales_rep_id']).first()
         if rep is None:
+            if SalesRep.objects.filter(pk=data['sales_rep_id'], is_active=True).exists():
+                raise ValidationError('المندوب ده مش من فروعك.')
             raise ValidationError('المندوب ده مش موجود أو موقوف.')
     header_pct = _dec(data.get('discount_pct'), 'خصم الفاتورة', default=ZERO)
     if header_pct < 0 or header_pct > HUNDRED:
@@ -263,7 +277,7 @@ def save_office_sale(data, user, invoice=None):
                     raise ValidationError('المسودة دي على مخزن مش من مخازنك.')
                 inv.lines.all().delete()
             for l in lines:                                       # save() computes each line's figures
-                InvoiceLine.objects.create(invoice=inv, **l)
+                InvoiceLine.objects.create(invoice=inv, **{k: v for k, v in l.items() if k not in ('row', 'amounts')})
             inv.branch, inv.warehouse, inv.partner, inv.date, inv.sales_rep = (warehouse.branch, warehouse, partner,
                                                                               date, rep)
             inv.discount_percentage, inv.notes = header_pct, notes
@@ -309,3 +323,57 @@ def post_office_sale(invoice, user):
         except ValueError as e:                                   # stock / serial messages of the FIFO engine
             raise ValidationError(str(e))
     return Invoice.objects.get(pk=inv.pk)
+
+
+def quote_office_sale(data, user):
+    """What the screen shows, from the very rules of save_office_sale, nothing saved: per row (in the order sent)
+    the price, discount, net, tax and total, the base quantity and the warehouse stock; the invoice totals. The
+    figures the saved invoice will have, to the piaster."""
+    from apps.tenant.services.invoice_service import _stock_map
+    _check_perm(user)
+    payment = data.get('payment') or Invoice.CASH
+    warehouse = _warehouse(user, data.get('warehouse_id'))
+    # no customer chosen yet: priced for the cash customer (the payment is judged at saving)
+    partner = _partner(data.get('partner_id'), payment if data.get('partner_id') else Invoice.CASH)
+    header_pct = _dec(data.get('discount_pct'), 'خصم الفاتورة', default=ZERO)
+    if header_pct < 0 or header_pct > HUNDRED:
+        raise ValidationError('خصم الفاتورة لازم يكون بين 0 و 100%.')
+    lines = _lines(user, data.get('lines'), partner, warehouse, header_pct)
+    products = {l['product'].pk: l['product'] for l in lines}
+    stock = _stock_map(list(products.values()), warehouse)
+    rows, t = {}, {k: ZERO for k in ('gross', 'discount', 'subtotal', 'tax', 'wht')}
+    needed = {}
+    for l in lines:
+        a = l['amounts']
+        r = rows.setdefault(l['row'], {'row': l['row'], 'product_id': l['product'].pk, 'price': l['unit_price'],
+                                       'qty': ZERO, 'base_qty': ZERO, 'gross': ZERO, 'discount': ZERO,
+                                       'subtotal': ZERO, 'tax': ZERO, 'wht': ZERO, 'total': ZERO})
+        factor = (l['uom'].conversion_factor or Decimal('1')) if l['uom'] is not None else Decimal('1')
+        r['qty'] += l['quantity']
+        r['base_qty'] += l['quantity'] * factor
+        for k in ('gross', 'discount', 'subtotal', 'tax', 'wht', 'total'):
+            r[k] += a[k]
+        for k in t:
+            t[k] += a[k]
+        if l['product'].product_type != 'SERVICE':
+            needed[l['product'].pk] = needed.get(l['product'].pk, ZERO) + l['quantity'] * factor
+    for r in rows.values():
+        p = products[r['product_id']]
+        r['service'] = p.product_type == 'SERVICE'
+        r['stock'] = stock.get(p.pk, ZERO)
+        r['short'] = not r['service'] and needed.get(p.pk, ZERO) > r['stock'] and not p.allow_negative_stock
+    return {'rows': [rows[k] for k in sorted(rows)], **t, 'total': t['subtotal'] + t['tax'] - t['wht']}
+
+
+def customer_panel(partner):
+    """The customer panel of the screen — display only (the judgement is post_office_sale's, under the lock):
+    balance, credit limit and what is left, the most overdue open invoice, the payment terms."""
+    from .credit_control import worst_overdue
+    balance = money(Decimal(str(partner.customer_balance or 0)))
+    limit = money(partner.credit_limit or ZERO)
+    late = worst_overdue(partner, 0)
+    return {'id': partner.pk, 'name': partner.name, 'balance': balance, 'credit_limit': limit,
+            'available': (max(limit - balance, ZERO) if limit > 0 else None),
+            'overdue_days': late[0] if late else 0, 'overdue_invoice': late[1].invoice_number if late else '',
+            'overdue_amount': late[2] if late else ZERO,
+            'payment_terms_days': int(partner.payment_terms_days or 0)}

@@ -1,0 +1,342 @@
+{% extends 'base.html' %}
+{% load idempotency_tags %}
+{% block title %}{{ title }}{% endblock %}
+{% block extra_css %}{% include "invoicing/_van_css.html" %}
+<style>
+.os-search { position: relative; }
+.os-results { position: absolute; z-index: 20; inset-inline: 0; top: 100%; background: var(--bg-card); border: 1px solid var(--border-bright); border-radius: 8px; max-height: 260px; overflow-y: auto; }
+.os-results div { padding: .45rem .6rem; cursor: pointer; font-size: .84rem; border-bottom: 1px solid var(--border-default); }
+.os-results div:hover { background: var(--bg-secondary); }
+.os-results small { color: var(--text-muted); margin-inline-start: .4rem; }
+.os-panel { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .5rem; margin-top: .6rem; }
+.os-panel div { background: var(--bg-secondary); border-radius: 8px; padding: .45rem .6rem; font-size: .74rem; color: var(--text-muted); font-weight: 700; }
+.os-panel b { display: block; font-size: .9rem; color: var(--text-primary); margin-top: .1rem; }
+.os-tbl input, .os-tbl select { width: 100%; min-width: 4.5rem; }
+.os-tbl .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.os-serials { text-align: right; font-size: .78rem; margin-top: .3rem; max-height: 140px; overflow-y: auto; }
+.os-sum { display: grid; grid-template-columns: auto auto; gap: .3rem 1.2rem; justify-content: end; font-size: .9rem; }
+.os-sum b { text-align: left; font-variant-numeric: tabular-nums; }
+.os-err { background: rgba(255,71,87,.12); border: 1px solid var(--neon-red); color: var(--neon-red); border-radius: 8px; padding: .6rem .8rem; font-weight: 700; }
+.os-pay label { display: inline-flex; gap: .3rem; align-items: center; margin-inline-end: 1rem; font-weight: 700; font-size: .85rem; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="vn">
+    <div class="vn-panel">
+        <div class="vn-head"><h1>🧾 {{ title }}</h1>
+            <a class="vn-btn" href="{% url 'invoicing:sales_invoice_list' %}" style="margin-inline-start:auto;">↩ فواتير المبيعات</a></div>
+        <p class="note">الأسعار من قايمة أسعار العميل، والأرقام اللي على الشاشة هي اللي هتتحفظ بالظبط (بتتحسب على السيرفر).{% if not can_price %} تعديل السعر محتاج صلاحية.{% endif %}</p>
+    </div>
+
+    {% if error %}<div class="os-err" id="formError">⚠️ {{ error }}</div>{% endif %}
+    <div class="os-err" id="quoteError" hidden></div>
+
+    <div class="vn-panel">
+        <div class="frm">
+            <label>العميل
+                <div class="os-search">
+                    <input type="text" id="customerInput" placeholder="اكتب اسم العميل أو تليفونه — فاضي = عميل نقدي" autocomplete="off">
+                    <div class="os-results" id="customerResults" hidden></div>
+                </div>
+            </label>
+            <label>المخزن
+                <select id="warehouse">{% for w in warehouses %}<option value="{{ w.id }}">{{ w.name }}</option>{% empty %}<option value="">مفيش مخازن بيع في فرعك</option>{% endfor %}</select>
+            </label>
+            <label>التاريخ<input type="date" id="date"></label>
+            <label>المندوب (اختياري)
+                <select id="rep"><option value="">— من غير مندوب —</option>{% for r in reps %}<option value="{{ r.id }}">{{ r.name }}</option>{% endfor %}</select>
+            </label>
+        </div>
+        <div class="os-panel" id="customerPanel" hidden></div>
+    </div>
+
+    <div class="vn-panel">
+        <h2>الأصناف</h2>
+        <div class="os-search" style="max-width:520px;">
+            <input type="text" id="productInput" placeholder="🔎 اسم الصنف أو امسح الباركود واضغط Enter" autocomplete="off" style="width:100%;">
+            <div class="os-results" id="productResults" hidden></div>
+        </div>
+        <div style="overflow-x:auto; margin-top:.7rem;">
+            <table class="tbl os-tbl">
+                <thead><tr><th>الصنف</th><th>الوحدة</th><th>الكمية</th><th>السعر</th><th>خصم %</th><th>الصافي</th><th>الضريبة</th><th>الإجمالي</th><th>في المخزن</th><th></th></tr></thead>
+                <tbody id="rows"></tbody>
+            </table>
+        </div>
+        <p class="note" id="noRows">لسه مفيش أصناف.</p>
+    </div>
+
+    <div class="vn-panel">
+        <div class="frm">
+            <label>خصم الفاتورة %<input type="number" id="discount" min="0" max="100" step="0.01" value="0"></label>
+            <label>ملاحظات<input type="text" id="notes" maxlength="500"></label>
+        </div>
+        <div class="os-pay" style="margin-top:.8rem;">
+            <label><input type="radio" name="pay" value="CASH"> كاش</label>
+            <label><input type="radio" name="pay" value="CREDIT"> آجل</label>
+            <label><input type="radio" name="pay" value="SPLIT"> كاش + آجل</label>
+        </div>
+        <div class="frm" style="margin-top:.6rem;">
+            <label id="treasuryBox">الخزنة
+                <select id="treasury">{% for t in treasuries %}<option value="{{ t.id }}">{{ t.name }}</option>{% empty %}<option value="">مفيش خزن في فرعك</option>{% endfor %}</select>
+            </label>
+            <label id="cashBox">المدفوع كاش<input type="number" id="paidCash" min="0" step="0.01"></label>
+            <label id="dueBox">تاريخ الاستحقاق (فاضي = من مدة سداد العميل)<input type="date" id="dueDate"></label>
+        </div>
+        <div class="os-sum" style="margin-top:1rem;">
+            <span>الإجمالي قبل الخصم</span><b id="sGross">0.00</b>
+            <span>الخصم</span><b id="sDisc">0.00</b>
+            <span>الصافي قبل الضريبة</span><b id="sSub">0.00</b>
+            <span>ضريبة القيمة المضافة</span><b id="sTax">0.00</b>
+            <span>الخصم والإضافة</span><b id="sWht">0.00</b>
+            <span style="font-weight:800;">الإجمالي بعد الضريبة</span><b id="sTotal" style="font-size:1.1rem;">0.00</b>
+            <span id="creditLbl" hidden>الآجل</span><b id="sCredit" hidden>0.00</b>
+        </div>
+        <form method="post" id="saleForm" class="actions" style="justify-content:flex-end;">
+            {% csrf_token %}{% idempotency_input %}
+            <input type="hidden" name="payload" id="payload">
+            <button class="vn-btn" name="action" value="draft">💾 حفظ مسودة</button>
+            <button class="vn-btn primary" name="action" value="post">✅ حفظ وترحيل</button>
+        </form>
+    </div>
+</div>
+
+{{ state|json_script:"os-state" }}
+<script>
+(function () {
+    var CAN_PRICE = {{ can_price|yesno:"true,false" }};
+    var URLS = {customers: "{% url 'invoicing:office_sale_customers' %}", customer: "{% url 'invoicing:office_sale_customer' %}",
+                products: "{% url 'invoicing:office_sale_products' %}", serials: "{% url 'invoicing:office_sale_serials' %}",
+                quote: "{% url 'invoicing:office_sale_quote' %}"};
+    var S = JSON.parse(document.getElementById('os-state').textContent) || {};
+    S.lines = S.lines || [];
+    var $ = function (id) { return document.getElementById(id); };
+    var csrf = document.querySelector('[name=csrfmiddlewaretoken]').value;
+    var lastQuote = null;
+
+    function fmt(v) { var n = parseFloat(v || 0); return n.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}); }
+    function el(tag, attrs, text) {
+        var e = document.createElement(tag);
+        Object.keys(attrs || {}).forEach(function (k) { e.setAttribute(k, attrs[k]); });
+        if (text !== undefined) e.textContent = text;
+        return e;
+    }
+    function debounce(fn, ms) { var t; return function () { clearTimeout(t); t = setTimeout(fn, ms); }; }
+
+    // --- header -------------------------------------------------------------------------------------------
+    if (S.warehouse_id) $('warehouse').value = S.warehouse_id;
+    $('date').value = S.date || '';
+    $('rep').value = S.sales_rep_id || '';
+    $('discount').value = S.discount_pct || 0;
+    $('notes').value = S.notes || '';
+    if (S.treasury_id) $('treasury').value = S.treasury_id;
+    $('paidCash').value = S.payment === 'SPLIT' ? (S.paid_cash || '') : '';
+    $('dueDate').value = S.due_date || '';
+    (document.querySelector('[name=pay][value="' + (S.payment || 'CASH') + '"]') || {}).checked = true;
+    $('customerInput').value = S.partner_name || '';
+
+    function payment() { var r = document.querySelector('[name=pay]:checked'); return r ? r.value : 'CASH'; }
+    function showPayment() {
+        var p = payment();
+        $('treasuryBox').hidden = p === 'CREDIT';
+        $('cashBox').hidden = p !== 'SPLIT';
+        $('dueBox').hidden = p === 'CASH';
+        updateCredit();
+    }
+    function updateCredit() {
+        var p = payment(), total = lastQuote ? parseFloat(lastQuote.total) : 0, credit = 0;
+        if (p === 'CREDIT') credit = total;
+        if (p === 'SPLIT') credit = Math.max(total - parseFloat($('paidCash').value || 0), 0);
+        $('creditLbl').hidden = $('sCredit').hidden = p === 'CASH';
+        $('sCredit').textContent = fmt(credit);
+    }
+    document.querySelectorAll('[name=pay]').forEach(function (r) { r.addEventListener('change', function () { showPayment(); requote(); }); });
+    $('paidCash').addEventListener('input', updateCredit);
+    ['warehouse', 'discount', 'rep'].forEach(function (id) { $(id).addEventListener('change', requote); });
+    $('discount').addEventListener('input', requote);
+
+    // --- customer -----------------------------------------------------------------------------------------
+    function showPanel(c) {
+        var box = $('customerPanel');
+        box.innerHTML = '';
+        if (!c) { box.hidden = true; return; }
+        var items = [['الرصيد', fmt(c.balance)],
+                     ['حد الائتمان', parseFloat(c.credit_limit) > 0 ? fmt(c.credit_limit) : 'من غير حد'],
+                     ['المتاح', c.available === null ? '—' : fmt(c.available)],
+                     ['المتأخر', c.overdue_days ? c.overdue_days + ' يوم — ' + c.overdue_invoice + ' (' + fmt(c.overdue_amount) + ')' : 'مفيش'],
+                     ['مدة السداد', c.payment_terms_days + ' يوم']];
+        items.forEach(function (it) { var d = el('div', {}, it[0]); d.appendChild(el('b', {}, it[1])); box.appendChild(d); });
+        box.hidden = false;
+    }
+    function loadPanel() {
+        if (!S.partner_id) { showPanel(null); return; }
+        fetch(URLS.customer + '?id=' + encodeURIComponent(S.partner_id)).then(function (r) { return r.json(); })
+            .then(function (j) { showPanel(j.success ? j.customer : null); }).catch(function () {});
+    }
+    var custSearch = debounce(function () {
+        var q = $('customerInput').value.trim(), box = $('customerResults');
+        if (!q) { box.hidden = true; S.partner_id = null; S.partner_name = ''; showPanel(null); requote(); return; }
+        fetch(URLS.customers + '?q=' + encodeURIComponent(q)).then(function (r) { return r.json(); }).then(function (j) {
+            box.innerHTML = '';
+            j.results.forEach(function (c) {
+                var d = el('div', {}, c.name);
+                if (c.phone) d.appendChild(el('small', {}, c.phone));
+                d.addEventListener('mousedown', function () {
+                    S.partner_id = c.id; S.partner_name = c.name; $('customerInput').value = c.name;
+                    box.hidden = true; loadPanel(); requote();
+                });
+                box.appendChild(d);
+            });
+            box.hidden = !j.results.length;
+        });
+    }, 250);
+    $('customerInput').addEventListener('input', custSearch);
+    $('customerInput').addEventListener('blur', function () { setTimeout(function () { $('customerResults').hidden = true; }, 150); });
+
+    // --- products -----------------------------------------------------------------------------------------
+    function addProduct(p, uomId) {
+        var base = (p.uoms || []).filter(function (u) { return u.base; })[0] || (p.uoms || [])[0];
+        S.lines.push({product_id: p.id, name: p.name, product_type: p.product_type, uoms: p.uoms || [],
+                      uom_id: uomId || (base ? base.id : null), qty: p.product_type === 'SERIALIZED' ? '0' : '1',
+                      price: null, discount_pct: '0', serial_ids: []});
+        render(); requote();
+    }
+    function searchProducts(enter) {
+        var q = $('productInput').value.trim(), box = $('productResults');
+        if (!q) { box.hidden = true; return; }
+        fetch(URLS.products + '?q=' + encodeURIComponent(q)).then(function (r) { return r.json(); }).then(function (j) {
+            if (j.barcode || (enter && j.results.length === 1)) {
+                addProduct(j.results[0], j.results[0].uom_id); $('productInput').value = ''; box.hidden = true; return;
+            }
+            box.innerHTML = '';
+            j.results.forEach(function (p) {
+                var d = el('div', {}, p.name);
+                if (p.barcode) d.appendChild(el('small', {}, p.barcode));
+                d.addEventListener('mousedown', function () { addProduct(p); $('productInput').value = ''; box.hidden = true; });
+                box.appendChild(d);
+            });
+            box.hidden = !j.results.length;
+        });
+    }
+    $('productInput').addEventListener('input', debounce(function () { searchProducts(false); }, 250));
+    $('productInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); searchProducts(true); } });
+    $('productInput').addEventListener('blur', function () { setTimeout(function () { $('productResults').hidden = true; }, 150); });
+
+    // --- rows ---------------------------------------------------------------------------------------------
+    function loadSerials(i, holder) {
+        var l = S.lines[i];
+        fetch(URLS.serials + '?product_id=' + l.product_id + '&warehouse_id=' + encodeURIComponent($('warehouse').value))
+            .then(function (r) { return r.json(); }).then(function (j) {
+                holder.innerHTML = '';
+                var ids = j.serials.map(function (s) { return s.id; });
+                l.serial_ids = l.serial_ids.filter(function (id) { return ids.indexOf(id) >= 0; });
+                if (!j.serials.length) holder.appendChild(el('span', {class: 'warn'}, 'مفيش سيريالات متاحة في المخزن ده'));
+                j.serials.forEach(function (s) {
+                    var lab = el('label', {style: 'display:block;'}), cb = el('input', {type: 'checkbox'});
+                    cb.checked = l.serial_ids.indexOf(s.id) >= 0;
+                    cb.addEventListener('change', function () {
+                        if (cb.checked) l.serial_ids.push(s.id); else l.serial_ids = l.serial_ids.filter(function (x) { return x !== s.id; });
+                        l.qty = String(l.serial_ids.length);
+                        var q = document.querySelector('[data-qty="' + i + '"]'); if (q) q.value = l.qty;
+                        requote();
+                    });
+                    lab.appendChild(cb); lab.appendChild(document.createTextNode(' ' + s.label));
+                    holder.appendChild(lab);
+                });
+                l.qty = String(l.serial_ids.length);
+            });
+    }
+    function render() {
+        var body = $('rows');
+        body.innerHTML = '';
+        $('noRows').hidden = S.lines.length > 0;
+        S.lines.forEach(function (l, i) {
+            var tr = el('tr');
+            var tdName = el('td', {}, l.name);
+            if (l.product_type === 'SERIALIZED') { var sh = el('div', {class: 'os-serials'}); tdName.appendChild(sh); loadSerials(i, sh); }
+            tr.appendChild(tdName);
+            var uom = el('select');
+            l.uoms.forEach(function (u) { var o = el('option', {value: u.id}, u.name); if (String(u.id) === String(l.uom_id)) o.selected = true; uom.appendChild(o); });
+            uom.disabled = l.product_type === 'SERIALIZED';
+            uom.addEventListener('change', function () { l.uom_id = uom.value; if (!CAN_PRICE) l.price = null; requote(); });
+            tr.appendChild(el('td')).appendChild(uom);
+            var qty = el('input', {type: 'number', min: '0', step: 'any', 'data-qty': i});
+            qty.value = l.qty; qty.readOnly = l.product_type === 'SERIALIZED';
+            qty.addEventListener('input', function () { l.qty = qty.value; requote(); });
+            tr.appendChild(el('td')).appendChild(qty);
+            var price = el('input', {type: 'number', min: '0', step: '0.01', 'data-price': i});
+            price.value = l.price === null || l.price === undefined ? '' : l.price;
+            price.readOnly = !CAN_PRICE;
+            price.title = CAN_PRICE ? 'فاضي = سعر العميل' : 'السعر من قايمة أسعار العميل — تعديله محتاج صلاحية';
+            price.addEventListener('input', function () { l.price = price.value === '' ? null : price.value; requote(); });
+            tr.appendChild(el('td')).appendChild(price);
+            var disc = el('input', {type: 'number', min: '0', max: '100', step: '0.01'});
+            disc.value = l.discount_pct || '0';
+            disc.addEventListener('input', function () { l.discount_pct = disc.value || '0'; requote(); });
+            tr.appendChild(el('td')).appendChild(disc);
+            ['sub', 'tax', 'total', 'stock'].forEach(function (k) { tr.appendChild(el('td', {class: 'num', 'data-cell': k + '-' + i}, '—')); });
+            var del = el('button', {type: 'button', class: 'vn-btn danger'}, '🗑️');
+            del.addEventListener('click', function () { S.lines.splice(i, 1); render(); requote(); });
+            tr.appendChild(el('td')).appendChild(del);
+            body.appendChild(tr);
+        });
+    }
+    function cell(k, i) { return document.querySelector('[data-cell="' + k + '-' + i + '"]'); }
+
+    // --- the server quote ---------------------------------------------------------------------------------
+    function payloadData() {
+        return {partner_id: S.partner_id || null, warehouse_id: $('warehouse').value, date: $('date').value,
+                sales_rep_id: $('rep').value || null, discount_pct: $('discount').value || '0', payment: payment(),
+                treasury_id: $('treasury').value || null, paid_cash: $('paidCash').value || null,
+                due_date: $('dueDate').value || null, notes: $('notes').value,
+                partner_name: S.partner_name || '',
+                lines: S.lines.map(function (l) {
+                    return {product_id: l.product_id, name: l.name, product_type: l.product_type, uoms: l.uoms,
+                            uom_id: l.uom_id, qty: l.qty, price: CAN_PRICE ? l.price : null,
+                            discount_pct: l.discount_pct, serial_ids: l.serial_ids};
+                })};
+    }
+    var requote = debounce(function () {
+        var err = $('quoteError');
+        if (!S.lines.length) { err.hidden = true; lastQuote = null; showTotals(null); return; }
+        var data = payloadData();
+        data.lines = data.lines.filter(function (l) { return parseFloat(l.qty || 0) > 0; });
+        if (!data.lines.length) { showTotals(null); return; }
+        fetch(URLS.quote, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf}, body: JSON.stringify(data)})
+            .then(function (r) { return r.json(); }).then(function (j) {
+                if (!j.success) { err.textContent = '⚠️ ' + j.error; err.hidden = false; return; }
+                err.hidden = true;
+                lastQuote = j.quote;
+                var sent = S.lines.map(function (l, i) { return parseFloat(l.qty || 0) > 0 ? i : null; }).filter(function (i) { return i !== null; });
+                j.quote.rows.forEach(function (r) {
+                    var i = sent[r.row];
+                    if (i === undefined) return;
+                    cell('sub', i).textContent = fmt(r.subtotal);
+                    cell('tax', i).textContent = fmt(r.tax);
+                    cell('total', i).textContent = fmt(r.total);
+                    var st = cell('stock', i);
+                    st.textContent = r.service ? '—' : parseFloat(r.stock).toLocaleString('en-US');
+                    st.className = 'num' + (r.short ? ' warn' : '');
+                    st.title = r.short ? 'الكمية أكبر من الموجود في المخزن' : '';
+                    if (r.short) st.textContent += ' ⚠️';
+                    var p = document.querySelector('[data-price="' + i + '"]');
+                    if (p && (!CAN_PRICE || S.lines[i].price === null)) { if (CAN_PRICE) p.placeholder = r.price; else p.value = r.price; }
+                });
+                showTotals(j.quote);
+            }).catch(function () {});
+    }, 300);
+    function showTotals(q) {
+        $('sGross').textContent = fmt(q ? q.gross : 0);
+        $('sDisc').textContent = fmt(q ? q.discount : 0);
+        $('sSub').textContent = fmt(q ? q.subtotal : 0);
+        $('sTax').textContent = fmt(q ? q.tax : 0);
+        $('sWht').textContent = fmt(q ? q.wht : 0);
+        $('sTotal').textContent = fmt(q ? q.total : 0);
+        updateCredit();
+    }
+
+    $('saleForm').addEventListener('submit', function () { $('payload').value = JSON.stringify(payloadData()); });
+
+    render(); showPayment(); loadPanel(); requote();
+})();
+</script>
+{% endblock %}

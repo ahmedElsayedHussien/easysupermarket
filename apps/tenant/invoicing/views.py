@@ -1002,6 +1002,10 @@ def confirm_invoice_view(request, invoice_id):
         
     if not _scope_by_allowed_branches(Invoice.objects.filter(id=invoice_id), request).exists():
         return JsonResponse({'success': False, 'error': 'الفاتورة غير موجودة أو خارج نطاق فرعك.'}, status=404)
+    if Invoice.objects.filter(id=invoice_id, status=Invoice.DRAFT, invoice_type=Invoice.SALE,
+                              source=Invoice.SOURCE_OFFICE).exists():
+        # an office draft is posted from its screen only (the customer's credit limit, its permission)
+        return JsonResponse({'success': False, 'error': 'مسودة فاتورة المكتب بتترحّل من شاشتها («حفظ وترحيل»).'})
 
     from apps.tenant.services.invoice_service import confirm_invoice
     try:

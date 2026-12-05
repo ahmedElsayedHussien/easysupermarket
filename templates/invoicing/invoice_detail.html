@@ -7,7 +7,9 @@
 <div class="d-flex justify-between align-center mb-4">
     <h2 class="text-neon-blue mb-0">{{ title }}</h2>
     <div class="d-flex gap-2">
-        {% if invoice.status == 'DRAFT' %}
+        {% if invoice.status == 'DRAFT' and invoice.source == 'OFFICE' and invoice.invoice_type == 'SALE' %}
+        {% if perms.invoicing.add_office_sale %}<a class="btn btn-neon-red" href="{% url 'invoicing:office_sale_edit' invoice.id %}">✏️ تعديل وترحيل المسودة</a>{% endif %}
+        {% elif invoice.status == 'DRAFT' %}
         <button class="btn btn-neon-red" onclick="confirmInvoice({{ invoice.id }})">ترحيل الفاتورة</button>
         {% endif %}
         {% if invoice.status != 'CANCELLED' and not is_fully_returned and not has_returns %}

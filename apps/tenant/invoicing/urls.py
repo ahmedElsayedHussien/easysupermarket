@@ -4,6 +4,7 @@ from . import po_views
 from . import rep_views
 from . import rep_app, van_views
 from . import route_views
+from . import office_sale_views
 
 app_name = 'invoicing'
 urlpatterns = [
@@ -14,6 +15,13 @@ urlpatterns = [
     path('pos/api/shift-stats/', views.pos_shift_stats_api, name='pos_shift_stats_api'),
     path('purchase/create/', views.purchase_invoice_view, name='purchase_invoice'),
     path('sales/', views.sales_invoice_list, name='sales_invoice_list'),
+    path('sales/create/', office_sale_views.office_sale_create, name='office_sale_create'),
+    path('sales/<int:pk>/edit/', office_sale_views.office_sale_edit, name='office_sale_edit'),
+    path('sales/api/customers/', office_sale_views.office_sale_customers, name='office_sale_customers'),
+    path('sales/api/customer/', office_sale_views.office_sale_customer, name='office_sale_customer'),
+    path('sales/api/products/', office_sale_views.office_sale_products, name='office_sale_products'),
+    path('sales/api/serials/', office_sale_views.office_sale_serials, name='office_sale_serials'),
+    path('sales/api/quote/', office_sale_views.office_sale_quote, name='office_sale_quote'),
     path('sales-reps/', rep_views.rep_list, name='rep_list'),
     path('sales-reps/<int:pk>/', rep_views.rep_detail, name='rep_detail'),
     path('sales-reps/aging/', rep_views.rep_aging, name='rep_aging'),

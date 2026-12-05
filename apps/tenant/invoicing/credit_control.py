@@ -60,7 +60,9 @@ def check_credit_limit(partner, new_credit, user=None, invoice=None):
 
     Inside a transaction (the posting) the customer's row is locked first and his balance read fresh: two credit
     sales of one customer at the same moment are counted one after the other, never both against the same room
-    (like check_rep_credit with the rep's row)."""
+    (like check_rep_credit with the rep's row). Called outside a transaction it reads the balance unlocked —
+    good enough for a screen (the customer panel's «المتاح»), never the judgement: THE check is the one inside the
+    posting (post_office_sale / rep_sale), under the lock."""
     from django.db import transaction
     from apps.tenant.partners.models import Partner
     new_credit = money(new_credit or ZERO)

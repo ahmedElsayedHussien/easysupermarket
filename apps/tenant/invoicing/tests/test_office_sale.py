@@ -2,6 +2,7 @@
 the rep app (credit_control.check_credit_limit)."""
 import datetime
 import json
+import re
 import uuid
 from decimal import Decimal as D
 
@@ -310,3 +311,133 @@ class OfficeSalePermissionTests(TestCase):
         self.assertNotIn('invoicing.add_office_sale', ROLE_DEFAULTS['CASHIER'])
         self.assertIn('invoicing.change_office_sale_price', ROLE_DEFAULTS['MANAGER'])
         self.assertNotIn('invoicing.change_office_sale_price', ROLE_DEFAULTS['ACCOUNTANT'])
+
+
+class OfficeRepScopeTests(OfficeSaleBase):
+
+    def test_a_rep_of_another_branch_is_refused_and_not_listed(self):
+        from apps.tenant.core.tests.factories import make_branch
+        from apps.tenant.invoicing.models import SalesRep
+        from apps.tenant.invoicing.office_sale import office_sale_reps
+        here = SalesRep.objects.create(employee=make_user(role='SALES_REP', branch=self.w.branch).employee_profile)
+        far = SalesRep.objects.create(employee=make_user(role='SALES_REP', branch=make_branch()).employee_profile)
+        self.assertEqual(list(office_sale_reps(self.user)), [here])
+        with self.assertRaisesMessage(ValidationError, 'مش من فروعك'):
+            self.save(sales_rep_id=far.pk)
+        self.assertEqual(self.save(sales_rep_id=here.pk).sales_rep_id, here.pk)
+
+
+class OfficeSaleScreenTests(OfficeSaleBase):
+    """The screen through the client: create, edit, post, the permissions, a posted invoice, the queries."""
+
+    def setUp(self):
+        login(self.client, self.user)
+        self.create_url = reverse('invoicing:office_sale_create')
+
+    def submit(self, url, action='draft', **kw):
+        return self.client.post(url, {'payload': json.dumps(self.data(**kw)), 'action': action,
+                                      'idempotency_key': str(uuid.uuid4())})
+
+    def test_the_page_opens_with_the_sellable_warehouses_and_the_list_links_it(self):
+        damaged = make_warehouse(self.w.branch, name='توالف الفرع', is_damaged=True)
+        r = self.client.get(self.create_url)
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, self.w.warehouse.name)
+        self.assertNotContains(r, damaged.name)
+        add_perms(self.user, 'invoicing.view_invoice')
+        self.assertContains(self.client.get(reverse('invoicing:sales_invoice_list')), self.create_url)
+
+    def test_save_a_draft_then_edit_it_then_post_it(self):
+        r = self.submit(self.create_url)
+        inv = Invoice.objects.get(source=Invoice.SOURCE_OFFICE, cashier=self.user)
+        self.assertRedirects(r, reverse('invoicing:office_sale_edit', args=[inv.pk]), fetch_redirect_response=False)
+        self.assertEqual(inv.status, Invoice.DRAFT)
+        edit_url = reverse('invoicing:office_sale_edit', args=[inv.pk])
+        page = self.client.get(edit_url)
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(page.context['state']['lines'][0]['product_id'], self.w.product.pk)
+        self.submit(edit_url, lines=[{'product_id': self.w.product.pk, 'qty': '7'}])
+        self.assertEqual(Invoice.objects.get(pk=inv.pk).lines.get().quantity, D('7'))
+        r = self.submit(edit_url, action='post', payment='CASH', lines=[{'product_id': self.w.product.pk, 'qty': '7'}])
+        self.assertRedirects(r, reverse('invoicing:invoice_detail', args=[inv.pk]), fetch_redirect_response=False)
+        inv.refresh_from_db()
+        self.assertEqual((inv.status, inv.payment_type, inv.total_amount), (Invoice.POSTED, 'CASH', D('63.84')))
+        assertInventoryMatchesLedger(self)
+
+    def test_an_error_keeps_what_was_typed_and_saves_nothing(self):
+        r = self.submit(self.create_url, action='post', lines=[{'product_id': self.w.product.pk, 'qty': '500'}])
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, 'المخزون غير كافٍ')
+        self.assertEqual(r.context['state']['lines'][0]['qty'], '500')      # the page comes back as typed
+        self.assertFalse(Invoice.objects.filter(source=Invoice.SOURCE_OFFICE, cashier=self.user).exists())
+        assertInventoryMatchesLedger(self)
+
+    def test_a_posted_invoice_is_never_edited_from_the_screen(self):
+        inv = post_office_sale(self.save(), self.user)
+        url = reverse('invoicing:office_sale_edit', args=[inv.pk])
+        self.assertRedirects(self.client.get(url), reverse('invoicing:invoice_detail', args=[inv.pk]),
+                             fetch_redirect_response=False)
+        r = self.submit(url, lines=[{'product_id': self.w.product.pk, 'qty': '1'}])
+        self.assertContains(r, 'مينفعش تتعدّل')
+        self.assertEqual(Invoice.objects.get(pk=inv.pk).lines.get().quantity, D('5'))
+        assertInventoryMatchesLedger(self)
+
+    def test_the_old_confirm_button_does_not_post_an_office_draft(self):
+        add_perms(self.user, 'invoicing.change_invoice')
+        inv = self.save()
+        r = self.client.post(reverse('invoicing:confirm_invoice', args=[inv.pk]))
+        self.assertFalse(r.json()['success'])
+        self.assertEqual(Invoice.objects.get(pk=inv.pk).status, Invoice.DRAFT)
+
+    def test_without_the_permission_the_screen_and_its_apis_are_closed(self):
+        login(self.client, make_user(role='CASHIER', branch=self.w.branch, perms=('invoicing.view_invoice',)))
+        self.assertEqual(self.client.get(self.create_url).status_code, 302)
+        self.submit(self.create_url)
+        self.assertFalse(Invoice.objects.filter(source=Invoice.SOURCE_OFFICE, invoice_type=Invoice.SALE).exists())
+        for name in ('office_sale_customers', 'office_sale_customer', 'office_sale_products', 'office_sale_serials'):
+            self.assertEqual(self.client.get(reverse(f'invoicing:{name}')).status_code, 403, name)
+        self.assertEqual(self.client.post(reverse('invoicing:office_sale_quote'), '{}',
+                                          content_type='application/json').status_code, 403)
+
+    def test_the_quote_gives_the_saved_figures_and_the_stock(self):
+        r = self.client.post(reverse('invoicing:office_sale_quote'), json.dumps(self.data(
+            lines=[{'product_id': self.w.product.pk, 'qty': '120'}])), content_type='application/json').json()
+        self.assertTrue(r['success'], r)
+        row = r['quote']['rows'][0]
+        self.assertEqual((D(row['price']), D(row['subtotal']), D(row['stock']), row['short']),
+                         (D('8'), D('960'), D('100'), True))
+        self.assertEqual(D(r['quote']['total']), D('1094.40'))
+        bad = self.client.post(reverse('invoicing:office_sale_quote'), json.dumps(self.data(
+            lines=[{'product_id': self.w.product.pk, 'qty': '1', 'price': '9'}])),
+            content_type='application/json').json()
+        self.assertIn('لازم يكون سعر العميل', bad['error'])
+
+    def test_the_customer_panel_and_the_searches(self):
+        self.w.customer.__class__.objects.filter(pk=self.w.customer.pk).update(credit_limit=D('100'))
+        make_invoice(self.w, lines=[(self.w.product, 1, 10)], payment_type='CREDIT')
+        c = self.client.get(reverse('invoicing:office_sale_customer'), {'id': self.w.customer.pk}).json()['customer']
+        self.assertEqual((D(c['balance']), D(c['credit_limit']), D(c['available'])), (D('10'), D('100'), D('90')))
+        found = self.client.get(reverse('invoicing:office_sale_customers'), {'q': 'السلام'}).json()['results']
+        self.assertIn(self.w.customer.name, [x['name'] for x in found])
+        found = self.client.get(reverse('invoicing:office_sale_products'), {'q': 'أرز'}).json()['results']
+        self.assertEqual(found[0]['id'], self.w.product.pk)
+
+    def test_the_edit_page_queries_do_not_grow_with_the_lines(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from apps.tenant.core.tests.factories import make_product, stock_in
+
+        def count(n):
+            products = [make_product(self.w.category) for _ in range(n)]
+            for p in products:
+                stock_in(p, self.w.warehouse, 10, 1)
+            inv = self.save(lines=[{'product_id': p.pk, 'qty': '1'} for p in products])
+            with CaptureQueriesContext(connection) as ctx:
+                self.assertEqual(self.client.get(reverse('invoicing:office_sale_edit', args=[inv.pk])).status_code, 200)
+            return [q['sql'] for q in ctx.captured_queries]
+        count(1)                                          # warm-up: the first request fills the caches
+        one, five = count(1), count(5)
+        import collections
+        key = lambda q: re.sub(r"\d+|'[^']*'", '#', q)[:160]
+        extra = collections.Counter(map(key, five)) - collections.Counter(map(key, one))
+        self.assertEqual(len(one), len(five), extra)
