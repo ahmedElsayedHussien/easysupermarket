@@ -589,7 +589,7 @@ def _cash_customer():
     return partner
 
 
-def price_cart(rep, user, rows, partner=None, invoice_disc=ZERO, invoice_disc_type='pct', returning=False):
+def price_cart(rep, user, rows, partner=None, invoice_disc=ZERO, invoice_disc_type='pct', returning=False, bonus=None):
     """Server prices for the cart — used by the on-screen quote AND by saving, so both always agree.
 
     Discounts may be a % or a fixed amount (EGP), per line and on the whole invoice. Everything is turned
@@ -675,9 +675,55 @@ def price_cart(rep, user, rows, partner=None, invoice_disc=ZERO, invoice_disc_ty
             t[k] += v
         if rate:
             taxes[rate] = taxes.get(rate, ZERO) + tax
+    bonus_lines, bonus_notes = ([], []) if returning else _cart_bonus(rep, items, customer, branch, bonus)
     return {'lines': lines, **t, 'taxes': sorted(taxes.items()), 'with_wht': with_wht,
             'total': t['subtotal'] + t['tax'] - t['wht'],             # sums of 2-place figures: exact
-            'invoice_disc': invoice_disc if invoice_disc_type == 'pct' else ZERO}
+            'invoice_disc': invoice_disc if invoice_disc_type == 'pct' else ZERO,
+            'bonus': bonus_lines, 'bonus_notes': bonus_notes}
+
+
+def _cart_bonus(rep, items, customer, branch, asked=None):
+    """«🎁 بونص» the cart earns (promotions of the rep app, his branch, today), never more than the van holds after
+    the sold quantities: a shortfall lowers the bonus with a note. ``asked`` {promotion_id: qty}: the rep may lower
+    or remove a bonus (0), never raise it — the server refuses. Prices: the paid line's (per base unit) else the
+    customer's sale price. Free in any case (discount 100%)."""
+    from apps.tenant.pricing.promotions import REP_APP, compute_bonus
+    from .views import _pos_unit_price
+    if not rep.van_warehouse_id or not items:
+        return [], []
+    earned = compute_bonus([{'product_id': i['product'].pk, 'base_qty': i['base_qty']} for i in items],
+                           branch.pk if branch else None, REP_APP, timezone.localdate())
+    if not earned:
+        return [], []
+    asked = {str(k): v for k, v in (asked or {}).items()}
+    have = sellable_van_stock(rep, [e['free_product'].pk for e in earned])
+    used = {}
+    for i in items:
+        used[i['product'].pk] = used.get(i['product'].pk, ZERO) + i['base_qty']
+    lines, notes = [], []
+    for e in earned:
+        promo, product = e['promotion'], e['free_product']
+        room = max((have.get(product.pk) or ZERO) - used.get(product.pk, ZERO), ZERO)
+        top = min(e['free_qty'], room)
+        if top < e['free_qty']:
+            notes.append(f'البونص المستحق {e["free_qty"].normalize():f} — الموجود في العربية {room.normalize():f} '
+                         f'({product.name}).')
+        qty = top
+        if str(promo.pk) in asked:
+            qty = _dec(asked[str(promo.pk)], 'كمية البونص')
+            if qty < 0:
+                raise ValidationError('كمية البونص مينفعش تكون بالسالب.')
+            if qty > top:
+                raise ValidationError(f'مينفعش تزوّد البونص: «{promo.name}» أقصاه {top.normalize():f}.')
+        used[product.pk] = used.get(product.pk, ZERO) + qty
+        paid = next((i for i in items if i['product'].pk == product.pk), None)
+        if paid is not None:
+            price = paid['price'] / (paid['base_qty'] / paid['qty']) if paid['qty'] else paid['price']
+        else:
+            price = _pos_unit_price(product, None, customer, branch, Decimal('1'))[0]
+        lines.append({'promotion': promo, 'product': product, 'qty': qty, 'max': top, 'earned': e['free_qty'],
+                      'price': unit(price)})
+    return lines, notes
 
 
 def returnable_for(partner, product_ids=None, rep=None):
@@ -739,7 +785,7 @@ def check_rep_customer(rep, partner, action='sale'):
 
 
 def rep_sale(rep, user, rows, partner=None, payment='CASH', paid_amount=None, discount_pct=ZERO, notes='',
-             due_date=None, discount_type='pct', idempotency_key=None):
+             due_date=None, discount_type='pct', idempotency_key=None, bonus=None):
     """Sell from the van. payment: CASH | CREDIT | PARTIAL (paid_amount cash, the rest on credit).
     Prices come from the pricing engine (never from the phone); stock must be in the van."""
     from apps.tenant.core.idempotency import find_by_idempotency_key, parse_idempotency_key, run_idempotent
@@ -760,10 +806,13 @@ def rep_sale(rep, user, rows, partner=None, payment='CASH', paid_amount=None, di
     if real_customer:
         check_rep_customer(rep, partner, 'sale')
     partner = partner or _cash_customer()
-    cart = price_cart(rep, user, rows, partner, discount_pct, discount_type)
+    cart = price_cart(rep, user, rows, partner, discount_pct, discount_type, bonus=bonus)
     if not cart['lines']:
         raise ValidationError('ضيف صنف واحد على الأقل بكمية.')
     goods = _by_product([l for l in cart['lines'] if l['product'].product_type != 'SERVICE'])
+    for b in cart['bonus']:                                       # the van must hold the sold goods AND the bonus
+        if b['qty'] > 0:
+            goods[b['product']] = goods.get(b['product'], ZERO) + b['qty']
     _check_stock(rep.van_warehouse, goods, 'رصيد العربية مش كفاية (بعد اللي محجوز في طلبات تفريغ مفتوحة)',
                  have=sellable_van_stock(rep, [p.id for p in goods]))
     total = cart['total']
@@ -795,6 +844,10 @@ def rep_sale(rep, user, rows, partner=None, payment='CASH', paid_amount=None, di
             invoice.payment_type = 'CASH' if credit == 0 else ('CREDIT' if cash == 0 else 'SPLIT')
             invoice.paid_cash, invoice.paid_credit = cash, credit
             invoice.save(update_fields=['payment_type', 'paid_cash', 'paid_credit', 'updated_at'])
+            from .bonus import make_bonus_line
+            for b in cart['bonus']:                               # check_bonus_lines (confirm) has the last word
+                if b['qty'] > 0:
+                    make_bonus_line(invoice, b['promotion'], b['qty'])
             return confirm(invoice.id)
 
     obj, _ = run_idempotent(Invoice, parsed_key, _create_sale)

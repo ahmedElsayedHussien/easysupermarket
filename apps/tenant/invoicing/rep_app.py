@@ -179,7 +179,8 @@ def sell(request):
             disc = data.get('discount_pct') or 0
             dtype = 'amt' if data.get('discount_type') == 'amt' else 'pct'
             if data.get('quote'):
-                cart = van.price_cart(rep, request.user, rows, partner, disc, dtype, returning=mode == 'return')
+                cart = van.price_cart(rep, request.user, rows, partner, disc, dtype, returning=mode == 'return',
+                                      bonus=data.get('bonus') or None)
                 return JsonResponse({'success': True, **_quote_json(cart)})
             notes = str(data.get('notes') or '')[:300]
             idem_key = data.get('idempotency_key') or request.headers.get('X-Idempotency-Key')
@@ -194,7 +195,7 @@ def sell(request):
                                    paid_amount=data.get('paid_amount'), discount_pct=disc, notes=notes,
                                    discount_type=dtype,
                                    due_date=parse_date(str(data.get('due_date') or '')) or None,
-                                   idempotency_key=idem_key)
+                                   idempotency_key=idem_key, bonus=data.get('bonus') or None)
             return JsonResponse({'success': True, 'invoice_id': inv.id, 'number': inv.invoice_number,
                                  'url': reverse('invoicing:rep_app_invoice', args=[inv.id])})
         except ValidationError as e:
@@ -229,7 +230,12 @@ def _quote_json(cart):
                        'wht': s(l['wht']), 'total': s(l['total'])} for l in cart['lines']],
             'gross': s(cart['gross']), 'discount': s(cart['discount']), 'subtotal': s(cart['subtotal']),
             'tax': s(cart['tax']), 'wht': s(cart['wht']), 'total': s(cart['total']),
-            'taxes': [{'rate': pct(r), 'amount': s(a)} for r, a in cart['taxes']]}
+            'taxes': [{'rate': pct(r), 'amount': s(a)} for r, a in cart['taxes']],
+            'bonus': [{'promotion_id': b['promotion'].pk, 'name': b['promotion'].name, 'product_id': b['product'].pk,
+                       'product': b['product'].name, 'qty': f'{b["qty"].normalize():f}',
+                       'max': f'{b["max"].normalize():f}', 'earned': f'{b["earned"].normalize():f}',
+                       'price': s(b['price'])} for b in cart.get('bonus', [])],
+            'bonus_notes': cart.get('bonus_notes', [])}
 
 
 @rep_app_view

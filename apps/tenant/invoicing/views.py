@@ -1804,7 +1804,8 @@ def receipt_view(request, invoice_id):
         qs = qs.filter(sales_rep=rep) if rep is not None else qs.none()
     invoice = get_object_or_404(
         qs
-        .select_related('partner', 'branch', 'cashier').prefetch_related('lines__product', 'lines__uom__uom'),
+        .select_related('partner', 'branch', 'cashier').prefetch_related('lines__product', 'lines__uom__uom',
+                                                                         'lines__promotion'),
         id=invoice_id
     )
     from apps.tenant.core.models import SystemSetting

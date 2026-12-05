@@ -614,7 +614,7 @@
                     {% for line in invoice.lines.all %}
                     <tr>
                         <td>
-                            <div class="bold">{{ line.product.name }}</div>
+                            <div class="bold">{{ line.product.name }}{% if line.is_bonus %} <span>🎁 بونص — {{ line.promotion.name }}</span>{% endif %}</div>
                             <div style="font-size:9px; color:#555;">{{ line.unit_price|floatformat:2 }} ج.م {% if line.uom %}/ {{ line.uom.uom.name }}{% endif %}</div>
                         </td>
                         <td style="text-align:center; font-family:monospace; font-weight:700;">{{ line.quantity|floatformat:"-2" }}</td>
@@ -802,7 +802,7 @@
                     <tr>
                         <td class="num-col">{{ forloop.counter }}</td>
                         <td class="num-col" style="color:#64748b;">{{ line.product.barcode|default:line.product.sku|default:line.product.item_code|default:"—" }}</td>
-                        <td class="bold" style="color:#0f172a;">{{ line.product.name }}</td>
+                        <td class="bold" style="color:#0f172a;">{{ line.product.name }}{% if line.is_bonus %} <span>🎁 بونص — {{ line.promotion.name }}</span>{% endif %}</td>
                         <td class="num-col" style="color:#0284c7; font-size:12px;">{{ line.quantity|floatformat:"-2" }}</td>
                         <td style="text-align:center; color:#64748b;">{{ line.uom.uom.name|default:"قطعة" }}</td>
                         <td class="cur-col">{{ line.unit_price|floatformat:2 }} ج.م</td>

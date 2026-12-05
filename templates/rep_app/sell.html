@@ -115,6 +115,7 @@
 <div class="card" id="cartCard" hidden>
     <div class="row"><h2 style="flex:1; margin:0;" id="cartTitle">🧾 الفاتورة</h2><button type="button" class="btn ghost sm" onclick="clearCart()">مسح الكل</button></div>
     <div id="cart"></div>
+    <div id="bonusBox"></div>
 </div>
 
 <!-- totals & payment -->
@@ -297,8 +298,28 @@ function render() {
                 (l.condition === 'DAMAGED' ? '<span class="muted"> يروح «توالف العربية» ومش بيتباع</span>' : '') + '</div>' : '') +
             (over ? '<div class="warn-line">⚠ أكتر من ' + (mode === 'return' ? 'اللي اشتراه' : 'اللي في العربية') + ' (' + esc(p.qty) + ' ' + esc(p.uoms[0].name) + ')</div>' : '') + '</div>';
     }).join('');
+    renderBonus();
     showTotals();
 }
+// ---------- 🎁 bonus: from the server quote; the rep may lower or remove it, never raise it ----------
+var bonusAsked = {};
+function renderBonus() {
+    var b = (mode === 'sale' && quote && quote.bonus) ? quote.bonus : [];
+    var notes = (mode === 'sale' && quote && quote.bonus_notes) ? quote.bonus_notes : [];
+    $('bonusBox').innerHTML = b.map(function (x) {
+        return '<div class="line bonus-line" data-promotion="' + x.promotion_id + '"><div class="top2"><b>🎁 بونص — ' + esc(x.name) + '</b>' +
+            (parseFloat(x.qty) ? '<button type="button" class="x" onclick="setBonus(' + x.promotion_id + ', 0)" aria-label="شيل البونص">✕</button>' : '') + '</div>' +
+            '<div class="ctl"><span>' + esc(x.product) + '</span><input type="number" inputmode="decimal" min="0" max="' + esc(x.max) + '" step="any" value="' + esc(x.qty) + '" onchange="setBonus(' + x.promotion_id + ', this.value)">' +
+            '<span class="muted">من ' + esc(x.max) + ' — مجاني</span></div></div>';
+    }).join('') + notes.map(function (n) { return '<div class="warn-line">⚠ ' + esc(n) + '</div>'; }).join('');
+}
+window.setBonus = function (pid, v) {
+    var max = quote && quote.bonus ? (quote.bonus.find(function (x) { return x.promotion_id === pid; }) || {}).max : null;
+    var n = Math.max(0, parseFloat(v) || 0);
+    if (max != null && n > parseFloat(max)) n = parseFloat(max);           // never more than earned
+    bonusAsked[pid] = String(n);
+    requote();
+};
 function showTotals() {
     var t = quote || {gross: 0, discount: 0, subtotal: 0, tax: 0, wht: 0, total: 0, taxes: []};
     $('sGross').textContent = money(t.gross); $('sDisc').textContent = money(t.discount); $('sSub').textContent = money(t.subtotal);
@@ -317,6 +338,7 @@ function showTotals() {
 function payload(extra) {
     return JSON.stringify(Object.assign({mode: mode, partner_id: partner ? partner.id : null, discount_pct: $('disc').value || '0',
         discount_type: discType,
+        bonus: mode === 'sale' ? bonusAsked : {},
         cart: cart.map(function (l) { return {product_id: l.product_id, uom_id: l.uom_id, qty: String(l.qty), disc: String(l.disc || 0), disc_type: l.disc_type || 'pct', price: CAN_PRICE && l.price !== '' && l.price != null ? String(l.price) : '', condition: mode === 'return' ? (l.condition || 'SOUND') : 'SOUND'}; })}, extra || {}));
 }
 function post(body) {
