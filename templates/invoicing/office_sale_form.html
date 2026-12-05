@@ -119,7 +119,8 @@
     var S = JSON.parse(document.getElementById('os-state').textContent) || {};
     S.lines = S.lines || [];
     S.bonus = S.bonus || {};                  // {promotion_id: qty} the accountant lowered / removed — nothing else
-    var savedBonus = S.bonus_saved || null;   // a saved draft: its bonus, applied once after the first quote
+    // a reopened draft: the bonus it was saved with — never grows by itself, lowered by the server when less is earned
+    if (S.bonus_kept === undefined) S.bonus_kept = S.bonus_saved || null;
     var $ = function (id) { return document.getElementById(id); };
     var csrf = document.querySelector('[name=csrfmiddlewaretoken]').value;
     var lastQuote = null;
@@ -300,7 +301,7 @@
                 treasury_id: $('treasury').value || null, paid_cash: $('paidCash').value || null,
                 due_date: $('dueDate').value || null, notes: $('notes').value,
                 partner_name: S.partner_name || '',
-                bonus: S.bonus,
+                bonus: S.bonus, bonus_kept: S.bonus_kept,
                 bonus_seen: lastQuote ? lastQuote.bonus.reduce(function (o, b) { o[b.promotion_id] = b.qty; return o; }, {}) : {},
                 lines: S.lines.map(function (l) {
                     return {product_id: l.product_id, name: l.name, product_type: l.product_type, uoms: l.uoms,
@@ -335,16 +336,6 @@
                     if (p && (!CAN_PRICE || S.lines[i].price === null)) { if (CAN_PRICE) p.placeholder = r.price; else p.value = r.price; }
                 });
                 showTotals(j.quote);
-                if (savedBonus) {
-                    // a reopened draft keeps ITS bonus (never more than it had: «↺ المستحق» gives what is earned now)
-                    var changed = false;
-                    j.quote.bonus.forEach(function (b) {
-                        var saved = savedBonus[b.promotion_id] || '0';
-                        if (parseFloat(saved) < parseFloat(b.qty)) { S.bonus[b.promotion_id] = saved; changed = true; }
-                    });
-                    savedBonus = null;
-                    if (changed) { requote(); return; }
-                }
                 renderBonus(j.quote);
             }).catch(function () {});
     }, 300);
@@ -370,9 +361,9 @@
                 rm.addEventListener('click', function () { S.bonus[b.promotion_id] = '0'; requote(); });
                 act.appendChild(rm);
             }
-            if (S.bonus[b.promotion_id] !== undefined) {
+            if (parseFloat(b.qty) < parseFloat(b.max)) {
                 var back = el('button', {type: 'button', class: 'vn-btn'}, '↺ المستحق');
-                back.addEventListener('click', function () { delete S.bonus[b.promotion_id]; requote(); });
+                back.addEventListener('click', function () { S.bonus[b.promotion_id] = String(b.max); requote(); });
                 act.appendChild(back);
             }
             tr.appendChild(act);

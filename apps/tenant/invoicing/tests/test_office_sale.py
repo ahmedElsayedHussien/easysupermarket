@@ -521,6 +521,33 @@ class OfficeBonusTests(OfficeSaleBase):
         self.assertEqual(self.bonus_lines(again), [(self.promo.pk, D('3'))])
         self.assertEqual(again.lines.filter(is_bonus=False).get().quantity, D('30'))
 
+    def test_a_reopened_draft_lowers_its_bonus_by_itself_when_the_quantity_went_down(self):
+        pid = str(self.promo.pk)
+        inv = self.qty(20)
+        self.assertEqual(self.bonus_lines(inv), [(self.promo.pk, D('2'))])
+        q = self.quote(12, bonus_kept={pid: '2'})                       # the screen shows it lowered, with a note
+        self.assertEqual(q['bonus'][0]['qty'], D('1'))
+        self.assertIn('اتقلل لـ 1', ' '.join(q['bonus_notes']))
+        again = self.save(invoice=inv, lines=[{'product_id': self.w.product.pk, 'qty': '12'}],
+                          bonus_kept={pid: '2'}, bonus_seen={pid: '2'})  # saved, not refused
+        self.assertEqual(self.bonus_lines(again), [(self.promo.pk, D('1'))])
+        self.assertEqual(post_office_sale(again, self.user).status, Invoice.POSTED)
+        assertInventoryMatchesLedger(self)
+
+    def test_a_reopened_draft_never_raises_its_bonus_by_itself(self):
+        pid = str(self.promo.pk)
+        inv = self.qty(20, bonus={pid: '1'})
+        again = self.save(invoice=inv, lines=[{'product_id': self.w.product.pk, 'qty': '30'}], bonus_kept={pid: '1'})
+        self.assertEqual(self.bonus_lines(again), [(self.promo.pk, D('1'))])          # 3 earned, kept 1
+        removed = self.save(invoice=inv, lines=[{'product_id': self.w.product.pk, 'qty': '30'}], bonus_kept={})
+        self.assertEqual(self.bonus_lines(removed), [])                               # removed stays removed
+        asked = self.save(invoice=inv, lines=[{'product_id': self.w.product.pk, 'qty': '30'}],
+                          bonus_kept={pid: '1'}, bonus={pid: '3'})                     # «↺ المستحق»
+        self.assertEqual(self.bonus_lines(asked), [(self.promo.pk, D('3'))])
+        with self.assertRaisesMessage(ValidationError, 'مينفعش تزوّد البونص'):
+            self.save(invoice=inv, lines=[{'product_id': self.w.product.pk, 'qty': '30'}],
+                      bonus_kept={pid: '1'}, bonus={pid: '4'})
+
     def test_a_return_of_an_office_sale_brings_the_bonus_back_end_to_end(self):
         sale = post_office_sale(self.qty(10, payment='CASH'), self.user)
         login(self.client, self.w.admin)

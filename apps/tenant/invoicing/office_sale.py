@@ -206,11 +206,14 @@ def _factor(line):
     return (line['uom'].conversion_factor or Decimal('1')) if line['uom'] is not None else Decimal('1')
 
 
-def _office_bonus(lines, warehouse, partner, date, asked=None):
+def _office_bonus(lines, warehouse, partner, date, asked=None, kept=None):
     """«🎁 بونص» the priced ``lines`` earn — the office channel, the invoice's date, the warehouse's branch — computed
     HERE (the screen never sends bonus lines, only the quantity it lowered or removed per promotion: ``asked``
     {promotion_id: qty}; more than earned is refused). Never more than the warehouse holds after the sold quantities:
-    a shortfall lowers the bonus with a note. Returns ([{promotion, product, qty, max, earned, price, stock}], notes)."""
+    a shortfall lowers the bonus with a note. ``kept`` {promotion_id: qty}: the bonus a reopened draft was saved with
+    (None for a new invoice) — it never grows by itself (a promotion missing from it gives 0; «↺ المستحق» asks for
+    more), but it is LOWERED by itself, with a note, when the quantities went down and less is earned now.
+    Returns ([{promotion, product, qty, max, earned, price, stock}], notes)."""
     from apps.tenant.core.models import SystemSetting
     from apps.tenant.pricing.promotions import OFFICE, compute_bonus
     from apps.tenant.services.invoice_service import _stock_map
@@ -247,6 +250,12 @@ def _office_bonus(lines, warehouse, partner, date, asked=None):
                 notes.append(f'البونص المستحق {e["free_qty"].normalize():f} — الموجود في المخزن بعد المباع '
                              f'{room.normalize():f} ({product.name}).')
         qty = top
+        if kept is not None and str(promo.pk) not in asked:
+            had = _dec(kept.get(str(promo.pk)), 'كمية البونص', default=ZERO)
+            qty = min(had, top)
+            if had > top:
+                notes.append(f'بونص «{promo.name}» اتقلل لـ {top.normalize():f} بدل {had.normalize():f} '
+                             'لأن الكمية قلّت.')
         if str(promo.pk) in asked:
             qty = _dec(asked[str(promo.pk)], 'كمية البونص')
             if qty < 0:
@@ -318,9 +327,11 @@ def save_office_sale(data, user, invoice=None):
         raise ValidationError('خصم الفاتورة لازم يكون بين 0 و 100%.')
     lines = _lines(user, data.get('lines'), partner, warehouse, header_pct)
     from .van_services import _check_bonus_seen
-    bonus, _notes = _office_bonus(lines, warehouse, partner, date, data.get('bonus'))
-    # the bonus shown on the screen when «حفظ» was pressed must still be there (a promotion stopped since → refused)
-    _check_bonus_seen(bonus, data.get('bonus_seen'), data.get('bonus'))
+    kept = data.get('bonus_kept')
+    bonus, _notes = _office_bonus(lines, warehouse, partner, date, data.get('bonus'), kept)
+    # the bonus shown on the screen when «حفظ» was pressed must still be there (a promotion stopped since → refused);
+    # a kept bonus lowered because the quantities went down is no surprise
+    _check_bonus_seen(bonus, data.get('bonus_seen'), {**(kept or {}), **(data.get('bonus') or {})})
     due_date = _date(data.get('due_date'), 'تاريخ الاستحقاق')
     if due_date and due_date < date:
         raise ValidationError('تاريخ الاستحقاق قبل تاريخ الفاتورة.')
@@ -408,7 +419,7 @@ def quote_office_sale(data, user):
         raise ValidationError('خصم الفاتورة لازم يكون بين 0 و 100%.')
     lines = _lines(user, data.get('lines'), partner, warehouse, header_pct)
     date = _date(data.get('date'), 'التاريخ') or timezone.localdate()
-    bonus, bonus_notes = _office_bonus(lines, warehouse, partner, date, data.get('bonus'))
+    bonus, bonus_notes = _office_bonus(lines, warehouse, partner, date, data.get('bonus'), data.get('bonus_kept'))
     products = {l['product'].pk: l['product'] for l in lines}
     stock = _stock_map(list(products.values()), warehouse)
     rows, t = {}, {k: ZERO for k in ('gross', 'discount', 'subtotal', 'tax', 'wht')}
