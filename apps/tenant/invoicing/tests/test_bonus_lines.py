@@ -274,3 +274,41 @@ class BonusEInvoiceTests(ETATestBase):
         bonus = doc['invoiceLines'][1]
         self.assertEqual((bonus['unitValue']['amountEGP'], bonus['discount']['rate'], bonus['netTotal'],
                           bonus['taxableItems'][0]['amount']), (10, 100, 0, 0))
+
+
+class SourceGuardAndReturnsWithoutInvoiceTests(BonusBase):
+
+    def test_the_guard_catches_an_application_path_that_forgets_the_source(self):
+        from pathlib import Path
+        from django.conf import settings
+        fake = Path(settings.BASE_DIR) / 'apps' / 'tenant' / 'invoicing' / 'a_new_path.py'
+        code = compile('def make(w):\n    from apps.tenant.invoicing.models import Invoice\n'
+                       '    return Invoice.objects.create(invoice_type="SALE", partner=w.customer, branch=w.branch,\n'
+                       '                                  warehouse=w.warehouse, status="DRAFT")\n', str(fake), 'exec')
+        scope = {}
+        exec(code, scope)
+        with self.assertRaisesMessage(AssertionError, 'apps/tenant/invoicing/a_new_path.py:3'):
+            scope['make'](self.w)
+        self.assertEqual(make_invoice(self.w, lines=[(self.w.product, 1, 100)]).source,
+                         Invoice.SOURCE_UNKNOWN)                         # a test / factory invoice: not checked
+
+    def test_a_return_without_invoice_at_the_office_is_office(self):
+        login(self.client, self.w.admin)
+        self.client.post(reverse('invoicing:sales_return_no_invoice'), {
+            'partner_id': self.w.customer.pk, 'warehouse_id': self.w.warehouse.pk, 'payment_type': 'CREDIT',
+            'product_ids[]': [self.w.product.pk], 'quantities[]': ['1'], 'prices[]': ['100'], 'uom_ids[]': ['']})
+        ret = Invoice.objects.get(invoice_type=Invoice.RETURN_SALE)
+        self.assertEqual(ret.source, Invoice.SOURCE_OFFICE)
+        assertInventoryMatchesLedger(self)
+
+    def test_a_rep_return_without_invoice_is_rep_app(self):
+        from apps.tenant.invoicing import van_services as van
+        from apps.tenant.invoicing.models import SalesRep
+        user = make_user('noinv_rep', role='SALES_REP', branch=self.w.branch, perms=('invoicing.use_rep_app',))
+        rep = SalesRep.objects.create(employee=user.employee_profile, source_warehouse=self.w.warehouse)
+        van.ensure_rep_setup(rep, create_van=True, create_treasury=True)
+        rep.refresh_from_db()
+        ret = van.rep_return(rep, user, [{'product_id': self.w.product.id, 'qty': 1}], make_partner('عميل بدون فاتورة'),
+                             without_invoice=True)
+        self.assertEqual(ret.source, Invoice.SOURCE_REP_APP)
+        assertInventoryMatchesLedger(self)

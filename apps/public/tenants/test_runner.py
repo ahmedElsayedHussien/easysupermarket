@@ -54,8 +54,43 @@ def _post_migrate_restore_test_tenant(sender, **kwargs):
         ensure_test_tenant(verbosity=0)
 
 
+def _invoice_source_guard(sender, instance, **kwargs):
+    """Tests only: an Invoice the APPLICATION creates must say where it was made (Invoice.source). A new path that
+    forgets it fails the test that runs it, naming the file and line. Invoices a test or a factory creates itself
+    are not checked."""
+    import inspect
+    from pathlib import Path
+    from django.conf import settings
+    if not instance._state.adding or instance.source != instance.SOURCE_UNKNOWN:
+        return
+    apps_dir = (Path(settings.BASE_DIR) / 'apps').resolve()
+    for frame in inspect.stack()[1:]:
+        path = Path(frame.filename).resolve()
+        if apps_dir not in path.parents:
+            continue
+        rel = path.relative_to(settings.BASE_DIR).as_posix()
+        if '/tests/' in rel or path.name.startswith('test') or path.name in ('factories.py', 'test_runner.py'):
+            return                                   # made by a test / a factory: not an application path
+        if path.name == 'models.py' and frame.function == 'save':
+            continue                                 # Invoice.save itself: look at who called it
+        raise AssertionError(f'فاتورة اتعملت من غير مصدر (Invoice.source = UNKNOWN) في {rel}:{frame.lineno} — '
+                             'كل مسار بيعمل فاتورة لازم يحدد مصدرها.')
+
+
 class TenantAwareTestRunner(DiscoverRunner):
     """DiscoverRunner that provisions and maintains a test tenant on PostgreSQL."""
+
+    def setup_test_environment(self, **kwargs):
+        super().setup_test_environment(**kwargs)
+        from django.db.models.signals import pre_save
+        from apps.tenant.invoicing.models import Invoice
+        pre_save.connect(_invoice_source_guard, sender=Invoice, dispatch_uid='easysupermarket_invoice_source_guard')
+
+    def teardown_test_environment(self, **kwargs):
+        from django.db.models.signals import pre_save
+        from apps.tenant.invoicing.models import Invoice
+        pre_save.disconnect(sender=Invoice, dispatch_uid='easysupermarket_invoice_source_guard')
+        super().teardown_test_environment(**kwargs)
 
     def setup_databases(self, **kwargs):
         old_config = super().setup_databases(**kwargs)
