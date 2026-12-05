@@ -452,6 +452,18 @@ class EmployeeLoanTests(TestCase):
         self.assertEqual(self.client.get(reverse('hr:loan_list')).status_code, 302)
 
 
+def leave_types():
+    """The four leave types hr/0005_leaves seeds, made by the test itself (same values): a kept test database has lost
+    the seeded rows once a TransactionTestCase truncated the tables, so a test never relies on them."""
+    from apps.tenant.hr.models import LeaveType
+    out = {}
+    for name, days, paid, balance in [('اعتيادية', '21', True, True), ('عارضة', '6', True, True),
+                                      ('مرضية', '0', True, False), ('بدون أجر', '0', False, False)]:
+        out[name], _ = LeaveType.objects.get_or_create(name=name, defaults={
+            'days_per_year': D(days), 'is_paid': paid, 'uses_balance': balance})
+    return out
+
+
 class LeaveTests(TestCase):
     """الإجازات: الرصيد، الاعتماد بيكتب الحضور، والمسير."""
     YEAR, MONTH = 2025, 2   # Fridays 7,14,21,28 off
@@ -467,12 +479,11 @@ class LeaveTests(TestCase):
         emp.shift_start_time, emp.shift_end_time = datetime.time(9, 0), datetime.time(17, 0)
         emp.save()
         cls.emp = emp
+        types = leave_types()
+        cls.annual, cls.unpaid = types['اعتيادية'], types['بدون أجر']
 
     def setUp(self):
-        from apps.tenant.hr.models import LeaveType
         login(self.client, self.w.admin)
-        self.annual = LeaveType.objects.get(name='اعتيادية')
-        self.unpaid = LeaveType.objects.get(name='بدون أجر')
 
     def create(self, ltype, start, end, approve=True):
         return self.client.post(reverse('hr:leave_list'), {
@@ -770,11 +781,11 @@ class EmployeeFileTests(TestCase):
         self.assertEqual(EmployeeLoan.objects.get().status, EmployeeLoan.SETTLED)
 
     def test_my_portal_requests_and_manager_approval(self):
-        from apps.tenant.hr.models import EmployeeLoan, LeaveRequest, LeaveType, LoanRequest
+        from apps.tenant.hr.models import EmployeeLoan, LeaveRequest, LoanRequest
         login(self.client, self.worker)
         r = self.client.get(reverse('hr:my_portal'))
         self.assertContains(r, 'صفحتي')
-        annual = LeaveType.objects.get(name='اعتيادية')
+        annual = leave_types()['اعتيادية']
         self.client.post(reverse('hr:my_portal'), {'action': 'leave', 'leave_type': annual.id,
                                                    'start_date': '2026-12-01', 'end_date': '2026-12-02'})
         self.client.post(reverse('hr:my_portal'), {'action': 'loan', 'amount': '600', 'installments': '3'})
