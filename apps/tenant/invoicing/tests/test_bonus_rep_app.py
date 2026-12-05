@@ -14,7 +14,8 @@ from apps.tenant.pricing import promotions as promos
 from apps.tenant.pricing.models import Promotion
 
 
-class RepAppBonusTests(VanBase):
+class _RepAppBonusBase(VanBase):
+    """A rep, a «10 + 1» promotion for the rep app and a customer (no tests here)."""
 
     @classmethod
     def setUpTestData(cls):
@@ -40,6 +41,9 @@ class RepAppBonusTests(VanBase):
         else:
             body['idempotency_key'] = key or str(uuid.uuid4())
         return self.client.post(reverse('invoicing:rep_app_sell'), json.dumps(body), content_type='application/json')
+
+
+class RepAppBonusTests(_RepAppBonusBase):
 
     def test_the_bonus_appears_and_follows_the_quantities(self):
         self.load(50, cost=1)
@@ -98,3 +102,35 @@ class RepAppBonusTests(VanBase):
         inv = Invoice.objects.get(pk=a['invoice_id'])
         self.assertEqual(inv.lines.filter(is_bonus=True).count(), 1)
         assertInventoryMatchesLedger(self)
+
+
+class BonusChangedBeforeSavingTests(_RepAppBonusBase):
+    """The bonus the rep saw must still be there when he saves — never saved without it unnoticed."""
+
+    def save_seen(self, qty, seen, bonus=None):
+        body = {'mode': 'sale', 'partner_id': self.customer.pk, 'payment': 'CASH', 'discount_pct': '0',
+                'idempotency_key': str(uuid.uuid4()), 'bonus_seen': seen,
+                'cart': [{'product_id': self.w.product.id, 'uom_id': '', 'qty': str(qty), 'disc': '0'}]}
+        if bonus is not None:
+            body['bonus'] = bonus
+        return self.client.post(reverse('invoicing:rep_app_sell'), json.dumps(body), content_type='application/json')
+
+    def test_a_promotion_stopped_after_the_quote_refuses_the_save(self):
+        self.load(50, cost=1)
+        seen = {str(b['promotion_id']): b['qty'] for b in self.call(10).json()['bonus']}
+        promos.stop_promotion(Promotion.objects.get(pk=self.promo.pk))
+        r = self.save_seen(10, seen).json()
+        self.assertFalse(r['success'])
+        self.assertIn('العرض «عشرة وواحد» مبقاش شغّال', r['error'])
+        self.assertFalse(Invoice.objects.filter(invoice_type=Invoice.SALE, sales_rep=self.rep).exists())
+        assertInventoryMatchesLedger(self)
+
+    def test_a_lower_bonus_than_shown_refuses_unless_the_rep_lowered_it(self):
+        self.load(11, cost=1)
+        r = self.save_seen(11, {str(self.promo.pk): '1'}).json()         # shown 1, the van now leaves 0
+        self.assertFalse(r['success'])
+        self.assertIn('اتغيّر', r['error'])
+        r = self.save_seen(10, {str(self.promo.pk): '1'}, bonus={str(self.promo.pk): '0'}).json()   # he removed it
+        self.assertTrue(r['success'], r)
+        assertInventoryMatchesLedger(self)
+

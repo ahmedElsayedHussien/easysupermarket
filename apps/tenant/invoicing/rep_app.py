@@ -195,7 +195,8 @@ def sell(request):
                                    paid_amount=data.get('paid_amount'), discount_pct=disc, notes=notes,
                                    discount_type=dtype,
                                    due_date=parse_date(str(data.get('due_date') or '')) or None,
-                                   idempotency_key=idem_key, bonus=data.get('bonus') or None)
+                                   idempotency_key=idem_key, bonus=data.get('bonus') or None,
+                                   bonus_seen=data.get('bonus_seen') or None)
             return JsonResponse({'success': True, 'invoice_id': inv.id, 'number': inv.invoice_number,
                                  'url': reverse('invoicing:rep_app_invoice', args=[inv.id])})
         except ValidationError as e:

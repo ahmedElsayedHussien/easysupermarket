@@ -391,7 +391,9 @@ window.save = function () {
     if (!confirm(what + ' بإجمالي ' + $('barTotal').textContent + '؟')) return;
     if (!idemKey) idemKey = genUuid();
     btn.disabled = true; btn.textContent = '⏳ لحظة…';
-    post(payload({payment: payment, refund: refund, paid_amount: $('paid').value || '0', due_date: $('due').value, notes: $('notes').value,
+    var seen = {};                                            // the bonus on screen now: the server checks it is still there
+    if (mode === 'sale' && quote && quote.bonus) quote.bonus.forEach(function (x) { seen[x.promotion_id] = x.qty; });
+    post(payload({payment: payment, refund: refund, paid_amount: $('paid').value || '0', due_date: $('due').value, notes: $('notes').value, bonus_seen: seen,
                   no_invoice: mode === 'return' && retSource === 'free', idempotency_key: idemKey}))
         .then(function (d) {
             if (d.success) { window.location = d.url; return; }

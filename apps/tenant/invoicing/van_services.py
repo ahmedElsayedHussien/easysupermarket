@@ -784,8 +784,30 @@ def check_rep_customer(rep, partner, action='sale'):
     raise ValidationError(f'العميل ده تبع المندوب {partner.sales_rep}.')
 
 
+def _check_bonus_seen(current, seen, asked):
+    """The bonus the rep SAW on his screen when he pressed «حفظ» ({promotion_id: qty}) must still be there: a
+    promotion stopped (or a van that no longer holds the bonus) since the quote must not save the invoice without
+    it unnoticed — refused with a message to review it."""
+    if not seen:
+        return
+    from apps.tenant.pricing.models import Promotion
+    asked = {str(k): v for k, v in (asked or {}).items()}
+    now = {str(b['promotion'].pk): b for b in current}
+    for pid, qty in seen.items():
+        shown = _dec(qty, 'كمية البونص')
+        if shown <= 0:
+            continue
+        b = now.get(str(pid))
+        if b is None:
+            name = Promotion.objects.filter(pk=pid).values_list('name', flat=True).first() or 'البونص'
+            raise ValidationError(f'العرض «{name}» مبقاش شغّال — البونص اتشال، راجع الفاتورة واحفظ تاني.')
+        if b['qty'] < shown and str(pid) not in asked:
+            raise ValidationError(f'بونص «{b["promotion"].name}» اتغيّر ({b["qty"].normalize():f} بدل '
+                                  f'{shown.normalize():f}) — راجع الفاتورة واحفظ تاني.')
+
+
 def rep_sale(rep, user, rows, partner=None, payment='CASH', paid_amount=None, discount_pct=ZERO, notes='',
-             due_date=None, discount_type='pct', idempotency_key=None, bonus=None):
+             due_date=None, discount_type='pct', idempotency_key=None, bonus=None, bonus_seen=None):
     """Sell from the van. payment: CASH | CREDIT | PARTIAL (paid_amount cash, the rest on credit).
     Prices come from the pricing engine (never from the phone); stock must be in the van."""
     from apps.tenant.core.idempotency import find_by_idempotency_key, parse_idempotency_key, run_idempotent
@@ -810,6 +832,7 @@ def rep_sale(rep, user, rows, partner=None, payment='CASH', paid_amount=None, di
     if not cart['lines']:
         raise ValidationError('ضيف صنف واحد على الأقل بكمية.')
     goods = _by_product([l for l in cart['lines'] if l['product'].product_type != 'SERVICE'])
+    _check_bonus_seen(cart['bonus'], bonus_seen, bonus)
     for b in cart['bonus']:                                       # the van must hold the sold goods AND the bonus
         if b['qty'] > 0:
             goods[b['product']] = goods.get(b['product'], ZERO) + b['qty']
