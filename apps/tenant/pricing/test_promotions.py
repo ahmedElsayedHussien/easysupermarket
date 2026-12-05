@@ -159,3 +159,66 @@ class PromotionScreenTests(TestCase):
             self.assertIn(perm, ALL_PERMS)
             self.assertIn(perm, ROLE_DEFAULTS['MANAGER'])
         self.assertTrue(timezone.localdate())
+
+
+class PromotionsAccountTests(TestCase):
+    """«مصروف عروض وبونص» is found by its mapping; a company's own account 5260 is never renamed; the chart tree
+    stays sound."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.w = build_world()
+
+    def setUp(self):
+        from apps.tenant.accounting.account_mapping import clear_cache
+        clear_cache()
+        self.addCleanup(clear_cache)
+
+    def tree(self):
+        from apps.tenant.accounting.models import Account
+        return list(Account.objects.order_by('pk').values_list('pk', 'lft', 'rght', 'tree_id', 'level', 'parent_id'))
+
+    def test_a_new_company_has_it_mapped_under_5200_and_a_sound_tree(self):
+        from apps.tenant.accounting.models import Account, AccountMapping
+        from apps.tenant.accounting.promotions_account import promotions_account
+        acc = Account.objects.get(code='5260')
+        self.assertEqual((acc.name, acc.parent.code, acc.account_type), ('مصروف عروض وبونص', '5200', 'EXPENSE'))
+        self.assertEqual(AccountMapping.objects.get(code='5260').account, acc)
+        self.assertEqual(promotions_account(), acc)
+        before = self.tree()
+        Account.objects.rebuild()
+        self.assertEqual(self.tree(), before)                            # rebuild() changes nothing
+
+    def test_a_hand_made_5260_is_left_alone_and_the_next_free_code_is_used(self):
+        from apps.tenant.accounting.account_mapping import clear_cache
+        from apps.tenant.accounting.models import Account, AccountMapping
+        from apps.tenant.accounting.promotions_account import promotions_account
+        from apps.tenant.core.management.commands.setup_chart_of_accounts import setup_chart_of_accounts_data
+        AccountMapping.objects.filter(code='5260').delete()
+        Account.objects.filter(code='5260').update(name='مصاريف دعاية وإعلان')     # the company's own 5260
+        clear_cache()
+        with self.assertLogs('apps.tenant.accounting.promotions_account', 'WARNING') as logs:
+            setup_chart_of_accounts_data()
+        self.assertIn('5261', '\n'.join(logs.output))
+        self.assertEqual(Account.objects.get(code='5260').name, 'مصاريف دعاية وإعلان')   # never renamed
+        acc = promotions_account()
+        self.assertEqual((acc.code, acc.name, acc.parent.code), ('5261', 'مصروف عروض وبونص', '5200'))
+        setup_chart_of_accounts_data()                                   # again: nothing new
+        self.assertEqual(Account.objects.filter(name='مصروف عروض وبونص').count(), 1)
+        before = self.tree()
+        Account.objects.rebuild()
+        self.assertEqual(self.tree(), before)
+
+    def test_unmapped_or_stopped_is_refused_with_a_clear_message(self):
+        from apps.tenant.accounting.account_mapping import clear_cache
+        from apps.tenant.accounting.models import Account, AccountMapping
+        from apps.tenant.accounting.promotions_account import promotions_account
+        Account.objects.filter(code='5260').update(is_active=False)
+        clear_cache()
+        with self.assertRaisesMessage(ValidationError, 'حساب «مصروف عروض وبونص» مش مربوط'):
+            promotions_account()
+        Account.objects.filter(code='5260').update(is_active=True)
+        AccountMapping.objects.filter(code='5260').delete()
+        clear_cache()
+        with self.assertRaisesMessage(ValidationError, 'اربطه من شاشة ربط الحسابات'):
+            promotions_account()                                         # no fallback to the code
