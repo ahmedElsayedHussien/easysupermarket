@@ -147,6 +147,7 @@
         <div class="field" id="dueBox" hidden style="margin-top:.6rem;"><label>تاريخ الاستحقاق (اختياري)</label><input id="due" type="date"></div>
     </div>
     <div id="returnOpts" hidden style="margin-top:.7rem;">
+        <label class="muted" style="display:block; margin-bottom:.5rem;"><input type="checkbox" id="customerLacksBonus"> 🎁 العميل مش معاه بونص الفاتورة (لو المرتجع محتاج يرجّعه، هيترفض)</label>
         <label>إزاي هترد للعميل؟</label>
         <div class="seg two" id="refSeg">
             <button type="button" data-r="CREDIT" class="on">📒 خصم من حسابه<small>يقل اللي عليه</small></button>
@@ -393,7 +394,9 @@ window.save = function () {
     btn.disabled = true; btn.textContent = '⏳ لحظة…';
     var seen = {};                                            // the bonus on screen now: the server checks it is still there
     if (mode === 'sale' && quote && quote.bonus) quote.bonus.forEach(function (x) { seen[x.promotion_id] = x.qty; });
+    var lacks = document.getElementById('customerLacksBonus');
     post(payload({payment: payment, refund: refund, paid_amount: $('paid').value || '0', due_date: $('due').value, notes: $('notes').value, bonus_seen: seen,
+                  customer_lacks_bonus: mode === 'return' && lacks ? lacks.checked : false,
                   no_invoice: mode === 'return' && retSource === 'free', idempotency_key: idemKey}))
         .then(function (d) {
             if (d.success) { window.location = d.url; return; }

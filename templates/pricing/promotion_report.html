@@ -1,0 +1,37 @@
+{% extends 'base.html' %}
+{% block title %}{{ title }}{% endblock %}
+{% block extra_css %}{% include "invoicing/_van_css.html" %}<style>details > summary { cursor: pointer; }</style>{% endblock %}
+{% block content %}
+<div class="vn">
+    <div class="vn-panel">
+        <div class="vn-head"><h1>📊 تقرير العروض</h1>
+            <a class="vn-btn" href="?from={{ date_from|date:'Y-m-d' }}&to={{ date_to|date:'Y-m-d' }}&export=xlsx" style="margin-inline-start:auto;">📥 تصدير Excel</a></div>
+        <form method="get" class="frm" style="margin-top:.6rem;">
+            <label>من<input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></label>
+            <label>إلى<input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></label>
+            <div class="actions"><button class="vn-btn">🔎 عرض</button></div>
+        </form>
+        <p class="note">لكل عرض لوحده: كمية صنف الشرط في الفواتير اللي خدت بونصه، وكمية البونص وتكلفته — كله صافي بعد المرتجعات. التكلفة هي اللي اتقيدت على «مصروف عروض وبونص».</p>
+    </div>
+    <div class="vn-panel">
+        {% if rows %}
+        <table class="tbl">
+            <thead><tr><th>العرض</th><th>صنف الشرط</th><th>كمية صنف الشرط</th><th>كمية البونص</th><th>تكلفة البونص</th></tr></thead>
+            <tbody>
+            {% for e in rows %}
+            <tr>
+                <td><details><summary>{{ e.promotion.name }}</summary>
+                    <table class="tbl"><thead><tr><th>المندوب</th><th>العميل</th><th>صنف الشرط</th><th>البونص</th><th>التكلفة</th></tr></thead>
+                    <tbody>{% for r in e.rows %}<tr><td>{{ r.rep|default:"—" }}</td><td>{{ r.partner|default:"—" }}</td><td>{{ r.buy_qty|floatformat:"-3" }}</td><td>{{ r.bonus_qty|floatformat:"-3" }}</td><td>{{ r.cost|floatformat:"2g" }}</td></tr>{% endfor %}</tbody></table>
+                </details></td>
+                <td>{{ e.promotion.buy_product.name }}</td>
+                <td>{{ e.buy_qty|floatformat:"-3" }}</td><td>{{ e.bonus_qty|floatformat:"-3" }}</td><td><strong>{{ e.cost|floatformat:"2g" }}</strong></td>
+            </tr>
+            {% endfor %}
+            </tbody>
+            <tfoot><tr><td colspan="4"><strong>الإجمالي</strong></td><td><strong>{{ total_cost|floatformat:"2g" }}</strong></td></tr></tfoot>
+        </table>
+        {% else %}<p class="note">مفيش بونص في الفترة دي.</p>{% endif %}
+    </div>
+</div>
+{% endblock %}

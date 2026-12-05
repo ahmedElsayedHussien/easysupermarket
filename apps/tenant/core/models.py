@@ -165,6 +165,10 @@ class SystemSetting(models.Model):
         help_text=_('بيشتغل بس بين ساعة بداية ونهاية الشغل.'))
     rep_work_start_hour = models.PositiveSmallIntegerField(default=9, verbose_name=_('ساعة بداية شغل المناديب'))
     rep_work_end_hour = models.PositiveSmallIntegerField(default=17, verbose_name=_('ساعة نهاية شغل المناديب'))
+    bonus_return_lookback_days = models.PositiveIntegerField(
+        default=30, verbose_name=_('مرتجع من غير فاتورة لصنف عليه بونص: يدوّر في فواتير آخر (يوم)'),
+        help_text=_('لو العميل خد بونص على الصنف في فاتورة من الفترة دي ولسه البونص معاه، المرتجع من غير فاتورة '
+                    'بيترفض ويطلب يرجع على الفاتورة. فاتورة أقدم من كده: المرتجع بيعدّي عادي.'))
     credit_overdue_block_days = models.PositiveIntegerField(
         default=0, verbose_name=_('منع البيع الآجل لعميل عنده فاتورة متأخرة أكتر من (يوم) — 0 = مقفول'),
         help_text=_('التأخير بيتحسب من تاريخ الاستحقاق. البيع الكاش مش متأثر، واللي معاه صلاحية «تجاوز منع الآجل» '

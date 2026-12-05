@@ -304,6 +304,12 @@
           <span id="return_modal_total_amount" style="color:#ff7300; font-weight:800; font-size:1.15rem; font-family:monospace;">0.00 ج.م</span>
         </div>
 
+        {% if invoice_has_bonus %}
+        <div id="bonusReturnNote" style="background:rgba(234,179,8,.1); border:1px solid rgba(234,179,8,.35); border-radius:8px; padding:8px 12px; margin-bottom:10px; color:#fde68a; font-size:.85rem;">
+          🎁 الفاتورة دي فيها بونص: لو المرتجع بيقلل الكمية عن شرط العرض، البونص الزيادة بيرجع معاه لوحده.
+          <label style="display:block; margin-top:6px;"><input type="checkbox" id="customerLacksBonus"> العميل مش معاه البونص (المرتجع هيترفض)</label>
+        </div>
+        {% endif %}
         <!-- Payment Method & Destination Accounts Dropdowns -->
         <div style="display:flex; gap:12px; flex-wrap:wrap;">
           <div style="flex:1; min-width:200px;">
@@ -739,6 +745,7 @@ function submitReturn() {
     const payload = {
         items: returnData,
         payment_type: ptype,
+        customer_lacks_bonus: !!(document.getElementById('customerLacksBonus') && document.getElementById('customerLacksBonus').checked),
         treasury_id: document.getElementById('return_treasury_id') ? document.getElementById('return_treasury_id').value : null,
         bank_account_id: document.getElementById('return_bank_account_id') ? document.getElementById('return_bank_account_id').value : null,
         ewallet_id: document.getElementById('return_ewallet_id') ? document.getElementById('return_ewallet_id').value : null,

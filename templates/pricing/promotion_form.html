@@ -13,7 +13,7 @@
             <label>كمية الشرط (بالوحدة الأساسية)<input type="number" name="buy_qty" min="0" step="any" {% if used %}disabled{% else %}required{% endif %} value="{{ promo.buy_qty|default_if_none:''|stringformat:'s' }}"></label>
             <label>صنف البونص (فاضي = نفس الصنف)<select name="free_product" {% if used %}disabled{% endif %}><option value="">نفس صنف الشرط</option>{% for p in products %}<option value="{{ p.id }}" {% if promo.free_product_id == p.id and promo.free_product_id != promo.buy_product_id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></label>
             <label>كمية البونص (بالوحدة الأساسية)<input type="number" name="free_qty" min="0" step="any" {% if used %}disabled{% else %}required{% endif %} value="{{ promo.free_qty|default_if_none:''|stringformat:'s' }}"></label>
-            <label>أقصى بونص في الفاتورة (اختياري)<input type="number" name="max_free_per_invoice" min="0" step="any" value="{{ promo.max_free_per_invoice|default_if_none:''|stringformat:'s' }}"></label>
+            <label>أقصى بونص في الفاتورة (اختياري)<input type="number" name="max_free_per_invoice" min="0" step="any" {% if used %}disabled{% endif %} value="{{ promo.max_free_per_invoice|default_if_none:''|stringformat:'s' }}"></label>
             <label>من<input type="date" name="date_from" value="{{ promo.date_from|date:'Y-m-d' }}"></label>
             <label>إلى (فاضي = مفتوح)<input type="date" name="date_to" value="{{ promo.date_to|date:'Y-m-d' }}"></label>
         </div>

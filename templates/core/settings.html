@@ -310,6 +310,12 @@
                             {% if form.rep_work_end_hour.help_text %}<small class="text-muted d-block mt-1">{{ form.rep_work_end_hour.help_text }}</small>{% endif %}
                             {% for err in form.rep_work_end_hour.errors %}<small class="text-danger d-block field-error">{{ err }}</small>{% endfor %}
                         </div>
+                        <div class="form-group mb-3" id="bonusLookback">
+                            <label class="form-label text-muted" for="{{ form.bonus_return_lookback_days.id_for_label }}">{{ form.bonus_return_lookback_days.label }}</label>
+                            {{ form.bonus_return_lookback_days }}
+                            {% if form.bonus_return_lookback_days.help_text %}<small class="text-muted d-block mt-1">{{ form.bonus_return_lookback_days.help_text }}</small>{% endif %}
+                            {% for err in form.bonus_return_lookback_days.errors %}<small class="text-danger d-block field-error">{{ err }}</small>{% endfor %}
+                        </div>
                         <div class="form-group mb-3" id="overdueBlock">
                             <label class="form-label text-muted" for="{{ form.credit_overdue_block_days.id_for_label }}">{{ form.credit_overdue_block_days.label }}</label>
                             {{ form.credit_overdue_block_days }}

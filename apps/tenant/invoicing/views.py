@@ -960,6 +960,7 @@ def invoice_detail(request, invoice_id):
     context = {
         'invoice': invoice,
         'lines': lines,
+        'invoice_has_bonus': invoice.lines.filter(is_bonus=True).exists(),
         'is_fully_returned': is_fully_returned,
         'has_returns': has_returns,
         'treasuries': return_treasuries,
@@ -2054,6 +2055,11 @@ def process_invoice_return(request, invoice_id):
                                       and return_type == Invoice.RETURN_SALE else InvoiceLine.SOUND),
                 )
             
+            # the bonus the customer must give back with this return (added by itself; refused if he has it no more)
+            if return_type == Invoice.RETURN_SALE:
+                from .bonus import add_required_bonus_returns
+                add_required_bonus_returns(return_invoice, customer_has_bonus=not data.get('customer_lacks_bonus'))
+
             # Recalculate Totals
             return_invoice.recalculate_totals()
             total_amount = return_invoice.total_amount

@@ -58,7 +58,7 @@ def validate_promotion(promo, branch_ids):
                                       f'«{other.name}» — وقّفه أو غيّر الفترة.')
 
 
-LOCKED_WHEN_USED = ('buy_product_id', 'buy_qty', 'free_product_id', 'free_qty')
+LOCKED_WHEN_USED = ('buy_product_id', 'buy_qty', 'free_product_id', 'free_qty', 'max_free_per_invoice')
 
 
 def check_used_promotion(promo):

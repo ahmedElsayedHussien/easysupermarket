@@ -24,6 +24,7 @@ urlpatterns = [
     # Dynamic Pricing API (for Invoices & POS)
     path('api/resolve-price/', views.api_resolve_price, name='api_resolve_price'),
     path('promotions/', promotion_views.promotion_list, name='promotion_list'),
+    path('promotions/report/', promotion_views.promotion_report_view, name='promotion_report'),
     path('promotions/create/', promotion_views.promotion_form, name='promotion_create'),
     path('promotions/<int:pk>/edit/', promotion_views.promotion_form, name='promotion_edit'),
     path('promotions/<int:pk>/toggle/', promotion_views.promotion_toggle, name='promotion_toggle'),

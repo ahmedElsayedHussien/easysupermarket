@@ -593,6 +593,8 @@ class InvoiceLine(models.Model):
                              verbose_name='كمية الشرط وقت الترحيل')
     bonus_free_qty = QtyField(max_digits=18, decimal_places=4, null=True, blank=True,
                               verbose_name='كمية البونص وقت الترحيل')
+    bonus_max = QtyField(max_digits=18, decimal_places=4, null=True, blank=True,
+                         verbose_name='أقصى بونص في الفاتورة وقت الترحيل (فاضي = مفيش حد)')
     # the warehouse the goods of this line really entered (a return) or left (a sale) — for a damaged return
     # the damaged-goods warehouse, not the invoice's; a cancel undoes the move there. Null on old lines.
     stock_warehouse = models.ForeignKey('inventory.Warehouse', on_delete=models.PROTECT, null=True, blank=True,

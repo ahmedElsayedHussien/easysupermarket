@@ -878,7 +878,7 @@ def rep_sale(rep, user, rows, partner=None, payment='CASH', paid_amount=None, di
 
 
 def rep_return(rep, user, rows, partner, refund='CREDIT', discount_pct=ZERO, notes='', discount_type='pct',
-               without_invoice=False, idempotency_key=None):
+               without_invoice=False, idempotency_key=None, customer_has_bonus=True):
     """A customer gives goods back to the rep: they go back into the van. Only a registered customer,
     never more than he bought (net of earlier returns), at today's server price; refund in cash from the
     rep's cash box (if it holds enough) or off the customer's balance."""
@@ -934,6 +934,8 @@ def rep_return(rep, user, rows, partner, refund='CREDIT', discount_pct=ZERO, not
             invoice, confirm = _new_invoice(rep, user, Invoice.RETURN_SALE, partner, cart, notes, payment_type=refund,
                                             treasury=rep.treasury if refund == 'CASH' else None, parent_invoice=parent,
                                             idempotency_key=idem_key)
+            from .bonus import add_required_bonus_returns       # the bonus that must come back with it
+            add_required_bonus_returns(invoice, customer_has_bonus=customer_has_bonus)
             return confirm(invoice.id)
 
     obj, _ = run_idempotent(Invoice, parsed_key, _create_return)

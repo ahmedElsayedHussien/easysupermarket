@@ -55,7 +55,8 @@ def promotion_form(request, pk=None):
                 promo.free_product = products.get(request.POST.get('free_product') or '') or promo.buy_product
                 promo.buy_qty = _qty(request.POST.get('buy_qty'), 'كمية الشرط')
                 promo.free_qty = _qty(request.POST.get('free_qty'), 'كمية البونص')
-            promo.max_free_per_invoice = _qty(request.POST.get('max_free_per_invoice'), 'أقصى بونص', required=False)
+                promo.max_free_per_invoice = _qty(request.POST.get('max_free_per_invoice'), 'أقصى بونص',
+                                                  required=False)
             promo.date_from = parse_date(request.POST.get('date_from') or '') or promo.date_from
             promo.date_to = parse_date(request.POST.get('date_to') or '')
             promo.for_rep_app = bool(request.POST.get('for_rep_app'))
@@ -101,3 +102,50 @@ def promotion_delete(request, pk):
         promo.delete()
         messages.success(request, 'اتمسح العرض.')
     return redirect('pricing:promotion_list')
+
+
+@login_required
+@custom_permission_required('pricing.view_promotion', redirect_url='core:main_screen')
+def promotion_report_view(request):
+    """تقرير العروض: per promotion in a period (net of returns), detail per rep and customer, Excel export."""
+    import datetime
+    from django.utils import timezone
+    from apps.tenant.core.access import filter_by_branch
+    from .promotion_report import promotion_report
+    today = timezone.localdate()
+    date_to = parse_date(request.GET.get('to') or '') or today
+    date_from = parse_date(request.GET.get('from') or '') or date_to.replace(day=1)
+    data = promotion_report(date_from, date_to, scope=lambda qs, field: filter_by_branch(qs, request, field))
+    if request.GET.get('export') == 'xlsx':
+        return _promotion_report_excel(data, date_from, date_to)
+    return render(request, 'pricing/promotion_report.html', {
+        'title': 'تقرير العروض', 'rows': data, 'date_from': date_from, 'date_to': date_to,
+        'total_cost': sum((r['cost'] for r in data), Decimal('0'))})
+
+
+def _promotion_report_excel(data, date_from, date_to):
+    import openpyxl
+    from django.http import HttpResponse
+    from openpyxl.styles import Font
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = 'العروض'
+    ws.sheet_view.rightToLeft = True
+    ws.append(['العرض', 'صنف الشرط', 'كمية صنف الشرط', 'كمية البونص', 'تكلفة البونص'])
+    for e in data:
+        ws.append([e['promotion'].name, e['promotion'].buy_product.name, float(e['buy_qty']), float(e['bonus_qty']),
+                   float(e['cost'])])
+    detail = wb.create_sheet('التفاصيل')
+    detail.sheet_view.rightToLeft = True
+    detail.append(['العرض', 'المندوب', 'العميل', 'كمية صنف الشرط', 'كمية البونص', 'تكلفة البونص'])
+    for e in data:
+        for r in e['rows']:
+            detail.append([e['promotion'].name, str(r['rep'] or '—'), str(r['partner'] or '—'), float(r['buy_qty']),
+                           float(r['bonus_qty']), float(r['cost'])])
+    for sheet in (ws, detail):
+        for cell in sheet[1]:
+            cell.font = Font(bold=True)
+    resp = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    resp['Content-Disposition'] = f'attachment; filename="promotions_{date_from}_{date_to}.xlsx"'
+    wb.save(resp)
+    return resp

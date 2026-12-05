@@ -133,22 +133,6 @@ class BonusPriceTests(BonusBase):
         self.assertEqual(bonus_price(inv, gift), D('30'))                    # the sale price, no margin
 
 
-class BonusReturnsWaitTests(BonusBase):
-
-    def test_a_return_of_the_bonus_or_from_an_invoice_with_a_bonus_is_refused(self):
-        inv = self.post(self.draft(10, bonus=1))
-        login(self.client, self.w.admin)
-        url = reverse('invoicing:process_invoice_return', args=[inv.id])
-        for line in (inv.lines.get(is_bonus=True), inv.lines.get(is_bonus=False)):
-            r = self.client.post(url, data=json.dumps({'items': [{'line_id': line.id, 'quantity': 1}],
-                                                       'payment_type': 'CASH'}), content_type='application/json')
-            with self.subTest(bonus=line.is_bonus):
-                self.assertNotEqual(r.json().get('status'), 'success')
-                self.assertIn('بونص', r.json().get('message', ''))
-        self.assertFalse(Invoice.objects.filter(invoice_type=Invoice.RETURN_SALE).exists())
-        assertInventoryMatchesLedger(self)
-
-
 class BonusDoesNotCountTests(BonusBase):
 
     def test_commission_target_and_credit_limit_ignore_the_bonus(self):

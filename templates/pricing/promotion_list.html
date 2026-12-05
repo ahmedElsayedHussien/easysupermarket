@@ -5,7 +5,8 @@
 <div class="vn">
     <div class="vn-panel">
         <div class="vn-head"><h1>🎁 العروض — «اشتري X خد Y»</h1>
-            {% if can_manage %}<a class="vn-btn primary" href="{% url 'pricing:promotion_create' %}" style="margin-inline-start:auto;">➕ عرض جديد</a>{% endif %}</div>
+            <a class="vn-btn" href="{% url 'pricing:promotion_report' %}" style="margin-inline-start:auto;">📊 تقرير العروض</a>
+            {% if can_manage %}<a class="vn-btn primary" href="{% url 'pricing:promotion_create' %}">➕ عرض جديد</a>{% endif %}</div>
         <p class="note">العروض بتشتغل في تطبيق المندوب وفاتورة البيع من المكتب بس — نقطة البيع مالهاش علاقة بيها. الكميات بالوحدة الأساسية للصنف. العرض اللي اتستخدم في فاتورة مرحّلة مينفعش يتمسح، يتوقف بس.</p>
     </div>
     <div class="vn-panel">

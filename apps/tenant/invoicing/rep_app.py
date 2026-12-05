@@ -188,7 +188,8 @@ def sell(request):
                 inv = van.rep_return(rep, request.user, rows, partner, refund=data.get('refund') or 'CREDIT',
                                      discount_pct=disc, notes=notes, discount_type=dtype,
                                      without_invoice=bool(data.get('no_invoice')),
-                                     idempotency_key=idem_key)
+                                     idempotency_key=idem_key,
+                                     customer_has_bonus=not data.get('customer_lacks_bonus'))
             else:
                 from django.utils.dateparse import parse_date
                 inv = van.rep_sale(rep, request.user, rows, partner=partner, payment=data.get('payment') or 'CASH',
