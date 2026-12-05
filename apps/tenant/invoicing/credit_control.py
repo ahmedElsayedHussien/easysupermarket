@@ -50,3 +50,24 @@ def check_overdue_block(invoice, user, new_credit):
             f'متأخر {days} يوم — {detail}', f'بيع آجل {money(new_credit):,.2f}']}, user=user)
         return
     raise ValidationError(f'العميل عنده فواتير متأخرة بـ {days} يوم — حصّل الأول. {detail}.')
+
+
+def check_credit_limit(partner, new_credit, user=None, invoice=None):
+    """حد ائتمان العميل (Partner.credit_limit > 0): his balance + the new credit part must not pass it. One rule for
+    the rep app and the office sale. ``user`` holding invoicing.override_overdue_block goes through and it is logged
+    on ``invoice`` (AuditLog); pass no user where nobody may override (the rep from his van). The POS and the
+    quotation conversion do not call it."""
+    new_credit = money(new_credit or ZERO)
+    limit = money(getattr(partner, 'credit_limit', None) or ZERO) if partner is not None else ZERO
+    if new_credit <= 0 or limit <= 0:
+        return
+    balance = money(Decimal(str(partner.customer_balance or 0)))
+    if balance + new_credit <= limit:
+        return
+    if (user is not None and invoice is not None and getattr(user, 'is_authenticated', False)
+            and user.has_perm('invoicing.override_overdue_block')):
+        from apps.tenant.core.audit import _write
+        _write('UPDATE', invoice, changes={'تجاوز حد ائتمان العميل': [
+            f'الحد {limit:,.2f} — الرصيد {balance:,.2f}', f'بيع آجل {new_credit:,.2f}']}, user=user)
+        return
+    raise ValidationError(f'العميل هيعدّي حد الائتمان ({limit:.2f}) — رصيده الحالي {balance:.2f}.')

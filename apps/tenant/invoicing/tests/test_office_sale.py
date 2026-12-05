@@ -1,0 +1,284 @@
+"""فاتورة البيع من المكتب — phase 1: save_office_sale / post_office_sale, and the customer's credit limit shared with
+the rep app (credit_control.check_credit_limit)."""
+import datetime
+import json
+import uuid
+from decimal import Decimal as D
+
+from django.core.exceptions import ValidationError
+from django.test import TestCase
+from django.urls import reverse
+from django.utils import timezone
+
+from apps.tenant.core.tests.factories import (add_perms, assertInventoryMatchesLedger, build_world, login,
+                                              make_invoice, make_partner, make_user, make_warehouse, system_settings)
+from apps.tenant.invoicing.models import Invoice
+from apps.tenant.invoicing.office_sale import office_sale_warehouses, post_office_sale, save_office_sale
+
+
+class OfficeSaleBase(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        from apps.tenant.pricing.models import PriceList, PriceListItem
+        cls.w = build_world()
+        make_invoice(cls.w, invoice_type='PURCHASE', lines=[(cls.w.product, 100, 4), (cls.w.product2, 50, 30)],
+                     payment_type='CREDIT')
+        # the customer's own price list: product at 8 (the card says 10)
+        plist = PriceList.objects.create(name='قايمة السلام', list_type=PriceList.CUSTOMER, partner=cls.w.customer)
+        PriceListItem.objects.create(price_list=plist, product=cls.w.product, pricing_method=PriceListItem.FIXED,
+                                     custom_price=D('8'))
+        cls.user = make_user(role='ACCOUNTANT', branch=cls.w.branch, perms=('invoicing.add_office_sale',))
+
+    def data(self, payment='CREDIT', lines=None, **kw):
+        d = {'partner_id': self.w.customer.pk, 'warehouse_id': self.w.warehouse.pk, 'payment': payment,
+             'treasury_id': self.w.treasury.pk if payment != 'CREDIT' else None,
+             'lines': lines if lines is not None else [{'product_id': self.w.product.pk, 'qty': '5'}]}
+        d.update(kw)
+        return d
+
+    def save(self, user=None, invoice=None, **kw):
+        return save_office_sale(self.data(**kw), user or self.user, invoice=invoice)
+
+
+class SaveAndPostTests(OfficeSaleBase):
+
+    def test_a_draft_is_priced_from_the_customer_price_list(self):
+        inv = self.save()
+        self.assertEqual((inv.status, inv.source, inv.invoice_type), (Invoice.DRAFT, Invoice.SOURCE_OFFICE, Invoice.SALE))
+        line = inv.lines.get()
+        self.assertEqual((line.unit_price, line.quantity, line.tax_rate), (D('8'), D('5'), D('14')))
+        self.assertEqual((inv.subtotal, inv.tax_amount, inv.total_amount), (D('40'), D('5.60'), D('45.60')))
+        self.assertEqual((inv.payment_type, inv.paid_credit, inv.paid_cash), ('CREDIT', D('45.60'), D('0')))
+        self.assertEqual(inv.date, timezone.localdate())
+
+    def test_credit_posts_with_its_due_date_from_the_payment_terms(self):
+        inv = post_office_sale(self.save(), self.user)
+        self.assertEqual(inv.status, Invoice.POSTED)
+        self.assertEqual(inv.due_date, inv.date + datetime.timedelta(days=self.w.customer.payment_terms_days))
+        self.assertEqual(self.w.customer.__class__.objects.get(pk=self.w.customer.pk).customer_balance, D('45.60'))
+        assertInventoryMatchesLedger(self)
+
+    def test_cash_posts_into_the_treasury(self):
+        inv = post_office_sale(self.save(payment='CASH'), self.user)
+        self.assertEqual((inv.status, inv.payment_type, inv.treasury_id, inv.paid_cash), (
+            Invoice.POSTED, 'CASH', self.w.treasury.pk, D('45.60')))
+        self.assertIsNone(inv.due_date)
+        assertInventoryMatchesLedger(self)
+
+    def test_split_cash_and_credit_must_make_the_total_exactly(self):
+        with self.assertRaisesMessage(ValidationError, 'بالظبط'):
+            self.save(payment='SPLIT', paid_cash='20', paid_credit='20')
+        inv = post_office_sale(self.save(payment='SPLIT', paid_cash='20'), self.user)
+        self.assertEqual((inv.payment_type, inv.paid_cash, inv.paid_credit), ('SPLIT', D('20'), D('25.60')))
+        self.assertEqual(self.w.customer.__class__.objects.get(pk=self.w.customer.pk).customer_balance, D('25.60'))
+        with self.assertRaisesMessage(ValidationError, 'أكبر من صفر'):
+            self.save(payment='SPLIT', paid_cash='45.60')
+        assertInventoryMatchesLedger(self)
+
+    def test_cash_needs_a_treasury_of_the_user(self):
+        from apps.tenant.core.tests.factories import make_branch, make_treasury
+        other = make_treasury(make_branch())
+        with self.assertRaisesMessage(ValidationError, 'الخزنة'):
+            self.save(payment='CASH', treasury_id=other.pk)
+
+    def test_credit_needs_a_real_customer_cash_may_go_without(self):
+        with self.assertRaisesMessage(ValidationError, 'لعميل مسجّل'):
+            self.save(partner_id=None)
+        inv = self.save(payment='CASH', partner_id=None)
+        self.assertEqual(inv.partner.name, 'عميل نقدي')
+
+    def test_editing_a_draft_replaces_its_lines_and_payment(self):
+        inv = self.save()
+        again = self.save(invoice=inv, payment='CASH',
+                          lines=[{'product_id': self.w.product2.pk, 'qty': '2'}], notes='معدّلة')
+        self.assertEqual(again.pk, inv.pk)
+        self.assertEqual([(l.product_id, l.quantity) for l in again.lines.all()], [(self.w.product2.pk, D('2'))])
+        self.assertEqual((again.payment_type, again.total_amount, again.paid_cash, again.notes),
+                         ('CASH', D('114.00'), D('114.00'), 'معدّلة'))
+
+    def test_a_posted_invoice_is_never_edited_or_posted_again(self):
+        inv = post_office_sale(self.save(), self.user)
+        with self.assertRaisesMessage(ValidationError, 'مينفعش تتعدّل'):
+            self.save(invoice=inv)
+        with self.assertRaisesMessage(ValidationError, 'مش مسودة'):
+            post_office_sale(inv, self.user)
+        pos = make_invoice(self.w, lines=[(self.w.product, 1, 10)], confirm=False, source=Invoice.SOURCE_POS)
+        with self.assertRaisesMessage(ValidationError, 'مش مسودة فاتورة بيع من المكتب'):
+            self.save(invoice=pos)
+        assertInventoryMatchesLedger(self)
+
+    def test_the_same_key_saves_once(self):
+        key = str(uuid.uuid4())
+        a = self.save(idempotency_key=key)
+        b = self.save(idempotency_key=key)
+        self.assertEqual(a.pk, b.pk)
+        self.assertEqual(Invoice.objects.filter(idempotency_key=key).count(), 1)
+
+    def test_not_enough_stock_is_refused_at_posting(self):
+        inv = self.save(lines=[{'product_id': self.w.product.pk, 'qty': '101'}])
+        with self.assertRaisesMessage(ValidationError, 'المخزون غير كافٍ'):
+            post_office_sale(inv, self.user)
+        self.assertEqual(Invoice.objects.get(pk=inv.pk).status, Invoice.DRAFT)
+        assertInventoryMatchesLedger(self)
+
+    def test_the_rep_on_the_invoice_counts_against_his_credit_limit(self):
+        from apps.tenant.invoicing.models import SalesRep
+        rep_user = make_user(role='SALES_REP', branch=self.w.branch)
+        rep = SalesRep.objects.create(employee=rep_user.employee_profile, credit_limit=D('10'))
+        inv = self.save(sales_rep_id=rep.pk)
+        self.assertEqual(inv.sales_rep_id, rep.pk)
+        with self.assertRaisesMessage(ValidationError, 'حد'):
+            post_office_sale(inv, self.user)
+        assertInventoryMatchesLedger(self)
+
+
+class PriceAndDiscountTests(OfficeSaleBase):
+
+    def test_a_price_within_the_pos_margin_is_still_refused_without_the_permission(self):
+        system_settings(allow_pos_price_modification=True, pos_price_margin_percent=D('20'))
+        with self.assertRaisesMessage(ValidationError, 'لازم يكون سعر العميل'):
+            self.save(lines=[{'product_id': self.w.product.pk, 'qty': '1', 'price': '8.50'}])
+        same = self.save(lines=[{'product_id': self.w.product.pk, 'qty': '1', 'price': '8.00'}])
+        self.assertEqual(same.lines.get().unit_price, D('8'))
+
+    def test_with_the_permission_any_price_goes(self):
+        add_perms(self.user, 'invoicing.change_office_sale_price')
+        user = type(self.user).objects.get(pk=self.user.pk)
+        inv = self.save(user=user, lines=[{'product_id': self.w.product.pk, 'qty': '2', 'price': '9.25'}])
+        self.assertEqual((inv.lines.get().unit_price, inv.subtotal), (D('9.25'), D('18.50')))
+
+    def test_below_the_minimum_sale_price_is_refused(self):
+        from apps.tenant.inventory.models import Product
+        Product.objects.filter(pk=self.w.product.pk).update(min_sale_price=D('7.90'))
+        with self.assertRaisesMessage(ValidationError, 'أدنى سعر بيع'):
+            self.save(lines=[{'product_id': self.w.product.pk, 'qty': '1', 'discount_pct': '5'}])
+
+    def test_the_discount_cap_of_the_pos_and_the_quotation(self):
+        system_settings(max_pos_discount_percentage=D('10'))
+        with self.assertRaisesMessage(ValidationError, 'تتجاوز الحد الأقصى'):
+            self.save(discount_pct='11')
+        with self.assertRaisesMessage(ValidationError, 'يتجاوز الحد الأقصى'):
+            self.save(lines=[{'product_id': self.w.product.pk, 'qty': '5', 'discount_pct': '6'}], discount_pct='5')
+        inv = self.save(lines=[{'product_id': self.w.product.pk, 'qty': '5', 'discount_pct': '5'}], discount_pct='5')
+        line = inv.lines.get()
+        # 40 - 5% = 38, - 5% = 36.10: the line keeps its own 5% (for editing), the amount carries both
+        self.assertEqual((line.discount_pct, line.discount_amount, line.subtotal), (D('5'), D('3.90'), D('36.10')))
+        self.assertEqual((inv.discount_percentage, inv.subtotal), (D('5'), D('36.10')))
+
+    def test_serials_one_line_each_from_the_warehouse(self):
+        from apps.tenant.core.tests.factories import make_product
+        from apps.tenant.inventory.models import SerialItem
+        phone = make_product(self.w.category, 'موبايل', sale_price=D('1000'), product_type='SERIALIZED')
+        s1 = SerialItem.objects.create(product=phone, serial_number=f'SN-{uuid.uuid4().hex[:8]}',
+                                       warehouse=self.w.warehouse, actual_cost=D('700'))
+        s2 = SerialItem.objects.create(product=phone, serial_number=f'SN-{uuid.uuid4().hex[:8]}',
+                                       warehouse=self.w.warehouse, actual_cost=D('700'))
+        with self.assertRaisesMessage(ValidationError, 'اختار سيريال لكل قطعة'):
+            self.save(lines=[{'product_id': phone.pk, 'qty': '2', 'serial_ids': [s1.pk]}])
+        inv = self.save(lines=[{'product_id': phone.pk, 'qty': '2', 'serial_ids': [s1.pk, s2.pk]}])
+        self.assertEqual(sorted(inv.lines.values_list('serial_item_id', 'quantity')),
+                         sorted([(s1.pk, D('1')), (s2.pk, D('1'))]))
+        s2.is_sold, s2.warehouse = True, None
+        s2.save()
+        with self.assertRaisesMessage(ValidationError, 'مش متاح'):
+            self.save(invoice=inv, lines=[{'product_id': phone.pk, 'qty': '2', 'serial_ids': [s1.pk, s2.pk]}])
+
+
+class WarehouseAndPeriodTests(OfficeSaleBase):
+
+    def test_a_damaged_warehouse_is_refused(self):
+        damaged = make_warehouse(self.w.branch, is_damaged=True)
+        self.assertNotIn(damaged, office_sale_warehouses(self.user))
+        with self.assertRaisesMessage(ValidationError, 'مخزن التوالف'):
+            self.save(warehouse_id=damaged.pk)
+
+    def test_a_rep_van_is_refused(self):
+        from apps.tenant.invoicing.models import SalesRep
+        van = make_warehouse(self.w.branch)
+        rep_user = make_user(role='SALES_REP', branch=self.w.branch)
+        SalesRep.objects.create(employee=rep_user.employee_profile, van_warehouse=van)
+        self.assertNotIn(van, office_sale_warehouses(self.user))
+        with self.assertRaisesMessage(ValidationError, 'مخزن عربية مندوب'):
+            self.save(warehouse_id=van.pk)
+
+    def test_another_branch_warehouse_is_refused(self):
+        from apps.tenant.core.tests.factories import make_branch
+        far = make_warehouse(make_branch())
+        with self.assertRaisesMessage(ValidationError, 'مش من مخازن البيع بتاعتك'):
+            self.save(warehouse_id=far.pk)
+
+    def test_a_closed_period_is_refused_at_saving_and_posting(self):
+        today = timezone.localdate()
+        with self.assertRaisesMessage(ValidationError, 'مقفلة'):
+            system_settings(accounting_lock_date=today - datetime.timedelta(days=1))
+            self.save(date=(today - datetime.timedelta(days=3)).isoformat())
+        inv = self.save()
+        system_settings(accounting_lock_date=today)
+        with self.assertRaisesMessage(ValidationError, 'مقفلة'):
+            post_office_sale(inv, self.user)
+
+
+class CreditLimitTests(OfficeSaleBase):
+
+    def setUp(self):
+        self.w.customer.__class__.objects.filter(pk=self.w.customer.pk).update(credit_limit=D('50'))
+        make_invoice(self.w, lines=[(self.w.product, 1, 10)], payment_type='CREDIT')       # balance 10
+        self.w.customer.refresh_from_db()
+
+    def test_over_the_limit_is_refused(self):
+        inv = self.save()                                  # 45.60 credit + 10 = 55.60 > 50
+        with self.assertRaisesMessage(ValidationError, 'حد الائتمان (50.00)'):
+            post_office_sale(inv, self.user)
+        self.assertEqual(Invoice.objects.get(pk=inv.pk).status, Invoice.DRAFT)
+        assertInventoryMatchesLedger(self)
+
+    def test_cash_or_the_cash_part_never_counts(self):
+        self.assertEqual(post_office_sale(self.save(payment='CASH'), self.user).status, Invoice.POSTED)
+        self.assertEqual(post_office_sale(self.save(payment='SPLIT', paid_cash='10'), self.user).status,
+                         Invoice.POSTED)                   # 35.60 credit + 10 = 45.60 <= 50
+        assertInventoryMatchesLedger(self)
+
+    def test_the_override_permission_goes_through_and_is_logged(self):
+        from apps.tenant.core.models import AuditLog
+        add_perms(self.user, 'invoicing.override_overdue_block')
+        user = type(self.user).objects.get(pk=self.user.pk)
+        inv = post_office_sale(self.save(user=user), user)
+        self.assertEqual(inv.status, Invoice.POSTED)
+        log = AuditLog.objects.filter(object_id=str(inv.pk), user=user).latest('id')
+        self.assertIn('تجاوز حد ائتمان العميل', log.changes)
+        assertInventoryMatchesLedger(self)
+
+    def test_the_rep_app_uses_the_same_rule_without_override(self):
+        from apps.tenant.invoicing.credit_control import check_credit_limit
+        manager = make_user(role='MANAGER', branch=self.w.branch, perms=('invoicing.override_overdue_block',))
+        with self.assertRaisesMessage(ValidationError, 'حد الائتمان (50.00)'):
+            check_credit_limit(self.w.customer, D('41'))                  # no user: the van never overrides
+        check_credit_limit(self.w.customer, D('40'))                       # exactly the limit is fine
+        inv = make_invoice(self.w, lines=[(self.w.product, 1, 10)], confirm=False)
+        check_credit_limit(self.w.customer, D('41'), user=manager, invoice=inv)
+
+    def test_the_pos_is_untouched_by_the_customer_credit_limit(self):
+        from apps.tenant.invoicing.models import POSSession
+        POSSession.objects.create(branch=self.w.branch, treasury=self.w.treasury, user=self.w.admin)
+        login(self.client, self.w.admin)
+        r = self.client.post(reverse('invoicing:complete_sale'), content_type='application/json', data=json.dumps({
+            'idempotency_key': str(uuid.uuid4()), 'cart': [{'product_id': self.w.product.id, 'quantity': 6}],
+            'payment_type': 'CREDIT', 'warehouse_id': self.w.warehouse.id, 'branch_id': self.w.branch.id,
+            'invoice_type': 'SALE', 'discount_percentage': 0, 'partner_id': self.w.customer.pk}))
+        pos = Invoice.objects.get(pk=r.json()['invoice_id'])
+        # over the customer's limit on credit, and the POS posts exactly as it always did
+        self.assertEqual((pos.source, pos.status, pos.payment_type), (Invoice.SOURCE_POS, Invoice.POSTED, 'CREDIT'))
+        self.assertGreater(pos.total_amount + D('10'), D('50'))
+        assertInventoryMatchesLedger(self)
+
+
+class OfficeSalePermissionTests(TestCase):
+    def test_the_permissions_are_in_the_catalog(self):
+        from apps.tenant.core.permission_catalog import ALL_PERMS, ROLE_DEFAULTS
+        for code in ('invoicing.add_office_sale', 'invoicing.change_office_sale_price'):
+            self.assertIn(code, ALL_PERMS)
+        self.assertIn('invoicing.add_office_sale', ROLE_DEFAULTS['ACCOUNTANT'])
+        self.assertIn('invoicing.add_office_sale', ROLE_DEFAULTS['MANAGER'])
+        self.assertNotIn('invoicing.add_office_sale', ROLE_DEFAULTS['CASHIER'])
+        self.assertIn('invoicing.change_office_sale_price', ROLE_DEFAULTS['MANAGER'])
+        self.assertNotIn('invoicing.change_office_sale_price', ROLE_DEFAULTS['ACCOUNTANT'])

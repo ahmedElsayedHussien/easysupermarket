@@ -848,10 +848,8 @@ def rep_sale(rep, user, rows, partner=None, payment='CASH', paid_amount=None, di
         if cash >= total:
             raise ValidationError('المدفوع مغطّي الفاتورة كلها — اختار نقدي.')
     credit = total - cash
-    if credit > 0 and (partner.credit_limit or ZERO) > 0:
-        balance = Decimal(str(partner.customer_balance or 0))
-        if balance + credit > partner.credit_limit:
-            raise ValidationError(f'العميل هيعدّي حد الائتمان ({partner.credit_limit:.2f}) — رصيده الحالي {balance:.2f}.')
+    from .credit_control import check_credit_limit
+    check_credit_limit(partner, credit)                           # never overridden from the van
 
     def _create_sale(idem_key):
         with transaction.atomic():

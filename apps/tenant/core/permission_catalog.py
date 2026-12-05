@@ -19,7 +19,9 @@ SECTIONS = [
         ('invoicing.correct_closed_shift_payment', 'تصحيح طريقة سداد فاتورة في وردية مقفولة (قيد بدل تعديل الفاتورة)'),
         ('invoicing.add_sales_return', 'عمل مرتجع مبيعات من الفاتورة'),
         ('invoicing.add_sales_return_no_invoice', 'مرتجع مبيعات بدون فاتورة (بضاعة اتباعت قبل البرنامج)'),
-        ('invoicing.override_overdue_block', 'البيع الآجل لعميل عنده فواتير متأخرة (تجاوز المنع — بيتسجل في سجل التعديلات)'),
+        ('invoicing.override_overdue_block', 'البيع الآجل لعميل عنده فواتير متأخرة أو فوق حد ائتمانه (تجاوز المنع — بيتسجل في سجل التعديلات)'),
+        ('invoicing.add_office_sale', 'فاتورة بيع من المكتب (كاش أو آجل، مسودة وترحيل)'),
+        ('invoicing.change_office_sale_price', 'تعديل السعر بإيدك في فاتورة بيع المكتب (من غيرها السعر من قايمة أسعار العميل)'),
     ]),
     ('🚚', 'مناديب المبيعات', [
         ('invoicing.view_salesrep', 'عرض المناديب وأدائهم ومخزون عرباتهم'),
@@ -249,7 +251,7 @@ _INVENTORY = ['inventory.view_product', 'inventory.add_product', 'inventory.chan
               'invoicing.view_loadingorder', 'invoicing.approve_loadingorder', 'invoicing.issue_loadingorder',
               'invoicing.view_unloadingorder', 'invoicing.receive_unloadingorder']
 _ACCOUNTANT = ([p for p in ALL_PERMS if p.startswith('accounting.') and '.delete_' not in p]
-               + ['invoicing.view_invoice', 'invoicing.change_invoice', 'partners.view_partner',
+               + ['invoicing.view_invoice', 'invoicing.change_invoice', 'invoicing.add_office_sale', 'partners.view_partner',
                   'partners.change_partner', 'einvoicing.view_einvoicelog', 'einvoicing.change_einvoicelog',
                   'core.view_sales_reports', 'core.view_purchases_reports', 'core.view_accounting_reports',
                   'hr.view_payroll', 'hr.view_attendance', 'hr.view_employeeloan', 'hr.add_employeeloan',
