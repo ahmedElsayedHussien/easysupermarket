@@ -9,7 +9,7 @@ from django.db import models
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from decimal import Decimal
-from apps.tenant.core.money import unit
+from apps.tenant.core.money import QtyField, unit
 
 
 # ---------------------------------------------------------------------------
@@ -231,3 +231,41 @@ class PriceListItem(models.Model):
         elif self.custom_price is not None:
             return Decimal(str(self.custom_price))
         return Decimal(str(base_price))
+
+
+
+# ---------------------------------------------------------------------------
+# Promotion («اشتري X خد Y مجانًا»)
+# ---------------------------------------------------------------------------
+class Promotion(models.Model):
+    """«Buy buy_qty of buy_product, get free_qty of free_product free» — quantities in BASE units. For the rep app
+    and / or the office sale (never the POS), all branches or the chosen ones, between two dates. A promotion used
+    on a posted invoice is never deleted, only stopped. See pricing.promotions (validation and compute_bonus)."""
+    name = models.CharField(max_length=150, verbose_name='اسم العرض')
+    is_active = models.BooleanField(default=True, verbose_name='شغّال')
+    date_from = models.DateField(default=timezone.localdate, verbose_name='من')
+    date_to = models.DateField(null=True, blank=True, verbose_name='إلى (فاضي = مفتوح)')
+    buy_product = models.ForeignKey('inventory.Product', on_delete=models.PROTECT, related_name='promotions',
+                                    verbose_name='صنف الشرط')
+    buy_qty = QtyField(max_digits=18, decimal_places=4, verbose_name='كمية الشرط (بالوحدة الأساسية)')
+    free_product = models.ForeignKey('inventory.Product', on_delete=models.PROTECT, related_name='+',
+                                     verbose_name='صنف البونص')
+    free_qty = QtyField(max_digits=18, decimal_places=4, verbose_name='كمية البونص (بالوحدة الأساسية)')
+    for_rep_app = models.BooleanField(default=True, verbose_name='تطبيق المندوب')
+    for_office = models.BooleanField(default=False, verbose_name='فاتورة البيع من المكتب')
+    branches = models.ManyToManyField('core.Branch', blank=True, related_name='promotions',
+                                      verbose_name='الفروع (فاضي = كل الفروع)')
+    max_free_per_invoice = QtyField(max_digits=18, decimal_places=4, null=True, blank=True,
+                                     verbose_name='أقصى بونص في الفاتورة')
+    created_by = models.ForeignKey('auth.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+                                   verbose_name='أنشأه')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'عرض بونص'
+        verbose_name_plural = 'العروض'
+        ordering = ['-is_active', '-date_from', 'name']
+        permissions = [('manage_promotion', 'إضافة وتعديل وإيقاف العروض')]
+
+    def __str__(self):
+        return self.name

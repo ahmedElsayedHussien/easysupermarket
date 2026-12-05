@@ -250,6 +250,13 @@
             </a>
             {% endif %}
 
+            {% if perms.pricing.view_promotion %}
+            <a href="{% url 'pricing:promotion_list' %}" class="nav-link nav-orange {% if request.resolver_match.app_name == 'pricing' and 'promotion' in request.resolver_match.url_name %}active{% endif %}">
+                <span class="nav-icon">🎁</span>
+                <span class="nav-text">{% trans 'العروض' %}</span>
+            </a>
+            {% endif %}
+
             {% if nav.item_sales_reps %}
             <a href="{% url 'invoicing:rep_list' %}" class="nav-link nav-green {% if request.resolver_match.url_name == 'rep_list' or request.resolver_match.url_name == 'rep_detail' %}active{% endif %}">
                 <span class="nav-icon">🚚</span>

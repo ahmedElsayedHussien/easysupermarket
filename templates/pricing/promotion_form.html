@@ -1,0 +1,30 @@
+{% extends 'base.html' %}
+{% block title %}{{ title }}{% endblock %}
+{% block extra_css %}{% include "invoicing/_van_css.html" %}{% endblock %}
+{% block content %}
+<div class="vn">
+    <form method="post" class="vn-panel">
+        {% csrf_token %}
+        <div class="vn-head"><h1>🎁 {{ title }}</h1></div>
+        <div class="frm" style="margin-top:.6rem;">
+            <label>اسم العرض<input name="name" maxlength="150" required value="{{ promo.name|default:'' }}"></label>
+            <label>صنف الشرط<select name="buy_product" required><option value="">— اختار —</option>{% for p in products %}<option value="{{ p.id }}" {% if promo.buy_product_id == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></label>
+            <label>كمية الشرط (بالوحدة الأساسية)<input type="number" name="buy_qty" min="0" step="any" required value="{{ promo.buy_qty|default_if_none:''|stringformat:'s' }}"></label>
+            <label>صنف البونص (فاضي = نفس الصنف)<select name="free_product"><option value="">نفس صنف الشرط</option>{% for p in products %}<option value="{{ p.id }}" {% if promo.free_product_id == p.id and promo.free_product_id != promo.buy_product_id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></label>
+            <label>كمية البونص (بالوحدة الأساسية)<input type="number" name="free_qty" min="0" step="any" required value="{{ promo.free_qty|default_if_none:''|stringformat:'s' }}"></label>
+            <label>أقصى بونص في الفاتورة (اختياري)<input type="number" name="max_free_per_invoice" min="0" step="any" value="{{ promo.max_free_per_invoice|default_if_none:''|stringformat:'s' }}"></label>
+            <label>من<input type="date" name="date_from" value="{{ promo.date_from|date:'Y-m-d' }}"></label>
+            <label>إلى (فاضي = مفتوح)<input type="date" name="date_to" value="{{ promo.date_to|date:'Y-m-d' }}"></label>
+        </div>
+        <div style="display:flex; gap:1.2rem; flex-wrap:wrap; margin-top:.7rem;">
+            <label><input type="checkbox" name="for_rep_app" {% if promo.for_rep_app %}checked{% endif %}> تطبيق المندوب</label>
+            <label><input type="checkbox" name="for_office" {% if promo.for_office %}checked{% endif %}> فاتورة البيع من المكتب</label>
+            <label><input type="checkbox" name="is_active" {% if promo.is_active %}checked{% endif %}> شغّال</label>
+        </div>
+        <div style="margin-top:.7rem;"><strong>الفروع</strong> <span class="sub">(من غير اختيار = كل الفروع)</span>
+            <div style="display:flex; gap:1rem; flex-wrap:wrap; margin-top:.3rem;">{% for b in branches %}<label><input type="checkbox" name="branches" value="{{ b.id }}" {% if b.id in chosen %}checked{% endif %}> {{ b.name }}</label>{% endfor %}</div>
+        </div>
+        <div class="actions" style="margin-top:.8rem;"><button class="vn-btn primary">💾 حفظ</button> <a class="vn-btn" href="{% url 'pricing:promotion_list' %}">رجوع</a></div>
+    </form>
+</div>
+{% endblock %}

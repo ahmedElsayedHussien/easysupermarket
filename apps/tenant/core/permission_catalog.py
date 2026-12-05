@@ -91,6 +91,8 @@ SECTIONS = [
         ('pricing.add_pricelist', 'إنشاء قائمة أسعار'),
         ('pricing.change_pricelist', 'تعديل قائمة أسعار وأصنافها'),
         ('pricing.delete_pricelist', 'حذف قائمة أسعار'),
+        ('pricing.view_promotion', 'عرض العروض («اشتري X خد Y»)'),
+        ('pricing.manage_promotion', 'إضافة وتعديل وإيقاف العروض'),
     ]),
     ('💧', 'الخزائن والبنوك والسيولة', [
         ('accounting.view_treasury', 'عرض الخزائن ولوحة السيولة'),

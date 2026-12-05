@@ -1,5 +1,5 @@
 from django.urls import path
-from . import views
+from . import promotion_views, views
 
 app_name = 'pricing'
 
@@ -23,5 +23,10 @@ urlpatterns = [
 
     # Dynamic Pricing API (for Invoices & POS)
     path('api/resolve-price/', views.api_resolve_price, name='api_resolve_price'),
+    path('promotions/', promotion_views.promotion_list, name='promotion_list'),
+    path('promotions/create/', promotion_views.promotion_form, name='promotion_create'),
+    path('promotions/<int:pk>/edit/', promotion_views.promotion_form, name='promotion_edit'),
+    path('promotions/<int:pk>/toggle/', promotion_views.promotion_toggle, name='promotion_toggle'),
+    path('promotions/<int:pk>/delete/', promotion_views.promotion_delete, name='promotion_delete'),
     path('api/customer-prices/', views.api_customer_prices, name='api_customer_prices'),
 ]

@@ -1,0 +1,37 @@
+{% extends 'base.html' %}
+{% block title %}{{ title }}{% endblock %}
+{% block extra_css %}{% include "invoicing/_van_css.html" %}{% endblock %}
+{% block content %}
+<div class="vn">
+    <div class="vn-panel">
+        <div class="vn-head"><h1>🎁 العروض — «اشتري X خد Y»</h1>
+            {% if can_manage %}<a class="vn-btn primary" href="{% url 'pricing:promotion_create' %}" style="margin-inline-start:auto;">➕ عرض جديد</a>{% endif %}</div>
+        <p class="note">العروض بتشتغل في تطبيق المندوب وفاتورة البيع من المكتب بس — نقطة البيع مالهاش علاقة بيها. الكميات بالوحدة الأساسية للصنف. العرض اللي اتستخدم في فاتورة مرحّلة مينفعش يتمسح، يتوقف بس.</p>
+    </div>
+    <div class="vn-panel">
+        {% if promotions %}
+        <table class="tbl">
+            <thead><tr><th>العرض</th><th>الشرط</th><th>البونص</th><th>الفترة</th><th>القناة</th><th>الفروع</th><th>الحالة</th>{% if can_manage %}<th></th>{% endif %}</tr></thead>
+            <tbody>
+            {% for p in promotions %}
+            <tr>
+                <td>{{ p.name }}</td>
+                <td>{{ p.buy_qty|floatformat:"-3" }} × {{ p.buy_product.name }}</td>
+                <td>{{ p.free_qty|floatformat:"-3" }} × {{ p.free_product.name }}{% if p.max_free_per_invoice %}<span class="sub">أقصى {{ p.max_free_per_invoice|floatformat:"-3" }} في الفاتورة</span>{% endif %}</td>
+                <td>{{ p.date_from|date:"j/n/Y" }} — {% if p.date_to %}{{ p.date_to|date:"j/n/Y" }}{% else %}مفتوح{% endif %}</td>
+                <td>{% if p.for_rep_app %}المندوب{% endif %}{% if p.for_rep_app and p.for_office %} · {% endif %}{% if p.for_office %}المكتب{% endif %}</td>
+                <td>{% for b in p.branches.all %}{{ b.name }}{% if not forloop.last %}، {% endif %}{% empty %}كل الفروع{% endfor %}</td>
+                <td>{% if p.is_active %}✅ شغّال{% else %}⏸️ موقوف{% endif %}</td>
+                {% if can_manage %}<td style="white-space:nowrap;">
+                    <a class="vn-btn" href="{% url 'pricing:promotion_edit' p.id %}">✏️</a>
+                    <form method="post" action="{% url 'pricing:promotion_toggle' p.id %}" style="display:inline;">{% csrf_token %}<button class="vn-btn">{% if p.is_active %}⏸️ وقّف{% else %}▶️ شغّل{% endif %}</button></form>
+                    <form method="post" action="{% url 'pricing:promotion_delete' p.id %}" style="display:inline;" onsubmit="return confirm('مسح العرض؟');">{% csrf_token %}<button class="vn-btn">🗑️</button></form>
+                </td>{% endif %}
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        {% else %}<p class="note">مفيش عروض لسه.</p>{% endif %}
+    </div>
+</div>
+{% endblock %}
