@@ -107,6 +107,15 @@ class SaveAndPostTests(OfficeSaleBase):
             self.save(invoice=pos)
         assertInventoryMatchesLedger(self)
 
+    def test_without_the_permission_nothing_is_saved_or_posted(self):
+        inv = self.save()
+        nobody = make_user(role='CASHIER', branch=self.w.branch, perms=('invoicing.add_invoice',))
+        with self.assertRaisesMessage(ValidationError, 'محتاجة صلاحية'):
+            self.save(user=nobody)
+        with self.assertRaisesMessage(ValidationError, 'محتاجة صلاحية'):
+            post_office_sale(inv, nobody)
+        self.assertEqual(Invoice.objects.get(pk=inv.pk).status, Invoice.DRAFT)
+
     def test_the_same_key_saves_once(self):
         key = str(uuid.uuid4())
         a = self.save(idempotency_key=key)

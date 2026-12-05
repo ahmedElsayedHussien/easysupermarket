@@ -21,6 +21,11 @@ PRICE_TOLERANCE = Decimal('0.005')
 PAYMENTS = (Invoice.CASH, Invoice.CREDIT, Invoice.SPLIT)
 
 
+def _check_perm(user):
+    if user is None or not user.has_perm('invoicing.add_office_sale'):
+        raise ValidationError('فاتورة البيع من المكتب محتاجة صلاحية «فاتورة بيع من المكتب».')
+
+
 def _dec(value, label, default=None):
     if value is None or value == '':
         if default is not None:
@@ -215,6 +220,7 @@ def save_office_sale(data, user, invoice=None):
     from apps.tenant.core.idempotency import find_by_idempotency_key, parse_idempotency_key, run_idempotent
     from apps.tenant.core.settings_helpers import is_date_locked, lock_error_message
     from .models import SalesRep
+    _check_perm(user)
     payment = data.get('payment') or Invoice.CASH
     if payment not in PAYMENTS:
         raise ValidationError('طريقة سداد غير معروفة.')
@@ -284,6 +290,7 @@ def post_office_sale(invoice, user):
     from apps.tenant.services.invoice_service import confirm_invoice
     from .credit_control import check_credit_limit
     from .rep_services import credit_part
+    _check_perm(user)
     with transaction.atomic():
         inv = Invoice.objects.select_for_update(of=('self',)).select_related('partner').get(pk=invoice.pk)
         if inv.invoice_type != Invoice.SALE or inv.source != Invoice.SOURCE_OFFICE:
