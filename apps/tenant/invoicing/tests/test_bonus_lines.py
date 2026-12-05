@@ -289,8 +289,11 @@ class SourceGuardAndReturnsWithoutInvoiceTests(BonusBase):
         exec(code, scope)
         with self.assertRaisesMessage(AssertionError, 'apps/tenant/invoicing/a_new_path.py:3'):
             scope['make'](self.w)
-        self.assertEqual(make_invoice(self.w, lines=[(self.w.product, 1, 100)]).source,
-                         Invoice.SOURCE_UNKNOWN)                         # a test / factory invoice: not checked
+        made_by_the_test = Invoice.objects.create(invoice_type='SALE', partner=self.w.customer, branch=self.w.branch,
+                                                  warehouse=self.w.warehouse, status='DRAFT',
+                                                  date=datetime.date.today())
+        self.assertEqual(made_by_the_test.source, Invoice.SOURCE_UNKNOWN)   # a test's own invoice: not checked
+        self.assertEqual(make_invoice(self.w, lines=[(self.w.product, 1, 100)]).source, Invoice.SOURCE_OFFICE)
 
     def test_a_return_without_invoice_at_the_office_is_office(self):
         login(self.client, self.w.admin)

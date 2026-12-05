@@ -181,6 +181,8 @@ def make_invoice(w, invoice_type='SALE', lines=(), payment_type='CASH', partner=
         partner = w.supplier if invoice_type in ('PURCHASE', 'RETURN_PURCHASE') else w.customer
     if treasury == 'default':
         treasury = w.treasury if payment_type == 'CASH' else None
+    # a real source like every application path (a POS shift -> POS, else the office), unless the test says
+    kw.setdefault('source', Invoice.SOURCE_POS if kw.get('pos_session') else Invoice.SOURCE_OFFICE)
     inv = Invoice.objects.create(
         invoice_type=invoice_type, partner=partner, branch=kw.pop('branch', w.branch),
         warehouse=kw.pop('warehouse', w.warehouse), date=kw.pop('date', datetime.date.today()),
