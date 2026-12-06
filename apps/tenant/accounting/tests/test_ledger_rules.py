@@ -74,8 +74,9 @@ class LedgerRulesTests(TestCase):
         p.refresh_from_db()
         first = p.opening_journal_entry
         self.assertEqual(first.status, JournalEntry.POSTED)
-        p.opening_balance = D('800')
-        p.save()
+        # the card's opening balance is locked: changed through «تعديل الرصيد الافتتاحي» (permission + reason)
+        from apps.tenant.partners.models import adjust_partner_opening_balance
+        adjust_partner_opening_balance(p, D('800'), 'DEBIT', None, self.w.admin, 'تصحيح الرصيد')
         p.refresh_from_db()
         second = p.opening_journal_entry
         self.assertNotEqual(first.pk, second.pk)
