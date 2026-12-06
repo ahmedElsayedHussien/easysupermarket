@@ -77,6 +77,25 @@ def _period_locked_error(date):
     return ValidationError(lock_error_message(_as_date(date)))
 
 
+def guard_money_out(account_ids, operation):
+    """Lock the money accounts (in id order), run ``operation()`` and refuse when one of them went DOWN below zero —
+    a treasury, bank or wallet never pays out what it doesn't hold (the same rule as an internal transfer). Two
+    operations on the same box at the same moment are counted one after the other. Returns operation()'s result."""
+    ids = sorted({i for i in account_ids if i})
+    if not ids:
+        return operation()
+    list(Account.objects.select_for_update(of=('self',)).filter(pk__in=ids).order_by('pk').values_list('pk', flat=True))
+    before = {pk: Account.objects.get(pk=pk).current_balance for pk in ids}
+    result = operation()
+    for pk in ids:
+        acc = Account.objects.get(pk=pk)
+        after = acc.current_balance
+        if after < 0 and after < before[pk]:
+            raise ValidationError(f'رصيد «{acc.name}» مش مكفي: فيه {before[pk]:,.2f} والعملية محتاجة '
+                                  f'{before[pk] - after:,.2f}.')
+    return result
+
+
 def ensure_open_period(date):
     """Raise ValidationError (Arabic) if ``date`` falls in the closed accounting period."""
     lock = _lock_date()
@@ -753,6 +772,7 @@ class Treasury(models.Model):
         return self.account
 
     def save(self, *args, **kwargs):
+        guard_money_box_edit(self, ('treasury_type', 'branch_id'))
         created = self._state.adding
         with transaction.atomic():
             super().save(*args, **kwargs)
@@ -806,6 +826,7 @@ class BankAccount(models.Model):
         return self.account
 
     def save(self, *args, **kwargs):
+        guard_money_box_edit(self, ())
         created = self._state.adding
         with transaction.atomic():
             super().save(*args, **kwargs)
@@ -858,6 +879,7 @@ class EWallet(models.Model):
         return self.account
 
     def save(self, *args, **kwargs):
+        guard_money_box_edit(self, ())
         created = self._state.adding
         with transaction.atomic():
             super().save(*args, **kwargs)
@@ -873,6 +895,59 @@ OPENING_REFERENCE_PREFIXES = {
     'EWallet': 'OPENING-EW',
     'POSMachine': 'OPENING-PM',
 }
+
+
+def guard_money_box_edit(instance, structural=()):
+    """An existing treasury / bank / wallet: its opening balance and date are locked (only adjust_opening_balance
+    changes them: a reversal + a new entry); ``structural`` fields (the treasury's type, its branch) are locked once
+    its ledger account has movements."""
+    if instance._state.adding or not instance.pk or getattr(instance, '_adjusting_opening', False):
+        return
+    old = type(instance).objects.filter(pk=instance.pk).values(
+        'opening_balance', 'opening_balance_date', *structural).first()
+    if old is None:
+        return
+    if (Decimal(str(old['opening_balance'] or 0)) != Decimal(str(instance.opening_balance or 0))
+            or old['opening_balance_date'] != instance.opening_balance_date):
+        raise ValidationError('رصيد أول المدة وتاريخه مقفولين بعد الإنشاء — غيّرهم من «تعديل الرصيد الافتتاحي» '
+                              '(قيد عكسي + قيد جديد، للأدمن).')
+    changed = [f for f in structural if old[f] != getattr(instance, f)]
+    if changed and instance.account_id and JournalItem.objects.filter(account_id=instance.account_id).exists():
+        labels = {'treasury_type': 'نوع الخزنة', 'branch_id': 'الفرع'}
+        raise ValidationError(f'{" و".join(labels.get(f, f) for f in changed)} مقفول: حسابها عليه حركات.')
+
+
+def adjust_opening_balance(instance, amount, date=None, user=None):
+    """«تعديل الرصيد الافتتاحي» (the admin): the active opening entry is reversed (dated its own day) and a new one
+    booked with the new amount / date — both kept, logged. Returns the new entry (None when the new amount is 0)."""
+    from django.contrib.contenttypes.models import ContentType
+    from apps.tenant.services.journal_service import reverse_journal_entry
+    amount = Decimal(str(amount if amount not in (None, '') else 0))
+    if amount < 0:
+        raise ValidationError('الرصيد الافتتاحي مينفعش يكون بالسالب.')
+    model = type(instance)
+    prefix = OPENING_REFERENCE_PREFIXES[model.__name__]
+    with transaction.atomic():
+        box = model.objects.select_for_update(of=('self',)).get(pk=instance.pk)
+        ct = ContentType.objects.get_for_model(box)
+        mine = JournalEntry.objects.filter(content_type=ct, object_id=box.pk, reference__startswith=prefix)
+        old_amount, old_date = box.opening_balance, box.opening_balance_date
+        for e in mine.filter(status=JournalEntry.POSTED, reversal_of__isnull=True, reversed_by__isnull=True):
+            reverse_journal_entry(e, reason=f'تعديل الرصيد الافتتاحي - {box.name}', user=user, date=e.date)
+        box.opening_balance, box.opening_balance_date = amount, date or old_date
+        box._adjusting_opening = True
+        box.save(update_fields=['opening_balance', 'opening_balance_date'])
+        entry = None
+        if amount > 0:
+            if box.account_id is None:
+                box.ensure_account()
+            n = mine.count() + 1
+            entry = book_opening_balance(box, ref_prefix=f'{prefix}-ADJ{n}')
+        from apps.tenant.core.audit import _write
+        _write('UPDATE', box, changes={'الرصيد الافتتاحي': [f'{Decimal(str(old_amount or 0)):,.2f} ({old_date or "—"})',
+                                                           f'{amount:,.2f} ({box.opening_balance_date or "—"})']},
+               user=user)
+        return entry
 
 
 def book_opening_balance(instance, ref_prefix=None):
@@ -1232,7 +1307,7 @@ class Voucher(models.Model):
 
         if not self.voucher_number:
             prefix = 'REC' if self.voucher_type == self.RECEIPT else 'PAY'
-            year = timezone.localdate().year
+            year = (self.date or timezone.localdate()).year           # the voucher's own year, like journal entries
             with transaction.atomic():
                 self.voucher_number = _next_doc_number('voucher', Voucher, 'voucher_number', f"{prefix}-{year}-")
                 super().save(*args, **kwargs)
@@ -1257,72 +1332,78 @@ class Voucher(models.Model):
 
     @property
     def payment_account(self):
-        if self.payment_method == self.CASH:
+        """Read only: the ledger account of the treasury / bank / wallet the voucher NAMES — no default looked up, nothing
+        written (confirm_voucher picks the money box, once, inside its transaction)."""
+        obj = {self.CASH: self.treasury, self.CARD: self.bank_account, self.EWALLET: self.ewallet,
+               self.BANK_TRANSFER: self.bank_account or self.transfer_bank_account}.get(self.payment_method)
+        if self.payment_method == self.SPLIT:
+            obj = self.treasury or self.bank_account or self.ewallet or self.transfer_bank_account
+        return obj.account if obj is not None else None
+
+    def _resolve_money_boxes(self):
+        """The treasury / bank / wallet of every leg: what the voucher says, else its shift's drawer, else the default
+        of the DOCUMENT's branch (get_pos_defaults) — never «the first one» of the company. Missing → refused. Only
+        the boxes the voucher uses get their ledger account made (ensure_account). Saved by the caller."""
+        branch = self.document_branch
+        defaults = self._pos_defaults() if branch is not None else {k: None for k in (
+            'treasury', 'bank_account', 'instapay_account', 'ewallet')}
+        method = self.payment_method
+        split = method == self.SPLIT
+        need_cash = method == self.CASH or (split and (self.paid_cash or 0) > 0)
+        need_card = method == self.CARD or (split and (self.paid_card or 0) > 0)
+        need_wallet = method == self.EWALLET or (split and (self.paid_ewallet or 0) > 0)
+        need_transfer = method == self.BANK_TRANSFER or (split and (self.paid_bank or 0) > 0)
+        if need_cash and not self.treasury:
+            self.treasury = (self.pos_session.treasury if self.pos_session_id and self.pos_session.treasury_id
+                             else defaults['treasury'])
             if not self.treasury:
-                defaults = self._pos_defaults()
-                if self.pos_session and self.pos_session.treasury:
-                    self.treasury = self.pos_session.treasury
-                elif defaults['treasury']:
-                    self.treasury = defaults['treasury']
-                elif Treasury.objects.business().exists():
-                    self.treasury = Treasury.objects.business().first()
-                if self.treasury and self.pk:
-                    Voucher.objects.filter(pk=self.pk).update(treasury=self.treasury)
-
-            if self.treasury:
-                return self.treasury.ensure_account()
-            return None
-
-        elif self.payment_method in (self.BANK_TRANSFER, self.CARD):
-            if not self.bank_account and self.transfer_bank_account and self.payment_method == self.BANK_TRANSFER:
-                self.bank_account = self.transfer_bank_account
-
+                raise ValidationError('حدد الخزنة — مفيش خزنة في السند ولا خزنة افتراضية لفرعه.')
+        if need_card and not self.bank_account:
+            self.bank_account = defaults['bank_account']
             if not self.bank_account:
-                defaults = self._pos_defaults()
-                if self.payment_method == self.CARD and defaults['bank_account']:
-                    self.bank_account = defaults['bank_account']
-                elif self.payment_method == self.BANK_TRANSFER and defaults['instapay_account']:
-                    self.bank_account = defaults['instapay_account']
-                elif self.payment_method == self.BANK_TRANSFER and defaults['bank_account']:
-                    self.bank_account = defaults['bank_account']
-                elif BankAccount.objects.exists():
-                    self.bank_account = BankAccount.objects.first()
-                if self.bank_account and self.pk:
-                    Voucher.objects.filter(pk=self.pk).update(bank_account=self.bank_account)
-
-            if self.bank_account:
-                return self.bank_account.ensure_account()
-            return None
-
-        elif self.payment_method == self.EWALLET:
+                raise ValidationError('حدد البنك / ماكينة الفيزا — مفيش بنك في السند ولا افتراضي لفرعه.')
+        if need_wallet and not self.ewallet:
+            self.ewallet = defaults['ewallet']
             if not self.ewallet:
-                defaults = self._pos_defaults()
-                if defaults['ewallet']:
-                    self.ewallet = defaults['ewallet']
-                elif EWallet.objects.exists():
-                    self.ewallet = EWallet.objects.first()
-                if self.ewallet and self.pk:
-                    Voucher.objects.filter(pk=self.pk).update(ewallet=self.ewallet)
+                raise ValidationError('حدد المحفظة — مفيش محفظة في السند ولا افتراضية لفرعه.')
+        if need_transfer:
+            if method == self.BANK_TRANSFER and not self.bank_account and self.transfer_bank_account:
+                self.bank_account = self.transfer_bank_account
+            target = self.transfer_bank_account or self.bank_account
+            if target is None:
+                target = defaults['instapay_account'] or defaults['bank_account']
+                if target is None:
+                    raise ValidationError('حدد حساب التحويل البنكي / إنستاباي — مفيش في السند ولا افتراضي لفرعه.')
+                self.transfer_bank_account = target
+                if method == self.BANK_TRANSFER:
+                    self.bank_account = target
+        for box, label in ((self.treasury if need_cash else None, 'الخزنة'),
+                           (self.bank_account if need_card else None, 'البنك'),
+                           (self.ewallet if need_wallet else None, 'المحفظة'),
+                           ((self.transfer_bank_account or self.bank_account) if need_transfer else None, 'حساب التحويل')):
+            if box is not None and box.ensure_account() is None:
+                raise ValidationError(f'{label} «{box}» مش مربوطة بحساب في الشجرة.')
 
-            if self.ewallet:
-                return self.ewallet.ensure_account()
-            return None
+    def money_account_ids(self):
+        """The ledger accounts of the voucher's money side (as saved)."""
+        ids = set()
+        for box in (self.treasury, self.bank_account, self.ewallet, self.transfer_bank_account):
+            if box is not None and box.account_id:
+                ids.add(box.account_id)
+        return ids
 
-        elif self.payment_method == self.SPLIT:
-            if self.treasury:
-                acc = self.treasury.ensure_account()
-                if acc: return acc
-            if self.bank_account:
-                acc = self.bank_account.ensure_account()
-                if acc: return acc
-            if self.ewallet:
-                acc = self.ewallet.ensure_account()
-                if acc: return acc
-            trans_acc = self.transfer_bank_account or self.bank_account
-            if trans_acc:
-                acc = trans_acc.ensure_account()
-                if acc: return acc
-        return None
+    def rep_cash_gone(self):
+        """A receipt into a REP's cash box, and the rep handed cash over after it was posted: that cash may be gone
+        from his box whatever it holds now (the same idea as cash_left_since for his invoices)."""
+        if self.voucher_type != self.RECEIPT or not self.treasury_id or not is_rep_cash_box(self.treasury_id):
+            return False
+        from apps.tenant.invoicing.models import RepCashHandover, SalesRep
+        rep = SalesRep.objects.filter(treasury_id=self.treasury_id).first()
+        posted = None
+        if self.journal_entry_id:
+            posted = JournalEntry.objects.filter(pk=self.journal_entry_id).values_list('posted_at', flat=True).first()
+        posted = posted or self.created_at
+        return RepCashHandover.objects.filter(rep=rep, created_at__gte=posted).exists()
 
     def confirm_voucher(self):
         """Generates the accounting journal entry and marks as POSTED."""
@@ -1345,40 +1426,17 @@ class Voucher(models.Model):
                 split_sum = (self.paid_cash or Decimal('0')) + (self.paid_card or Decimal('0')) + (self.paid_ewallet or Decimal('0')) + (self.paid_bank or Decimal('0'))
                 if split_sum != self.amount:
                     raise ValidationError(f"إجمالي مبالغ السداد المقسم ({split_sum}) لا يساوي إجمالي مبلغ السند ({self.amount}).")
+            # the money boxes: chosen once, here (never «the first one»), saved with the voucher below
+            self._resolve_money_boxes()
+            # a payment never takes a treasury / bank / wallet below zero (locked: two at once are counted in turn)
+            return guard_money_out(self.money_account_ids(), self._post_entry)
 
-                if self.paid_cash > 0:
-                    if not self.treasury:
-                        self.treasury = self._pos_defaults()['treasury'] or Treasury.objects.business().first()
-                        if self.treasury and self.pk:
-                            Voucher.objects.filter(pk=self.pk).update(treasury=self.treasury)
-                    if not self.treasury or not self.treasury.ensure_account():
-                        raise ValidationError("يجب تحديد الخزينة للجزء النقدي والتأكد من ربطها بحساب محاسبي.")
-
-                if self.paid_card > 0:
-                    if not self.bank_account:
-                        self.bank_account = self._pos_defaults()['bank_account'] or BankAccount.objects.first()
-                        if self.bank_account and self.pk:
-                            Voucher.objects.filter(pk=self.pk).update(bank_account=self.bank_account)
-                    if not self.bank_account or not self.bank_account.ensure_account():
-                        raise ValidationError("يجب تحديد ماكينة الفيزا / الحساب البنكي لجزء البطاقة.")
-
-                if self.paid_ewallet > 0:
-                    if not self.ewallet:
-                        self.ewallet = self._pos_defaults()['ewallet'] or EWallet.objects.first()
-                        if self.ewallet and self.pk:
-                            Voucher.objects.filter(pk=self.pk).update(ewallet=self.ewallet)
-                    if not self.ewallet or not self.ewallet.ensure_account():
-                        raise ValidationError("يجب تحديد المحفظة الإلكترونية لجزء المحفظة.")
+    def _post_entry(self):
+        """The voucher's entry (called by confirm_voucher inside its transaction, the money accounts locked)."""
+        with transaction.atomic():
+            if self.payment_method == self.SPLIT:
 
                 trans_acc = self.transfer_bank_account or self.bank_account
-                if self.paid_bank > 0:
-                    if not trans_acc:
-                        defaults = self._pos_defaults()
-                        trans_acc = defaults['instapay_account'] or defaults['bank_account'] or BankAccount.objects.first()
-                        if trans_acc and self.pk:
-                            Voucher.objects.filter(pk=self.pk).update(transfer_bank_account=trans_acc)
-                    if not trans_acc or not trans_acc.ensure_account():
-                        raise ValidationError("يجب تحديد حساب إنستاباي / التحويل البنكي لجزء التحويل.")
 
                 # Clean up any orphaned journal entry (reversed entries of a previous posting are kept)
                 from apps.tenant.services.journal_service import delete_orphan_entries, unique_reference
@@ -1463,11 +1521,14 @@ class Voucher(models.Model):
                 raise ValidationError("السند ملغي بالفعل.")
             if locked.status == self.POSTED:
                 _ensure_pos_session_open(locked.pos_session, 'إلغاء')
+                if locked.rep_cash_gone():
+                    raise ValidationError('المندوب ورّد نقدية بعد السند ده — فلوسه ممكن تكون خرجت من خزنته. '
+                                          'اعكسها بسند صرف من خزنته أو كلّم الإدارة.')
 
             if locked.journal_entry_id:
-                reverse_entry_if_active(
-                    locked.journal_entry, reason=f'إلغاء السند {locked.voucher_number}', user=user
-                )
+                # a receipt's money leaves its box: the box must hold it (locked, never below zero)
+                guard_money_out(locked.money_account_ids(), lambda: reverse_entry_if_active(
+                    locked.journal_entry, reason=f'إلغاء السند {locked.voucher_number}', user=user))
 
             self.journal_entry = None
             self.status = self.CANCELLED
@@ -2419,15 +2480,26 @@ class InternalTransfer(models.Model):
                 raise ValidationError("التحويل ملغي بالفعل.")
             if locked.status in (self.POSTED, self.IN_TRANSIT):
                 _ensure_pos_session_open(locked.pos_session, 'إلغاء')
+            if locked.status == self.POSTED and locked.is_inter_branch and user is not None:
+                # received by the other branch: only that branch (or the admin) takes it back out of its box
+                from apps.tenant.accounting.forms import _branch_scope
+                restricted, branch = _branch_scope(user)
+                if restricted and (branch is None or branch.pk != getattr(locked.destination_branch, 'pk', None)):
+                    raise ValidationError('التحويل اتسلّم في فرع تاني — إلغاؤه من الفرع اللي استلمه أو من الأدمن.')
 
-            if locked.journal_entry_id:
-                reverse_entry_if_active(
-                    locked.journal_entry, reason=f'إلغاء التحويل {locked.transfer_number}', user=user
-                )
-            if locked.send_entry_id:  # inter-branch: also undo the "cash in transit" step
-                reverse_entry_if_active(
-                    locked.send_entry, reason=f'إلغاء إرسال التحويل {locked.transfer_number}', user=user
-                )
+            def _reverse():
+                if locked.journal_entry_id:
+                    reverse_entry_if_active(
+                        locked.journal_entry, reason=f'إلغاء التحويل {locked.transfer_number}', user=user
+                    )
+                if locked.send_entry_id:  # inter-branch: also undo the "cash in transit" step
+                    reverse_entry_if_active(
+                        locked.send_entry, reason=f'إلغاء إرسال التحويل {locked.transfer_number}', user=user
+                    )
+
+            # the receiving box gives back what it received: it must hold it (locked, never below zero)
+            dst = locked.destination_gl_account if locked.status == self.POSTED else None
+            guard_money_out({dst.pk} if dst is not None else set(), _reverse)
 
             self.journal_entry = None
             self.status = self.CANCELLED

@@ -227,13 +227,7 @@ class ExpenseForm(OpenPeriodDateMixin, BaseGlassForm):
         ).exclude(
             children__isnull=False
         ).order_by('code')
-        # Auto-heal any Treasuries, BankAccounts, or EWallets lacking an account
-        for t in Treasury.objects.filter(account__isnull=True):
-            t.ensure_account()
-        for b in BankAccount.objects.filter(account__isnull=True):
-            b.ensure_account()
-        for w in EWallet.objects.filter(account__isnull=True):
-            w.ensure_account()
+        # money boxes get their ledger account at creation / fill_money_accounts (after migrate) — not on every form
 
         # Filter payment accounts to show ONLY active Treasuries, Bank Accounts, and EWallets
         # (non-admin users only see their own branch's treasuries)
@@ -302,6 +296,15 @@ class TreasuryForm(OpeningBalanceDateMixin, BaseGlassForm):
         widgets = {
             'opening_balance_date': forms.DateInput(attrs={'type': 'date'}),
         }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        from .models import JournalItem
+        inst = self.instance
+        if inst.pk and inst.account_id and JournalItem.objects.filter(account_id=inst.account_id).exists():
+            for name in ('treasury_type', 'branch'):
+                self.fields[name].disabled = True
+                self.fields[name].help_text = 'مقفول: حساب الخزنة عليه حركات.'
 
 class BankAccountForm(OpeningBalanceDateMixin, BaseGlassForm):
     class Meta:
@@ -377,13 +380,7 @@ class VoucherForm(OpenPeriodDateMixin, BaseGlassForm):
         self.fields['expense_account'].empty_label = "--- اختر حساب المصروف المباشر ---"
         self.fields['expense_account'].label_from_instance = lambda obj: f"{obj.code} - {obj.name}"
 
-        # Auto-heal any Treasuries, BankAccounts, or EWallets lacking an account
-        for t in Treasury.objects.filter(account__isnull=True):
-            t.ensure_account()
-        for b in BankAccount.objects.filter(account__isnull=True):
-            b.ensure_account()
-        for w in EWallet.objects.filter(account__isnull=True):
-            w.ensure_account()
+        # money boxes get their ledger account at creation / fill_money_accounts (after migrate) — not on every form
 
         # الحساب المقابل يتم توجيهه تلقائياً من الشريك أو حساب المصروف (التحويلات تتم عبر شاشة التحويلات المباشرة)
         self.fields['account'].widget = forms.HiddenInput()
@@ -745,13 +742,7 @@ class InternalTransferForm(OpenPeriodDateMixin, BaseGlassForm):
         self.user = kwargs.pop('user', None)
         super().__init__(*args, **kwargs)
 
-        # Ensure all treasuries, bank accounts, and ewallets are linked to ledger accounts
-        for t in Treasury.objects.filter(account__isnull=True):
-            t.ensure_account()
-        for b in BankAccount.objects.filter(account__isnull=True):
-            b.ensure_account()
-        for w in EWallet.objects.filter(account__isnull=True):
-            w.ensure_account()
+        # money boxes get their ledger account at creation / fill_money_accounts (after migrate) — not on every form
 
         self.fields['from_treasury'].queryset = scoped_treasuries(self.user)  # own branch only for non-admins
         self.fields['from_bank_account'].queryset = BankAccount.objects.all()

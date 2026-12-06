@@ -1358,19 +1358,23 @@ class VoucherUpdateView(CustomPermissionRequiredMixin, UpdateView):
                     from .models import ensure_open_period
                     ensure_open_period(locked.date)
                     _ensure_pos_session_open(locked.pos_session, 'تعديل')
-                    if locked.journal_entry_id:
-                        reverse_entry_if_active(
-                            locked.journal_entry,
-                            reason=f'تعديل السند {locked.voucher_number}',
-                            user=self.request.user,
-                        )
+                    if locked.rep_cash_gone():
+                        raise ValidationError('المندوب ورّد نقدية بعد السند ده — مينفعش يتعدّل.')
                     form.instance.journal_entry = None
                     form.instance.status = Voucher.DRAFT
 
-                self.object = form.save()
+                def _redo():
+                    if was_posted and locked.journal_entry_id:
+                        reverse_entry_if_active(locked.journal_entry, reason=f'تعديل السند {locked.voucher_number}',
+                                                user=self.request.user)
+                    obj = form.save()
+                    if was_posted:
+                        obj.confirm_voucher()  # raises -> whole edit is rolled back
+                    return obj
 
-                if was_posted:
-                    self.object.confirm_voucher()  # raises -> whole edit is rolled back
+                # a receipt edited to less takes money back out of its box: the box must hold it
+                from .models import guard_money_out
+                self.object = guard_money_out(locked.money_account_ids() if was_posted else set(), _redo)
         except (ValidationError, ValueError) as e:
             form.add_error(None, f'تعذر حفظ التعديل: {_error_text(e)}')
             # restore in-memory state of the instance after rollback
@@ -3298,3 +3302,35 @@ def partner_open_invoices(request):
                   'outstanding': str(r['outstanding'])} for r in d['rows']],
         'open_total': str(d['open_total']), 'not_on_invoices': str(d['not_on_invoices']),
     })
+
+
+@login_required
+@require_POST
+def money_box_adjust_opening(request, kind, pk):
+    """«تعديل الرصيد الافتتاحي» of a treasury / bank / wallet — the admin only: the old opening entry is reversed and a
+    new one booked (both kept, logged)."""
+    from django.utils.dateparse import parse_date
+    from django.http import Http404
+    from .models import adjust_opening_balance
+    models_by_kind = {'treasury': (Treasury, 'accounting:treasury_update'),
+                      'bank': (BankAccount, 'accounting:bank_update'),
+                      'ewallet': (EWallet, 'accounting:ewallet_update')}
+    if kind not in models_by_kind:
+        raise Http404
+    model, back = models_by_kind[kind]
+    box = get_object_or_404(model, pk=pk)
+    if not is_admin_user(request.user):
+        messages.error(request, 'تعديل الرصيد الافتتاحي للأدمن بس.')
+        return redirect(back, pk=pk)
+    raw_date = request.POST.get('opening_balance_date') or ''
+    when = parse_date(raw_date) if raw_date else None
+    try:
+        if raw_date and when is None:
+            raise ValidationError('تاريخ غير صالح.')
+        amount = Decimal(str(request.POST.get('opening_balance') or '0'))
+        adjust_opening_balance(box, amount, when, user=request.user)
+    except (ValidationError, ArithmeticError, ValueError) as e:
+        messages.error(request, _error_text(e) if isinstance(e, ValidationError) else 'مبلغ غير صالح.')
+        return redirect(back, pk=pk)
+    messages.success(request, f'اتعدّل الرصيد الافتتاحي لـ «{box.name}» (قيد عكسي للقديم + قيد جديد).')
+    return redirect(back, pk=pk)

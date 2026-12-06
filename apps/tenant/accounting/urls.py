@@ -38,6 +38,7 @@ urlpatterns = [
     path('treasuries/', views.TreasuryListView.as_view(), name='treasury_list'),
     path('treasuries/create/', views.TreasuryCreateView.as_view(), name='treasury_create'),
     path('treasuries/<int:pk>/update/', views.TreasuryUpdateView.as_view(), name='treasury_update'),
+    path('money-boxes/<str:kind>/<int:pk>/adjust-opening/', views.money_box_adjust_opening, name='money_box_adjust_opening'),
     path('treasuries/<int:pk>/delete/', views.TreasuryDeleteView.as_view(), name='treasury_delete'),
 
     # Bank Accounts

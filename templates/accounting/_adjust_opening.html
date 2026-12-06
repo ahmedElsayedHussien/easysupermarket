@@ -1,0 +1,12 @@
+{% if object.pk and request.user.employee_profile.role == 'ADMIN' or object.pk and request.user.is_superuser %}
+<div class="glass-container" style="padding: 1.2rem; margin-top: 1rem; border: 1px solid rgba(234,179,8,.35);">
+    <h4 style="color:#fde68a; margin:0 0 .5rem;">✏️ تعديل الرصيد الافتتاحي</h4>
+    <p style="color:#94a3b8; font-size:.85rem; margin:0 0 .7rem;">الرصيد الحالي {{ object.opening_balance }}{% if object.opening_balance_date %} بتاريخ {{ object.opening_balance_date|date:"Y-m-d" }}{% endif %}. التعديل بيعمل قيد عكسي للقديم وقيد جديد، وبيتسجل في سجل التعديلات.</p>
+    <form method="post" action="{% url 'accounting:money_box_adjust_opening' adjust_kind object.pk %}" style="display:flex; gap:.6rem; flex-wrap:wrap; align-items:flex-end;" onsubmit="return confirm('تعديل الرصيد الافتتاحي؟');">
+        {% csrf_token %}
+        <label style="color:#94a3b8;">الرصيد الجديد<input type="number" step="0.01" min="0" name="opening_balance" value="{{ object.opening_balance }}" class="form-control"></label>
+        <label style="color:#94a3b8;">التاريخ<input type="date" name="opening_balance_date" value="{{ object.opening_balance_date|date:'Y-m-d' }}" class="form-control"></label>
+        <button class="btn-action" style="background: rgba(234,179,8,.2);">حفظ التعديل</button>
+    </form>
+</div>
+{% endif %}
