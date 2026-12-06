@@ -46,6 +46,11 @@ def _get_or_create_account(code, name, account_type, parent_code=None):
     return acc
 
 
+def _rental_document_lines(rental):
+    from apps.tenant.einvoicing.service_documents import service_product
+    return [(service_product('RENT'), rental.days_rented, rental.daily_rate, rental.vat_rate)]
+
+
 def _vat_account():
     """Output VAT (2130, or the account mapped for it)."""
     from apps.tenant.services.journal_service import _get_system_account
@@ -175,6 +180,13 @@ class Rental(models.Model):
     payment_journal_entry = models.OneToOneField(JournalEntry, on_delete=models.PROTECT, related_name='rental_payment', blank=True, null=True, verbose_name='قيد السداد')
     penalty_journal_entry = models.OneToOneField(JournalEntry, on_delete=models.PROTECT, related_name='rental_penalty', blank=True, null=True, verbose_name='قيد الغرامة')
     refund_journal_entry = models.OneToOneField(JournalEntry, on_delete=models.PROTECT, related_name='rental_refund', blank=True, null=True, verbose_name='قيد المرتجع')
+    # its tax documents for the e-invoice system (einvoicing.service_documents)
+    service_invoice = models.ForeignKey('invoicing.Invoice', on_delete=models.SET_NULL, null=True, blank=True,
+                                        related_name='+', verbose_name='فاتورة الخدمة')
+    refund_invoice = models.ForeignKey('invoicing.Invoice', on_delete=models.SET_NULL, null=True, blank=True,
+                                       related_name='+', verbose_name='إشعار دائن المرتجع')
+    penalty_invoice = models.ForeignKey('invoicing.Invoice', on_delete=models.SET_NULL, null=True, blank=True,
+                                        related_name='+', verbose_name='فاتورة الغرامة')
     settlement_journal_entry = models.OneToOneField(JournalEntry, on_delete=models.PROTECT, related_name='rental_settlement', blank=True, null=True, verbose_name='قيد التسوية النقدية')
 
     pos_session = models.ForeignKey('invoicing.POSSession', on_delete=models.SET_NULL, null=True, blank=True, related_name='rentals', verbose_name='وردية نقطة البيع')
@@ -208,6 +220,31 @@ class Rental(models.Model):
             return acc
         # Fixed code 4140 under revenue root 4000
         return _get_or_create_account('4140', 'إيرادات تأجير المعدات', Account.REVENUE, '4000')
+
+    @property
+    def total_with_vat(self):
+        return (self.total_amount or Decimal('0')) + (self.vat_amount or Decimal('0'))
+
+    @property
+    def tax_documents(self):
+        """Its e-invoice documents: the contract, the refund credit note, the penalty."""
+        return [d for d in (self.service_invoice, self.refund_invoice, self.penalty_invoice) if d is not None]
+
+    def _branch(self):
+        """The branch of its tax documents: the cash treasury's, else the first branch."""
+        from apps.tenant.core.models import Branch
+        if self.treasury_id:
+            return self.treasury.branch
+        return Branch.objects.order_by('id').first()
+
+    def _issue_document(self):
+        from apps.tenant.einvoicing.service_documents import issue
+        from apps.tenant.invoicing.models import Invoice
+        if not self.vat_amount:
+            return None
+        return issue(invoice_type=Invoice.SERVICE, partner=self.customer, branch=self._branch(), date=self.start_date,
+                     lines=_rental_document_lines(self), notes=f'عقد إيجار #{self.pk} — {self.equipment.name}',
+                     payment_type='CASH' if self.payment_journal_entry_id else 'CREDIT')
 
     def _customer_account(self):
         acc = self.customer.receivable_account or self.customer.account
@@ -265,7 +302,8 @@ class Rental(models.Model):
             self.equipment = equipment
             Rental.objects.filter(pk=self.pk).update(accrual_journal_entry=self.accrual_journal_entry,
                                                      payment_journal_entry=self.payment_journal_entry,
-                                                     vat_rate=self.vat_rate, vat_amount=self.vat_amount)
+                                                     vat_rate=self.vat_rate, vat_amount=self.vat_amount,
+                                                     service_invoice=self._issue_document())
 
     def return_equipment(self, refund_amount=0, refund_method='none', treasury=None, ewallet=None, penalty_amount=0,
                          user=None):
@@ -342,6 +380,19 @@ class Rental(models.Model):
                     lines = [(payment_account, abs(net_amount), ZERO, desc), (customer_account, ZERO, abs(net_amount), desc)]
                     fields['settlement_journal_entry'] = self._post('SET', desc, lines, user)
 
+            from apps.tenant.einvoicing.service_documents import issue, service_product
+            from apps.tenant.invoicing.models import Invoice
+            today = timezone.localdate()
+            if refund_amount > 0 and locked.service_invoice_id:
+                fields['refund_invoice'] = issue(
+                    invoice_type=Invoice.RETURN_SERVICE, partner=self.customer, branch=self._branch(), date=today,
+                    lines=[(service_product('RENT'), 1, refund_amount, rate)], parent=locked.service_invoice,
+                    notes=f'مرتجع عقد إيجار #{self.pk}')
+            if penalty_amount > 0:
+                fields['penalty_invoice'] = issue(
+                    invoice_type=Invoice.SERVICE, partner=self.customer, branch=self._branch(), date=today,
+                    lines=[(service_product('RENT_PENALTY'), 1, penalty_amount, rate)],
+                    notes=f'غرامة عقد إيجار #{self.pk}')
             Equipment.objects.filter(pk=self.equipment_id).update(status=Equipment.STATUS_AVAILABLE,
                                                                   updated_at=timezone.now())
             self.equipment.status = Equipment.STATUS_AVAILABLE

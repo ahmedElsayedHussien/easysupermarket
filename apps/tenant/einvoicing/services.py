@@ -226,9 +226,9 @@ def build_invoice_json(invoice_id):
     if settings_obj is None:
         raise ETAValidationError(errors)
 
-    if invoice.invoice_type == Invoice.SALE:
+    if invoice.invoice_type in (Invoice.SALE, Invoice.SERVICE):
         document_type = 'I'
-    elif invoice.invoice_type == Invoice.RETURN_SALE:
+    elif invoice.invoice_type in (Invoice.RETURN_SALE, Invoice.RETURN_SERVICE):
         document_type = 'C'
     else:
         raise ETAValidationError(['نوع المستند لا يُرسل لمنظومة الفاتورة الإلكترونية.'])

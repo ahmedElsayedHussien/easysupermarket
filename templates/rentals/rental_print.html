@@ -201,6 +201,18 @@
                     <td><strong>{{ rental.total_amount }} ج.م</strong></td>
                 </tr>
             </tbody>
+            {% if rental.vat_amount %}
+            <tfoot>
+                <tr>
+                    <td colspan="5" style="text-align:left;">ضريبة القيمة المضافة ({{ rental.vat_rate|floatformat:"-2" }}%)</td>
+                    <td>{{ rental.vat_amount }} ج.م</td>
+                </tr>
+                <tr>
+                    <td colspan="5" style="text-align:left;"><strong>الإجمالي شامل الضريبة</strong></td>
+                    <td><strong>{{ rental.total_with_vat }} ج.م</strong></td>
+                </tr>
+            </tfoot>
+            {% endif %}
         </table>
 
         <!-- Legal Declaration -->

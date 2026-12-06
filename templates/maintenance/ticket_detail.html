@@ -432,6 +432,9 @@
           {% if ticket.journal_entry %}
           <div class="mt-2 pt-2 border-top border-secondary">
             <small class="text-muted">رقم القيد المحاسبي: <strong class="text-white">{{ ticket.journal_entry.reference }}</strong></small>
+            {% if ticket.service_invoice %}
+            <small class="text-muted d-block">فاتورة الخدمة (الفاتورة الإلكترونية): <a href="{% url 'invoicing:invoice_detail' ticket.service_invoice.pk %}">{{ ticket.service_invoice.invoice_number }}</a></small>
+            {% endif %}
           </div>
           {% endif %}
         </div>

@@ -38,6 +38,8 @@ def _generate_invoice_number(invoice_type: str, year: int = None) -> str:
         'PURCHASE': 'PUR',
         'RETURN_SALE': 'RSAL',
         'RETURN_PURCHASE': 'RPUR',
+        'SERVICE': 'SRV',
+        'RETURN_SERVICE': 'RSRV',
     }
     prefix = prefix_map.get(invoice_type, 'INV')
     year = year or timezone.localdate().year
@@ -129,12 +131,18 @@ class Invoice(models.Model):
     PURCHASE = 'PURCHASE'
     RETURN_SALE = 'RETURN_SALE'
     RETURN_PURCHASE = 'RETURN_PURCHASE'
+    # the tax document of a maintenance ticket / a rental (einvoicing.service_documents): no entry, no stock
+    SERVICE = 'SERVICE'
+    RETURN_SERVICE = 'RETURN_SERVICE'
+    SERVICE_TYPES = (SERVICE, RETURN_SERVICE)
 
     INVOICE_TYPE_CHOICES = [
         (SALE, 'فاتورة مبيعات'),
         (PURCHASE, 'فاتورة مشتريات'),
         (RETURN_SALE, 'مرتجع مبيعات'),
         (RETURN_PURCHASE, 'مرتجع مشتريات'),
+        (SERVICE, 'فاتورة خدمة (صيانة / إيجار)'),
+        (RETURN_SERVICE, 'إشعار دائن خدمة (إيجار)'),
     ]
 
     CASH = 'CASH'

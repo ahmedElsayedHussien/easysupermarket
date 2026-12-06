@@ -548,6 +548,8 @@ def update_invoice_payment_method(
     from apps.tenant.services.journal_service import reverse_document_entries
 
     invoice = Invoice.objects.select_for_update(of=('self',)).select_related('pos_session').get(id=invoice_id)
+    if invoice.invoice_type in Invoice.SERVICE_TYPES:
+        raise ValueError('الفاتورة دي مستند ضريبي لتذكرة صيانة أو عقد إيجار — بتتلغي من التذكرة («إلغاء التسليم») أو من العقد، مش من هنا.')
     _ensure_shift_open(invoice, 'تعديل طريقة سداد')
 
     # Protection Guard: Cannot modify payment method of an invoice that has returns
@@ -696,6 +698,8 @@ def _cancel_invoice_core(invoice_id: int, user=None):
 
     if invoice.status == Invoice.CANCELLED:
         raise ValueError(f'الفاتورة رقم "{invoice.invoice_number}" ملغاة بالفعل.')
+    if invoice.invoice_type in Invoice.SERVICE_TYPES:
+        raise ValueError('الفاتورة دي مستند ضريبي لتذكرة صيانة أو عقد إيجار — بتتلغي من التذكرة («إلغاء التسليم») أو من العقد، مش من هنا.')
     _ensure_shift_open(invoice, 'إلغاء')
 
     # Protection Guard: Cannot cancel an invoice that has returns
