@@ -56,6 +56,10 @@ class RentalTests(TestCase):
 
     def test_return_booked_by_receiver_and_counted_in_shift(self):
         r = self.rent(method=Rental.PAYMENT_CREDIT)
+        # the treasury holds money to pay the net refund (a cash refund never takes it below zero)
+        from apps.tenant.accounting.models import Voucher
+        Voucher.objects.create(voucher_type=Voucher.RECEIPT, amount=D('100'), account=self.w.customer.receivable_account,
+                               treasury=self.w.treasury).confirm_voucher()
         session = POSSession.objects.create(branch=self.w.branch, treasury=self.w.treasury, user=self.clerk)
         r.return_equipment(refund_amount='50', penalty_amount='20', refund_method='cash', treasury=self.w.treasury,
                            user=self.clerk)
