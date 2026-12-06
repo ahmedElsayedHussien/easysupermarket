@@ -138,18 +138,18 @@
                 <div class="row g-3">
                     <div class="col-md-5">
                         <label class="form-label" style="font-weight: 600;">المبلغ الافتتاحي (ج.م)</label>
-                        <input type="number" step="0.01" min="0" name="opening_balance" id="openingBalanceInput" class="form-control" value="{{ partner.opening_balance|default:'0.00' }}" style="font-family: monospace; font-weight: bold; font-size: 1.05rem;" placeholder="0.00">
+                        <input type="number" step="0.01" min="0" {% if partner.pk %}disabled{% else %}name="opening_balance"{% endif %} id="openingBalanceInput" class="form-control" value="{{ partner.opening_balance|default:'0.00' }}" style="font-family: monospace; font-weight: bold; font-size: 1.05rem;" placeholder="0.00">
                     </div>
                     <div class="col-md-4">
                         <label class="form-label" style="font-weight: 600;">طبيعة الرصيد</label>
-                        <select name="opening_balance_type" id="openingTypeSelect" class="form-select form-control" style="font-weight: 600;">
+                        <select {% if partner.pk %}disabled{% else %}name="opening_balance_type"{% endif %} id="openingTypeSelect" class="form-select form-control" style="font-weight: 600;">
                             <option value="DEBIT" {% if partner.opening_balance_type == 'DEBIT' or not partner %}selected{% endif %}>مدين (عليه مديونية لنا)</option>
                             <option value="CREDIT" {% if partner.opening_balance_type == 'CREDIT' %}selected{% endif %}>دائن (له مستحقات علينا)</option>
                         </select>
                     </div>
                     <div class="col-md-3">
                         <label class="form-label" style="font-weight: 600;">تاريخ الرصيد</label>
-                        <input type="date" name="opening_balance_date" class="form-control" value="{{ partner.opening_balance_date|date:'Y-m-d'|default:today_date }}">
+                        <input type="date" {% if partner.pk %}disabled{% else %}name="opening_balance_date"{% endif %} class="form-control" value="{{ partner.opening_balance_date|date:'Y-m-d'|default:today_date }}">
                     </div>
                 </div>
                 <div style="font-size: 0.78rem; color: var(--text-muted); margin-top: 0.6rem; line-height: 1.4;" id="openingHelpText">
@@ -157,6 +157,14 @@
                 </div>
             </div>
             
+            {% if partner.pk %}
+            <p style="font-size:.8rem; color:#fde68a; margin:-.6rem 0 1rem;">🔒 الرصيد الافتتاحي مقفول بعد الإنشاء{% if can_adjust_opening %} — غيّره من «تعديل الرصيد الافتتاحي» تحت (بسبب، وبيتسجل){% endif %}.</p>
+            <div class="card p-3 mb-4" style="background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.1); border-radius: 10px;">
+                <input type="hidden" name="is_active_shown" value="1">
+                <label style="display:flex; gap:.4rem; align-items:center; font-weight:600;"><input type="checkbox" name="is_active" {% if partner.is_active %}checked{% endif %}> نشط (بيظهر في البيع والتحصيل)</label>
+                <label style="display:flex; gap:.4rem; align-items:center; font-size:.85rem; color:#fca5a5; margin-top:.4rem;"><input type="checkbox" name="confirm_deactivate" value="1"> أوقفه رغم الرصيد / الفواتير المفتوحة (بيتسجل)</label>
+            </div>
+            {% endif %}
             <div class="d-flex justify-content-between align-items-center mt-4" style="display: flex; justify-content: space-between; align-items: center;">
                 <a href="javascript:history.back()" class="btn btn-ghost" style="color: var(--text-muted);">إلغاء</a>
                 <button type="submit" class="btn btn-orange" style="box-shadow: 0 4px 15px rgba(255, 115, 0, 0.4); padding: 0.6rem 2rem; font-size: 1rem; font-weight: bold;">💾 حفظ البيانات</button>
@@ -199,4 +207,18 @@
         }
     });
 </script>
+{% if partner.pk and can_adjust_opening %}
+<div class="glass-container" style="margin: 1rem auto; max-width: 900px; padding: 1.2rem; border: 1px solid rgba(234,179,8,.35); border-radius: 12px;">
+    <h4 style="color:#fde68a; margin:0 0 .5rem;">✏️ تعديل الرصيد الافتتاحي</h4>
+    <p style="color:#94a3b8; font-size:.85rem;">الحالي: {{ partner.opening_balance }} {{ partner.get_opening_balance_type_display }}{% if partner.opening_balance_date %} بتاريخ {{ partner.opening_balance_date|date:"Y-m-d" }}{% endif %}. التعديل بيعمل قيد عكسي للقديم وقيد جديد، وبيغيّر مديونية الشريك.</p>
+    <form method="post" style="display:flex; gap:.6rem; flex-wrap:wrap; align-items:flex-end;" onsubmit="return confirm('تعديل الرصيد الافتتاحي؟');">
+        {% csrf_token %}<input type="hidden" name="action" value="adjust_opening">
+        <label>المبلغ<input type="number" step="0.01" min="0" name="opening_balance" value="{{ partner.opening_balance }}" class="form-control"></label>
+        <label>الطبيعة<select name="opening_balance_type" class="form-control"><option value="DEBIT" {% if partner.opening_balance_type == 'DEBIT' %}selected{% endif %}>مدين</option><option value="CREDIT" {% if partner.opening_balance_type == 'CREDIT' %}selected{% endif %}>دائن</option></select></label>
+        <label>التاريخ<input type="date" name="opening_balance_date" value="{{ partner.opening_balance_date|date:'Y-m-d' }}" class="form-control"></label>
+        <label style="flex:1; min-width:220px;">السبب (إجباري)<input name="reason" required minlength="3" class="form-control"></label>
+        <button class="btn btn-warning">حفظ التعديل</button>
+    </form>
+</div>
+{% endif %}
 {% endblock %}

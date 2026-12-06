@@ -231,33 +231,26 @@ def partner_edit(request, pk):
     today_date = timezone.localdate().strftime('%Y-%m-%d')
     sectors = CustomerSector.objects.filter(Q(is_active=True) | Q(id=partner.sector_id if partner.sector_id else 0)).order_by('name')
 
-    if request.method == 'POST':
-        opening_balance = request.POST.get('opening_balance', '0').strip()
-        opening_balance_type = request.POST.get('opening_balance_type', 'DEBIT')
-        opening_balance_date_str = request.POST.get('opening_balance_date', '').strip()
-
+    if request.method == 'POST' and request.POST.get('action') == 'adjust_opening':
+        # «تعديل الرصيد الافتتاحي»: partners.change_opening_balance, a reason — reversal + new entry, logged
+        from .models import adjust_partner_opening_balance
+        raw_date = (request.POST.get('opening_balance_date') or '').strip()
         try:
-            op_balance = Decimal(opening_balance) if opening_balance else Decimal('0')
-            if not op_balance.is_finite():
-                raise InvalidOperation
-        except InvalidOperation:
-            op_balance = None
-        if op_balance is None or op_balance < 0:
-            messages.error(request, 'رصيد أول المدة يجب أن يكون رقماً موجباً أو صفراً. استخدم نوع الرصيد (مدين/دائن) لتحديد الاتجاه.')
-            return redirect(request.path)
-        if opening_balance_type not in (Partner.OPENING_DEBIT, Partner.OPENING_CREDIT):
-            messages.error(request, 'نوع رصيد أول المدة غير صالح.')
-            return redirect(request.path)
+            when = datetime.date.fromisoformat(raw_date) if raw_date else None
+            adjust_partner_opening_balance(partner, request.POST.get('opening_balance'),
+                                           request.POST.get('opening_balance_type'), when, request.user,
+                                           request.POST.get('reason'))
+            messages.success(request, 'اتعدّل الرصيد الافتتاحي (قيد عكسي للقديم + قيد جديد) واتسجّل.')
+        except (ValidationError, ValueError, InvalidOperation) as e:
+            messages.error(request, ' '.join(getattr(e, 'messages', None) or ['قيمة غير صالحة.']))
+        return redirect(request.path)
 
-        op_date = None
-        if opening_balance_date_str:
-            try:
-                op_date = datetime.datetime.strptime(opening_balance_date_str, '%Y-%m-%d').date()
-            except ValueError:
-                op_date = timezone.localdate()
-        elif op_balance > 0:
-            op_date = partner.opening_balance_date or timezone.localdate()
-
+    if request.method == 'POST':
+        partner_type = request.POST.get('partner_type')
+        if partner_type not in dict(Partner.PARTNER_TYPE_CHOICES):
+            messages.error(request, 'نوع الشريك غير صالح.')
+            return redirect(request.path)
+        # the opening balance stays as it is here (locked after creation: «تعديل الرصيد الافتتاحي»)
         partner.name = request.POST.get('name')
         partner.phone = (request.POST.get('phone') or '').strip()       # never None: the column is NOT NULL
         partner.mobile = (request.POST.get('mobile') or '').strip()
@@ -269,7 +262,10 @@ def partner_edit(request, pk):
             return redirect(request.path)
         for k, v in identity.items():
             setattr(partner, k, v)
-        partner.partner_type = request.POST.get('partner_type')
+        partner.partner_type = partner_type
+        was_active = partner.is_active
+        partner.is_active = request.POST.get('is_active') == 'on' if 'is_active_shown' in request.POST else was_active
+        partner._confirm_deactivate = bool(request.POST.get('confirm_deactivate'))
         taxes = _tax_fields(request)
         if taxes is None:
             messages.error(request, 'نسبة الضريبة لازم تكون رقم بين 0 و 100.')
@@ -286,14 +282,15 @@ def partner_edit(request, pk):
         else:
             partner.sector = None
 
-        partner.opening_balance = op_balance
-        partner.opening_balance_type = opening_balance_type
-        partner.opening_balance_date = op_date
         try:
+            hidden_money = partner.deactivation_block() if was_active and not partner.is_active else None
             partner.save()                     # one transaction with its accounts and opening entry
         except (ValidationError, ValueError) as e:
             messages.error(request, 'لم يتم حفظ التعديل: ' + ' '.join(getattr(e, 'messages', None) or [str(e)]))
             return redirect(request.path)
+        if hidden_money:                       # stopped on purpose although money is still on him
+            from apps.tenant.core.audit import _write
+            _write('UPDATE', partner, changes={'إيقاف رغم الرصيد': [hidden_money, 'اتوقف بتأكيد']}, user=request.user)
         _assign_rep_from_form(request, partner)
         messages.success(request, 'تم تحديث بيانات الشريك والرصيد الافتتاحي بنجاح!')
         if partner.partner_type == 'SUPPLIER':
@@ -305,6 +302,7 @@ def partner_edit(request, pk):
         'partner': partner,
         'title': 'تعديل الشريك',
         'today_date': today_date,
+        'can_adjust_opening': request.user.has_perm('partners.change_opening_balance'),
         'sectors': sectors,
         **_rep_field_context(request),
     })

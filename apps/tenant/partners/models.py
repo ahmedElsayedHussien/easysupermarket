@@ -147,6 +147,7 @@ class Partner(models.Model):
         verbose_name = 'شريك'
         verbose_name_plural = 'الشركاء'
         ordering = ['name']
+        permissions = [('change_opening_balance', 'تعديل الرصيد الافتتاحي للعميل / المورد بعد إنشائه')]
 
     def __str__(self):
         return f'{self.name} [{self.get_partner_type_display()}]'
@@ -175,8 +176,71 @@ class Partner(models.Model):
             return '«عميل نقدي» مالوش مندوب مسؤول.'
         return None
 
+    def _guard_card(self):
+        """An existing partner: the opening balance (amount / side / date) is locked — only adjust_opening_balance
+        (partners.change_opening_balance, a reason) changes it; the type is one of the choices and is narrowed only
+        while the side it drops has no movement; deactivating with a balance or open invoices needs
+        ``_confirm_deactivate`` (logged by the screen)."""
+        if self.partner_type not in dict(self.PARTNER_TYPE_CHOICES):
+            raise ValidationError('نوع الشريك غير صالح.')
+        if self._state.adding or not self.pk:
+            return
+        old = Partner.objects.filter(pk=self.pk).values(
+            'opening_balance', 'opening_balance_type', 'opening_balance_date', 'partner_type', 'is_active').first()
+        if old is None:
+            return
+        if not getattr(self, '_adjusting_opening', False) and (
+                Decimal(str(old['opening_balance'] or 0)) != Decimal(str(self.opening_balance or 0))
+                or old['opening_balance_type'] != self.opening_balance_type
+                or (old['opening_balance_date'] != self.opening_balance_date and (self.opening_balance or 0) > 0)):
+            raise ValidationError('رصيد أول المدة مقفول بعد الإنشاء — غيّره من «تعديل الرصيد الافتتاحي» '
+                                  '(بصلاحية، وبسبب، وبيتسجل).')
+        if old['partner_type'] != self.partner_type:
+            dropped = []
+            if old['partner_type'] in (self.CUSTOMER, self.BOTH) and not self.is_customer:
+                dropped.append(('العميل', self.receivable_account_id))
+            if old['partner_type'] in (self.SUPPLIER, self.BOTH) and not self.is_supplier:
+                dropped.append(('المورد', self.payable_account_id))
+            from apps.tenant.accounting.models import JournalItem
+            for label, acc_id in dropped:
+                if acc_id and JournalItem.objects.filter(account_id=acc_id).exists():
+                    from django.db.models import Sum
+                    agg = JournalItem.objects.filter(account_id=acc_id, entry__status='POSTED').aggregate(
+                        d=Sum('debit'), c=Sum('credit'))
+                    net = (agg['d'] or Decimal('0')) - (agg['c'] or Decimal('0'))
+                    raise ValidationError(f'مينفعش تشيل «{label}» من نوع الشريك: حسابه عليه حركات '
+                                          f'(الرصيد {net:,.2f}). وسّع النوع بس، أو صفّي الحساب الأول.')
+        if old['is_active'] and not self.is_active and not getattr(self, '_confirm_deactivate', False):
+            reason = self.deactivation_block()
+            if reason:
+                raise ValidationError(f'{reason} — لو عايز توقفه برضه أكّد «أوقفه رغم الرصيد».')
+
+    def deactivation_block(self):
+        """Why stopping this partner hides money (a balance ≠ 0 or open invoices), or None."""
+        from .balances import ledger_balance_map
+        customer, supplier = ledger_balance_map([self])[self.pk]
+        parts = []
+        if customer:
+            parts.append(f'رصيد العميل {customer:,.2f}')
+        if supplier:
+            parts.append(f'رصيد المورد {supplier:,.2f}')
+        open_count = self.invoices.filter(status='POSTED', payment_type__in=['CREDIT', 'SPLIT'],
+                                          invoice_type__in=['SALE', 'PURCHASE']).count() if not parts else 0
+        if parts:
+            return 'الشريك عليه ' + ' و'.join(parts)
+        if open_count:
+            from apps.tenant.accounting.allocation_services import open_invoices
+            rows = []
+            for kind in ('SALE', 'PURCHASE'):
+                rows += [r for r in (open_invoices([self], kind).get(self.pk) or {}).get('rows') or []
+                         if r['outstanding'] > 0]
+            if rows:
+                return f'الشريك ليه {len(rows)} فاتورة مفتوحة'
+        return None
+
     def save(self, *args, **kwargs):
         created = self._state.adding
+        self._guard_card()
         if self.sales_rep_id and self.rep_assignment_error():
             raise ValidationError(self.rep_assignment_error())
         if not created and not self.is_rep_shortage and \
@@ -577,3 +641,31 @@ def _protect_rep_shortage_partner(sender, instance, **kwargs):
 
 models.signals.pre_delete.connect(_protect_rep_shortage_partner, sender=Partner,
                                   dispatch_uid='protect_rep_shortage_partner')
+
+
+def adjust_partner_opening_balance(partner, amount, side, date, user, reason):
+    """«تعديل الرصيد الافتتاحي» of a customer / supplier (partners.change_opening_balance, the manager): the old opening
+    entry is reversed and a new one booked (sync_opening_journal_entry), a reason required, logged."""
+    from django.core.exceptions import ValidationError
+    from apps.tenant.core.audit import _write
+    if user is None or not user.has_perm('partners.change_opening_balance'):
+        raise ValidationError('تعديل الرصيد الافتتاحي محتاج صلاحية «تعديل الرصيد الافتتاحي للشركاء».')
+    reason = (reason or '').strip()
+    if len(reason) < 3:
+        raise ValidationError('اكتب سبب تعديل الرصيد الافتتاحي.')
+    amount = Decimal(str(amount if amount not in (None, '') else 0))
+    if amount < 0 or not amount.is_finite():
+        raise ValidationError('الرصيد الافتتاحي رقم موجب أو صفر — النوع (مدين / دائن) بيحدد الاتجاه.')
+    if side not in (Partner.OPENING_DEBIT, Partner.OPENING_CREDIT):
+        raise ValidationError('نوع رصيد أول المدة غير صالح.')
+    with transaction.atomic():
+        p = Partner.objects.select_for_update(of=('self',)).get(pk=partner.pk)
+        before = f'{p.opening_balance or 0:,.2f} {p.get_opening_balance_type_display()} ({p.opening_balance_date or "—"})'
+        p.opening_balance, p.opening_balance_type = amount, side
+        p.opening_balance_date = date or p.opening_balance_date or timezone.localdate()
+        p._adjusting_opening = True
+        p.save()
+        _write('UPDATE', p, changes={'الرصيد الافتتاحي': [
+            before, f'{amount:,.2f} {p.get_opening_balance_type_display()} ({p.opening_balance_date}) — السبب: {reason}']},
+            user=user)
+        return p

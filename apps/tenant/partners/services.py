@@ -17,6 +17,36 @@ def _url(name, **kw):
         return None
 
 
+def _as_date(v):
+    if v in (None, ''):
+        return None
+    if isinstance(v, datetime.date):
+        return v
+    try:
+        return datetime.date.fromisoformat(str(v)[:10])
+    except ValueError:
+        return None
+
+
+def statement_hidden_entries(entries, start, end):
+    """Entry ids a statement of (start, end] leaves out: a cancelled document and its reversal, only when the
+    cancellation is dated inside what the statement shows (both by ``end``) and they are not split by ``start`` —
+    both before it (they cancel out in the opening) or both inside the period. A cancellation after the end leaves
+    the document in force on the statement; a document before the start cancelled inside the period stays in the
+    opening and its cancellation shows as a line. The statement's balance is always the ledger's as of its end."""
+    hidden = set()
+    for e in entries:
+        if not e.reversal_of_id or e.reversal_of is None:
+            continue
+        orig, rev = e.reversal_of, e
+        if end and rev.date > end:
+            continue
+        if start and orig.date < start <= rev.date:
+            continue
+        hidden.update({orig.pk, rev.pk})
+    return hidden
+
+
 def _partner_items(account_ids):
     """POSTED journal items on the partner's own accounts. An entry and its reversal (a cancelled
     document) net to zero and are both left out — the statement shows what is in force."""
@@ -61,10 +91,20 @@ def get_partner_full_statement(partner, start_date=None, end_date=None):
     from apps.tenant.partners.models import Payment
 
     account_ids = [a for a in _accounts(partner) if a]
-    rows = list(_partner_items(account_ids).order_by().values('entry_id').annotate(d=Sum('debit'), c=Sum('credit')))
-    entry_ids = [r['entry_id'] for r in rows]
+    start, end = _as_date(start_date), _as_date(end_date)
     from apps.tenant.accounting.models import JournalEntry
-    entries = {e.pk: e for e in JournalEntry.objects.filter(pk__in=entry_ids).select_related('content_type')}
+    # every posted item on his accounts up to the statement's end — a cancelled document is hidden together with its
+    # reversal only when the cancellation is inside what the statement shows (statement_hidden_entries)
+    items = JournalItem.objects.filter(account_id__in=account_ids, entry__status='POSTED')
+    if end:
+        items = items.filter(entry__date__lte=end)
+    rows = list(items.order_by().values('entry_id').annotate(d=Sum('debit'), c=Sum('credit')))
+    entry_ids = [r['entry_id'] for r in rows]
+    entries = {e.pk: e for e in JournalEntry.objects.filter(pk__in=entry_ids).select_related('content_type',
+                                                                                             'reversal_of')}
+    hidden = statement_hidden_entries(entries.values(), start, end)
+    rows = [r for r in rows if r['entry_id'] not in hidden]
+    entry_ids = [r['entry_id'] for r in rows]
 
     by_model = {}
     for e in entries.values():
@@ -104,7 +144,13 @@ def get_partner_full_statement(partner, start_date=None, end_date=None):
              'has_lines': False, 'entry_id': e.pk}
         model = e.content_type.model if e.content_type_id else None
         inv = invoices.get(e.object_id) if model == 'invoice' else None
-        if inv is not None and inv.invoice_type in _INVOICE_LABELS:
+        if e.reversal_of_id:
+            # a cancellation inside the statement of a document from before it (the document is in the opening)
+            what = (f'{_INVOICE_LABELS[inv.invoice_type][1]} {inv.invoice_number}'
+                    if inv is not None and inv.invoice_type in _INVOICE_LABELS else e.reversal_of.reference)
+            t.update(doc_type=f'إلغاء {what}', badge_type='journal', reference=e.reference,
+                     url=_url('accounting:journal_detail', pk=e.pk), description=e.description)
+        elif inv is not None and inv.invoice_type in _INVOICE_LABELS:
             doc_side, doc_label, badge, pay_label, pay_desc = _INVOICE_LABELS[inv.invoice_type]
             url = _url('invoicing:invoice_detail', invoice_id=inv.pk)
             if side == doc_side and inv.pk not in seen_invoice_doc:
@@ -167,17 +213,6 @@ def get_partner_full_statement(partner, start_date=None, end_date=None):
         return (x['date'], dt or datetime.datetime.min, x['entry_id'])
 
     raw.sort(key=_sort_key)
-
-    def _as_date(v):
-        if v in (None, ''):
-            return None
-        if isinstance(v, datetime.date):
-            return v
-        try:
-            return datetime.date.fromisoformat(str(v)[:10])
-        except ValueError:
-            return None
-    start, end = _as_date(start_date), _as_date(end_date)
 
     opening_balance = ZERO
     period, period_debit, period_credit = [], ZERO, ZERO

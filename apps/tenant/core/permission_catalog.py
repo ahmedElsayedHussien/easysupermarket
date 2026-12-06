@@ -142,6 +142,7 @@ SECTIONS = [
         ('accounting.delete_expense', 'حذف مصروف'),
         ('accounting.view_journalentry', 'عرض القيود اليومية ولوحة المحاسبة'),
         ('accounting.add_journalentry', 'إنشاء قيد يدوي'),
+        ('partners.change_opening_balance', 'تعديل الرصيد الافتتاحي للعميل / المورد بعد إنشائه (بسبب، وبيتسجل)'),
         ('accounting.revert_fixedasset', 'تصليح الأصول: إلغاء آخر إهلاك وإلغاء الاستبعاد (بقيد، وبيتسجل)'),
         ('accounting.revert_loaninstallment', 'إلغاء سداد آخر قسط قرض (بقيد عكسي، وبيتسجل)'),
         ('accounting.revert_cheque', 'تصليح الشيك: تراجع عن آخر مرحلة، إلغاء شيك قبض، تحصيل قبل الاستحقاق (بيتسجل)'),
