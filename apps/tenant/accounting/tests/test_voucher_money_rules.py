@@ -185,6 +185,23 @@ class OpeningBalanceTests(TestCase):
         login(Client(), self.w.admin).post(url, {'opening_balance': '50'})
         self.assertEqual(balance_of(BankAccount.objects.get(pk=bank.pk)), D('50'))
 
+    def test_the_branch_moves_with_only_an_opening_balance_not_after_a_voucher(self):
+        box = make_treasury(self.w.branch, 'خزنة فرعها غلط', opening_balance=D('200'))
+        right = make_branch()
+        fixed = Treasury.objects.get(pk=box.pk)
+        fixed.branch = right
+        fixed.save()                                                              # only the opening entry: fine
+        self.assertEqual(Treasury.objects.get(pk=box.pk).branch_id, right.pk)
+        typed = Treasury.objects.get(pk=box.pk)
+        typed.treasury_type = Treasury.BANK
+        with self.assertRaisesMessage(ValidationError, 'نوع الخزنة مقفول'):    # the type: any movement
+            typed.save()
+        voucher(self.w, Voucher.RECEIPT, 10, treasury=box, branch=right).confirm_voucher()
+        moved = Treasury.objects.get(pk=box.pk)
+        moved.branch = self.w.branch
+        with self.assertRaisesMessage(ValidationError, 'غير الرصيد الافتتاحي'):
+            moved.save()
+
     def test_type_and_branch_locked_once_the_account_moved(self):
         box = make_treasury(self.w.branch, 'خزنة عليها حركة')
         fresh = Treasury.objects.get(pk=box.pk)

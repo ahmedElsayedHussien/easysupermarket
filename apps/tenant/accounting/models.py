@@ -912,9 +912,26 @@ def guard_money_box_edit(instance, structural=()):
         raise ValidationError('رصيد أول المدة وتاريخه مقفولين بعد الإنشاء — غيّرهم من «تعديل الرصيد الافتتاحي» '
                               '(قيد عكسي + قيد جديد، للأدمن).')
     changed = [f for f in structural if old[f] != getattr(instance, f)]
-    if changed and instance.account_id and JournalItem.objects.filter(account_id=instance.account_id).exists():
-        labels = {'treasury_type': 'نوع الخزنة', 'branch_id': 'الفرع'}
-        raise ValidationError(f'{" و".join(labels.get(f, f) for f in changed)} مقفول: حسابها عليه حركات.')
+    if not changed or not instance.account_id:
+        return
+    labels = {'treasury_type': 'نوع الخزنة', 'branch_id': 'الفرع'}
+    # the type moves the account (cash ↔ banks): locked by ANY movement; the branch only changes who sees the box:
+    # locked by movements OTHER than its opening balance (a box made with the wrong branch can still be fixed)
+    if 'treasury_type' in changed and JournalItem.objects.filter(account_id=instance.account_id).exists():
+        raise ValidationError(f'{labels["treasury_type"]} مقفول: حسابها عليه حركات.')
+    if 'branch_id' in changed and money_box_moved_beyond_opening(instance):
+        raise ValidationError(f'{labels["branch_id"]} مقفول: حسابها عليه حركات غير الرصيد الافتتاحي.')
+
+
+def money_box_moved_beyond_opening(instance):
+    """The box's ledger account has items other than its opening-balance entries (OPENING-…, their adjustments and
+    the reversals of those)."""
+    if not instance.account_id:
+        return False
+    prefix = OPENING_REFERENCE_PREFIXES[type(instance).__name__]
+    return (JournalItem.objects.filter(account_id=instance.account_id)
+            .exclude(entry__reference__startswith=prefix)
+            .exclude(entry__reversal_of__reference__startswith=prefix).exists())
 
 
 def adjust_opening_balance(instance, amount, date=None, user=None):

@@ -299,12 +299,14 @@ class TreasuryForm(OpeningBalanceDateMixin, BaseGlassForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        from .models import JournalItem
+        from .models import JournalItem, money_box_moved_beyond_opening
         inst = self.instance
         if inst.pk and inst.account_id and JournalItem.objects.filter(account_id=inst.account_id).exists():
-            for name in ('treasury_type', 'branch'):
-                self.fields[name].disabled = True
-                self.fields[name].help_text = 'مقفول: حساب الخزنة عليه حركات.'
+            self.fields['treasury_type'].disabled = True
+            self.fields['treasury_type'].help_text = 'مقفول: حساب الخزنة عليه حركات.'
+        if inst.pk and money_box_moved_beyond_opening(inst):
+            self.fields['branch'].disabled = True
+            self.fields['branch'].help_text = 'مقفول: حساب الخزنة عليه حركات غير الرصيد الافتتاحي.'
 
 class BankAccountForm(OpeningBalanceDateMixin, BaseGlassForm):
     class Meta:
