@@ -1086,8 +1086,9 @@ class Expense(models.Model):
             return
         super().save(*args, **kwargs)
 
-    def confirm_expense(self):
-        """Generates the accounting journal entry and marks as POSTED."""
+    def confirm_expense(self, user=None):
+        """Generates the accounting journal entry and marks as POSTED. ``user``: who posts it (else its creator) —
+        never from the drawer of another cashier's open shift."""
         from django.db import transaction
         
         with transaction.atomic():
@@ -1099,6 +1100,8 @@ class Expense(models.Model):
                 raise ValidationError("لا يمكن ترحيل إلا مسودة المصروف.")
             if (self.amount or Decimal('0')) <= 0 or (self.total_amount or Decimal('0')) <= 0:
                 raise ValidationError("لا يمكن ترحيل مصروف بمبلغ صفر أو سالب.")
+            from apps.tenant.invoicing.shift_services import guard_other_shift_drawer
+            guard_other_shift_drawer(account=self.payment_account_id, user=user or self.created_by)
 
             from apps.tenant.services.journal_service import _get_system_account, delete_orphan_entries, unique_reference
 
@@ -2877,6 +2880,13 @@ class Cheque(models.Model):
             self.log_action("استلام الشيك وإيداعه بالحساب الوسيط (تحت التحصيل)", old_status, self.status, user=user)
 
     def action_confirm_collection(self, destination=None, clearance_date=None, bank_fee=Decimal('0.00'), user=None):
+        if isinstance(destination, Treasury) or (destination is None and self.treasury_id and not self.collecting_bank_id):
+            from apps.tenant.invoicing.shift_services import guard_other_shift_drawer
+            guard_other_shift_drawer(treasury=destination if isinstance(destination, Treasury) else self.treasury,
+                                     user=user)
+        return self._confirm_collection(destination, clearance_date, bank_fee, user)
+
+    def _confirm_collection(self, destination=None, clearance_date=None, bank_fee=Decimal('0.00'), user=None):
         """
         2. التحصيل الفعلي لشيك القبض (في البنك أو الخزينة) وإقفال الحساب الوسيط:
         من حـ/ البنك أو الخزينة (بالمبلغ الصافي)

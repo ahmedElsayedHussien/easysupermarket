@@ -297,6 +297,21 @@ def open_session_on_treasury(treasury, exclude_user=None):
     return qs.select_related('user').first()
 
 
+def guard_other_shift_drawer(treasury=None, account=None, user=None):
+    """Money in / out of a drawer whose shift is open for ANOTHER cashier is refused (his count would be off);
+    the shift's own cashier may (the ledger-based expected cash counts it). ``account``: a ledger account (the
+    treasury it belongs to, if any)."""
+    from apps.tenant.accounting.models import Treasury
+    if treasury is None and account is not None:
+        treasury = Treasury.objects.filter(account_id=getattr(account, 'pk', account)).first()
+    if treasury is None:
+        return
+    busy = open_session_on_treasury(treasury, exclude_user=user if getattr(user, 'pk', None) else None)
+    if busy is not None:
+        raise ValidationError(f'الخزنة «{treasury}» عليها وردية مفتوحة للكاشير {_cashier_name(busy)} — '
+                              f'اصرف من خزنة تانية أو بعد ما يقفل ورديته.')
+
+
 def _post(reference, description, lines, user, session):
     """A posted entry dated today, linked to ``session`` (any document) — see accounting.posting."""
     from apps.tenant.accounting.posting import post_entry

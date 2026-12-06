@@ -920,7 +920,7 @@ class ExpenseCreateView(CustomPermissionRequiredMixin, CreateView):
                 return redirect('accounting:expense_detail', pk=self.object.pk)
             try:
                 _check_treasury_branch(self.request.user, accounts=[self.object.payment_account])
-                self.object.confirm_expense()
+                self.object.confirm_expense(user=self.request.user)
                 messages.success(self.request, 'تم حفظ واعتماد المصروف وترحيل القيد المحاسبي بنجاح.')
             except Exception as e:
                 self.object.refresh_from_db()
@@ -937,7 +937,7 @@ class ExpenseConfirmView(CustomPermissionRequiredMixin, View):
         if expense.status == Expense.DRAFT:
             try:
                 _check_treasury_branch(request.user, accounts=[expense.payment_account])
-                expense.confirm_expense()
+                expense.confirm_expense(user=request.user)
                 messages.success(request, 'تم اعتماد المصروف وتوليد القيد المحاسبي بنجاح.')
             except Exception as e:
                 messages.error(request, f'خطأ أثناء اعتماد المصروف: {_error_text(e)}')
@@ -3238,6 +3238,8 @@ class LoanInstallmentPayView(CustomPermissionRequiredMixin, View):
                 dest_name = f"بنك {bank_acc.name}"
                 installment.paid_bank = bank_acc
             elif dest == 'TREASURY' and treasury:
+                from apps.tenant.invoicing.shift_services import guard_other_shift_drawer
+                guard_other_shift_drawer(treasury=treasury, user=request.user)
                 payment_account = treasury.ensure_account()
                 dest_name = f"خزينة {treasury.name}"
                 installment.paid_treasury = treasury

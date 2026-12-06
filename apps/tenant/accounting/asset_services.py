@@ -258,6 +258,8 @@ def book_asset_acquisition(asset, source, treasury=None, bank_account=None, supp
     if source == 'TREASURY':
         if treasury is None:
             raise ValidationError('حدد الخزنة اللي اتدفع منها تمن الأصل.')
+        from apps.tenant.invoicing.shift_services import guard_other_shift_drawer
+        guard_other_shift_drawer(treasury=treasury, user=user)
         credit_acc, how = treasury.ensure_account(), f'سداد نقدي من {treasury.name}'
     elif source == 'BANK':
         if bank_account is None:
