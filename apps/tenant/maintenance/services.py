@@ -10,17 +10,60 @@ Posts a compound journal entry on delivery:
   Cr. Inventory (المخزون)                  ← parts_cost_total
 """
 from decimal import Decimal
+
+from django.core.exceptions import ValidationError
 from apps.tenant.services.journal_service import _get_system_account
 from apps.tenant.accounting.models import JournalEntry, JournalItem
 
 
 def _get_customer_account(customer):
-    if customer:
-        if getattr(customer, 'receivable_account', None):
-            return customer.receivable_account
-        if getattr(customer, 'account', None):
-            return customer.account
-    return _get_system_account('1210')  # الذمم المدينة العامة
+    """The customer's OWN account for a credit part — never a general receivable (refused instead)."""
+    acc = (getattr(customer, 'receivable_account', None) or getattr(customer, 'account', None)) if customer else None
+    if acc is None or acc.code in ('1130', '1210') or acc.children.exists():
+        raise ValidationError(f'العميل «{getattr(customer, "name", "—")}» مالوش حساب خاص بيه — الآجل محتاج حساب العميل.')
+    return acc
+
+
+def _money_box_account(box, label):
+    """The ledger account of the treasury / bank / wallet that receives the money — chosen, with an account, or
+    refused (never the customer's account as a stand-in)."""
+    if box is None:
+        raise ValidationError(f'حدد {label}.')
+    acc = box.ensure_account()
+    if acc is None:
+        raise ValidationError(f'{label} «{box}» مش مربوطة بحساب في الشجرة.')
+    return acc
+
+
+def check_ticket_credit(ticket, user):
+    """A credit / split delivery: never to the walk-in cash customer, within his credit limit and not while he is
+    overdue past the setting — the same rules and overrides as an office sale (invoicing.override_overdue_block,
+    logged on the ticket)."""
+    from apps.tenant.invoicing.credit_control import check_credit_limit, worst_overdue
+    from apps.tenant.invoicing.views import _is_generic_cash_customer
+    credit = ticket.remaining_amount if ticket.payment_method == ticket.PAYMENT_SPLIT else (
+        ticket.total_revenue if ticket.payment_method == ticket.PAYMENT_CREDIT else Decimal('0'))
+    credit = Decimal(str(credit or 0))
+    if credit <= 0:
+        return
+    if _is_generic_cash_customer(ticket.customer):
+        raise ValidationError('الآجل لازم يكون لعميل مسجّل — مش «عميل نقدي».')
+    check_credit_limit(ticket.customer, credit, user=user, invoice=ticket)
+    from apps.tenant.core.models import SystemSetting
+    block_days = int(getattr(SystemSetting.get_settings(), 'credit_overdue_block_days', 0) or 0)
+    if block_days <= 0:
+        return
+    worst = worst_overdue(ticket.customer, block_days)
+    if worst is None:
+        return
+    days, late, outstanding = worst
+    detail = f'أقدم فاتورة متأخرة {late.invoice_number} — الباقي عليها {outstanding:,.2f}'
+    if user is not None and user.has_perm('invoicing.override_overdue_block'):
+        from apps.tenant.core.audit import _write
+        _write('UPDATE', ticket, changes={'تجاوز منع الآجل (عميل متأخر)': [f'متأخر {days} يوم — {detail}',
+                                                                          f'آجل صيانة {credit:,.2f}']}, user=user)
+        return
+    raise ValidationError(f'العميل عنده فواتير متأخرة بـ {days} يوم — حصّل الأول. {detail}.')
 
 
 def post_maintenance_journal(ticket, user) -> JournalEntry:
@@ -36,113 +79,69 @@ def post_maintenance_journal(ticket, user) -> JournalEntry:
     if total == Decimal('0') and parts_c == Decimal('0'):
         return None  # Nothing to record (free warranty ticket)
 
-    # Fetch accounts (codes defined in setup_chart_of_accounts)
     acc_revenue_m  = _get_system_account('4300')   # إيرادات الصيانة والمصنعيات
     acc_revenue_s  = _get_system_account('4100')   # المبيعات (قطع الغيار)
     acc_cogs_m     = _get_system_account('5105')   # تكلفة قطع الغيار المستهلكة
-    acc_inventory  = _get_system_account('1140')   # المخزون
-
-    je = None   # lines are collected below and posted at the end (accounting.posting)
 
     lines = []
-
-    # --- DEBIT SIDE (الجانب المدين) ---
     pm = ticket.payment_method
-    customer_acc = _get_customer_account(ticket.customer)
-
+    paid = Decimal('0')
     if pm == ticket.PAYMENT_CASH:
-        paid_acc = ticket.treasury.account if (ticket.treasury and ticket.treasury.account) else customer_acc
-        if total > 0:
-            lines.append(JournalItem(
-                account=paid_acc, debit=total, credit=Decimal('0'),
-                description=f'تحصيل نقدي صيانة #{ticket.id}'
-            ))
+        paid, box_acc = total, (_money_box_account(ticket.treasury, 'الخزنة') if total > 0 else None)
     elif pm == ticket.PAYMENT_BANK_TRANSFER:
-        paid_acc = ticket.bank_account.account if (ticket.bank_account and ticket.bank_account.account) else customer_acc
-        if total > 0:
-            lines.append(JournalItem(
-                account=paid_acc, debit=total, credit=Decimal('0'),
-                description=f'تحصيل بنكي/انستا باي صيانة #{ticket.id}'
-            ))
+        paid, box_acc = total, (_money_box_account(ticket.bank_account, 'الحساب البنكي') if total > 0 else None)
     elif pm == ticket.PAYMENT_EWALLET:
-        paid_acc = ticket.ewallet.account if (ticket.ewallet and ticket.ewallet.account) else customer_acc
-        if total > 0:
-            lines.append(JournalItem(
-                account=paid_acc, debit=total, credit=Decimal('0'),
-                description=f'تحصيل محفظة إلكترونية صيانة #{ticket.id}'
-            ))
+        paid, box_acc = total, (_money_box_account(ticket.ewallet, 'المحفظة') if total > 0 else None)
     elif pm == ticket.PAYMENT_CREDIT:
-        if total > 0:
-            lines.append(JournalItem(
-                account=customer_acc, debit=total, credit=Decimal('0'),
-                description=f'إثبات مستحق آجل صيانة #{ticket.id} على العميل {ticket.customer.name}'
-            ))
+        box_acc = None
     elif pm == ticket.PAYMENT_SPLIT:
         paid = ticket.paid_amount or Decimal('0')
-        rem = ticket.remaining_amount or Decimal('0')
-
-        fin_acc = None
-        if ticket.treasury and ticket.treasury.account:
-            fin_acc = ticket.treasury.account
-        elif ticket.bank_account and ticket.bank_account.account:
-            fin_acc = ticket.bank_account.account
-        elif ticket.ewallet and ticket.ewallet.account:
-            fin_acc = ticket.ewallet.account
-        else:
-            fin_acc = customer_acc
-
-        if paid > 0:
-            lines.append(JournalItem(
-                account=fin_acc, debit=paid, credit=Decimal('0'),
-                description=f'تحصيل فوري سداد جزئي صيانة #{ticket.id}'
-            ))
-        if rem > 0:
-            lines.append(JournalItem(
-                account=customer_acc, debit=rem, credit=Decimal('0'),
-                description=f'متبقي آجل صيانة #{ticket.id} على العميل {ticket.customer.name}'
-            ))
+        box = ticket.treasury or ticket.bank_account or ticket.ewallet
+        box_acc = _money_box_account(box, 'الخزنة / البنك / المحفظة للدفعة الفورية') if paid > 0 else None
     else:
-        paid_acc = ticket.treasury.account if (ticket.treasury and ticket.treasury.account) else customer_acc
-        if total > 0:
-            lines.append(JournalItem(
-                account=paid_acc, debit=total, credit=Decimal('0'),
-                description=f'تحصيل صيانة #{ticket.id}'
-            ))
+        raise ValidationError('طريقة الدفع غير صالحة.')
+    credit = total - paid if pm in (ticket.PAYMENT_CREDIT, ticket.PAYMENT_SPLIT) else Decimal('0')
+    if pm == ticket.PAYMENT_SPLIT:
+        credit = ticket.remaining_amount or Decimal('0')
+    if box_acc is not None and paid > 0:
+        lines.append((box_acc, paid, Decimal('0'), f'تحصيل صيانة #{ticket.id}'))
+    if credit > 0:
+        lines.append((_get_customer_account(ticket.customer), credit, Decimal('0'),
+                      f'آجل صيانة #{ticket.id} على العميل {ticket.customer.name}'))
 
-    # Debit for consumed inventory cost (COGS)
+    # the parts' cost: from «صيانة تحت التنفيذ» for parts booked there, from inventory for older ones
+    wip_cost = sum((Decimal(str(p.actual_cost or 0)) for p in ticket.parts.all() if p.wip_entry_id), Decimal('0'))
+    stock_cost = parts_c - wip_cost
     if parts_c > 0:
-        lines.append(JournalItem(
-            account=acc_cogs_m,
-            debit=parts_c,
-            credit=Decimal('0'),
-            description='تكلفة قطع الغيار المستهلكة'
-        ))
-
-    # --- CREDIT SIDE (الجانب الدائن) ---
+        lines.append((acc_cogs_m, parts_c, Decimal('0'), 'تكلفة قطع الغيار المستهلكة'))
     if labor > 0:
-        lines.append(JournalItem(
-            account=acc_revenue_m,
-            debit=Decimal('0'),
-            credit=labor,
-            description='إيرادات المصنعية'
-        ))
+        lines.append((acc_revenue_m, Decimal('0'), labor, 'إيرادات المصنعية'))
     if parts_s > 0:
-        lines.append(JournalItem(
-            account=acc_revenue_s,
-            debit=Decimal('0'),
-            credit=parts_s,
-            description='إيرادات بيع قطع الغيار'
-        ))
-    if parts_c > 0:
-        lines.append(JournalItem(
-            account=acc_inventory,
-            debit=Decimal('0'),
-            credit=parts_c,
-            description='خصم تكلفة قطع الغيار من المخزون'
-        ))
+        lines.append((acc_revenue_s, Decimal('0'), parts_s, 'إيرادات بيع قطع الغيار'))
+    if wip_cost > 0:
+        lines.append((_get_system_account('1146'), Decimal('0'), wip_cost, 'قطع الغيار من «تحت التنفيذ»'))
+    if stock_cost > 0:
+        lines.append((_get_system_account('1140'), Decimal('0'), stock_cost, 'خصم تكلفة قطع الغيار من المخزون'))
 
     from apps.tenant.accounting.posting import post_entry
     return post_entry(
         date=ticket.delivered_at.date(), reference=f'صيانة-#{ticket.id}',
         description=f'تسليم تذكرة صيانة #{ticket.id} — {ticket.device_model} ({ticket.get_payment_method_display()})',
-        lines=[(i.account, i.debit, i.credit, i.description) for i in lines], user=user, source=ticket)
+        lines=lines, user=user, source=ticket)
+
+
+def wip_report():
+    """«صيانة تحت التنفيذ»: the account's balance against the cost of the parts on open tickets."""
+    from django.db.models import Sum
+    from apps.tenant.accounting.models import JournalItem
+    from .models import MaintenanceTicket, TicketPart
+    acc = _get_system_account('1146')
+    agg = JournalItem.objects.filter(account=acc, entry__status='POSTED').aggregate(d=Sum('debit'), c=Sum('credit'))
+    ledger = (agg['d'] or Decimal('0')) - (agg['c'] or Decimal('0'))
+    open_parts = TicketPart.objects.exclude(ticket__status__in=MaintenanceTicket.CLOSED_STATUSES) \
+        .exclude(ticket__status=MaintenanceTicket.STATUS_DONE, ticket__journal_entry__isnull=False)
+    booked = open_parts.filter(wip_entry__isnull=False).aggregate(s=Sum('actual_cost'))['s'] or Decimal('0')
+    unbooked = open_parts.filter(wip_entry__isnull=True, actual_cost__gt=0)
+    return {'ledger': ledger, 'parts_cost': booked, 'diff': booked - ledger, 'unbooked': unbooked.count(),
+            'tickets': (open_parts.values('ticket_id', 'ticket__device_model', 'ticket__customer__name')
+                        .annotate(cost=Sum('actual_cost')).order_by('ticket_id'))}

@@ -161,6 +161,7 @@ class MaintenanceTicket(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
+        permissions = [('revert_ticket', 'إلغاء تسليم تذكرة صيانة')]
         verbose_name = _('تذكرة صيانة')
         verbose_name_plural = _('تذاكر الصيانة')
         ordering = ['-created_at']
@@ -256,9 +257,44 @@ class MaintenanceTicket(models.Model):
                 self.paid_amount = total
                 self.remaining_amount = Decimal('0')
 
+            from apps.tenant.maintenance.services import check_ticket_credit
+            check_ticket_credit(self, user)
             je = post_maintenance_journal(self, user)
             self.journal_entry = je
             self.save()
+
+    def revert_delivery(self, user, reason):
+        """«إلغاء التسليم» (maintenance.revert_ticket, the manager): the delivery entry is reversed and the ticket is
+        «جاهز للتسليم» again with its parts — they stay fitted (no stock back: their cost returns to «تحت التنفيذ»);
+        the commission computed on its period is dropped. A reason is required; logged."""
+        from django.core.exceptions import ValidationError
+        from apps.tenant.services.journal_service import reverse_journal_entry
+        if user is None or not user.has_perm('maintenance.revert_ticket'):
+            raise ValidationError('إلغاء التسليم محتاج صلاحية «إلغاء تسليم تذكرة صيانة».')
+        reason = (reason or '').strip()
+        if len(reason) < 3:
+            raise ValidationError('اكتب سبب إلغاء التسليم.')
+        with transaction.atomic():
+            locked = type(self).objects.select_for_update(of=('self',)).get(pk=self.pk)
+            if locked.status != self.STATUS_DELIVERED:
+                raise ValidationError('التذكرة مش متسلّمة.')
+            rev = None
+            if locked.journal_entry_id:
+                rev = reverse_journal_entry(locked.journal_entry, reason=f'إلغاء تسليم صيانة #{self.pk}: {reason}',
+                                            user=user)
+            delivered_day = locked.delivered_at.date() if locked.delivered_at else None
+            type(self).objects.filter(pk=self.pk).update(
+                status=self.STATUS_DONE, delivered_at=None, delivered_by=None, journal_entry=None,
+                paid_amount=Decimal('0'), remaining_amount=Decimal('0'), pos_session=None, updated_at=timezone.now())
+            if locked.technician_id and delivered_day:
+                from apps.tenant.maintenance.commission_models import CommissionRecord
+                CommissionRecord.objects.filter(user_id=locked.technician_id, period_start__lte=delivered_day,
+                                                period_end__gte=delivered_day).delete()
+            from apps.tenant.core.audit import _write
+            _write('UPDATE', locked, changes={'إلغاء التسليم': [
+                f'اتسلّمت {delivered_day or "—"}', f'رجعت جاهزة للتسليم (قيد عكسي {rev.reference if rev else "—"}) — '
+                                                   f'السبب: {reason}']}, user=user)
+            self.refresh_from_db()
 
 
 # ---------------------------------------------------------------------------
@@ -302,6 +338,9 @@ class TicketPart(models.Model):
     )
     # Flag to ensure stock is only deducted once
     stock_deducted = models.BooleanField(default=False, verbose_name=_('تم خصم المخزون'))
+    # the part's cost out of stock into «صيانة تحت التنفيذ» while its ticket is open (Dr WIP / Cr inventory)
+    wip_entry = models.ForeignKey('accounting.JournalEntry', on_delete=models.SET_NULL, null=True, blank=True,
+                                  related_name='+', verbose_name=_('قيد تحت التنفيذ'))
 
     added_at = models.DateTimeField(auto_now_add=True)
 
@@ -322,9 +361,29 @@ class TicketPart(models.Model):
         with transaction.atomic():
             if self._ticket_status() in MaintenanceTicket.CLOSED_STATUSES:
                 raise ValueError(self.CLOSED_MSG)
-            if not self.pk and not self.stock_deducted:
+            first = not self.pk and not self.stock_deducted
+            if first:
                 self._deduct_stock()
             super().save(*args, **kwargs)
+            if first:
+                self.book_wip()
+
+    def book_wip(self, user=None):
+        """Dr «صيانة تحت التنفيذ» / Cr inventory at the part's FIFO cost, the day it is added: the stock and its
+        ledger leave together, so an open ticket never makes the inventory differ from 1140. Once."""
+        from apps.tenant.accounting.posting import post_entry
+        from apps.tenant.services.journal_service import _get_system_account
+        cost = Decimal(str(self.actual_cost or 0))
+        if self.wip_entry_id or cost <= 0 or not self.pk:
+            return None
+        desc = f'قطعة {self.product.name} على تذكرة صيانة #{self.ticket_id} (تحت التنفيذ)'
+        entry = post_entry(date=timezone.localdate(), reference=f'MNT-WIP-{self.ticket_id}-{self.pk}',
+                           description=desc, lines=[(_get_system_account('1146'), cost, Decimal('0'), desc),
+                                                    (_get_system_account('1140'), Decimal('0'), cost, desc)],
+                           user=user, source=self.ticket)
+        TicketPart.objects.filter(pk=self.pk).update(wip_entry=entry)
+        self.wip_entry = entry
+        return entry
 
     def delete(self, *args, **kwargs):
         """Removing a part of an open ticket puts its stock back (same cost / the same serial)."""
@@ -333,6 +392,9 @@ class TicketPart(models.Model):
                 raise ValueError(self.CLOSED_MSG)
             if self.stock_deducted:
                 self._return_stock()
+            if self.wip_entry_id:                     # its cost goes back to stock in the ledger too
+                from apps.tenant.services.journal_service import reverse_entry_if_active
+                reverse_entry_if_active(self.wip_entry, reason=f'رجوع قطعة من تذكرة صيانة #{self.ticket_id}')
             return super().delete(*args, **kwargs)
 
     def _return_stock(self):

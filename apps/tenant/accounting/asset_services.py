@@ -238,3 +238,50 @@ def revert_last_installment(loan, reason, user):
         Loan.objects.filter(pk=loan.pk).update(status=Loan.LoanStatus.ACTIVE)
         _log(loan, 'إلغاء سداد قسط', before, f'قيد عكسي {rev.reference if rev else "—"}', reason, user)
         return rev
+
+
+ACQUISITION_SOURCES = (('OPENING', 'رصيد افتتاحي (موجودة قبل البرنامج)'), ('TREASURY', 'شراء نقدي من خزنة'),
+                       ('BANK', 'شراء بنكي'), ('SUPPLIER', 'شراء آجل من مورد'))
+
+
+def book_asset_acquisition(asset, source, treasury=None, bank_account=None, supplier=None, user=None):
+    """How a new fixed asset enters the books: OPENING → its opening entry (book_asset_opening, at its opening-balance
+    date); TREASURY / BANK → Dr asset / Cr the box (never below zero, locked); SUPPLIER → Dr asset / Cr the
+    supplier's own account. Returns the entry (or None for nothing to book)."""
+    from apps.tenant.services.journal_service import unique_reference
+    from .models import JournalEntry, JournalItem, guard_money_out
+    if source == 'OPENING' or asset.is_opening_balance:
+        if not asset.is_opening_balance:
+            asset.is_opening_balance = True
+            type(asset).objects.filter(pk=asset.pk).update(is_opening_balance=True)
+        return book_asset_opening(asset)
+    if source == 'TREASURY':
+        if treasury is None:
+            raise ValidationError('حدد الخزنة اللي اتدفع منها تمن الأصل.')
+        credit_acc, how = treasury.ensure_account(), f'سداد نقدي من {treasury.name}'
+    elif source == 'BANK':
+        if bank_account is None:
+            raise ValidationError('حدد البنك اللي اتدفع منه تمن الأصل.')
+        credit_acc, how = bank_account.ensure_account(), f'سداد بنكي من {bank_account.name}'
+    elif source == 'SUPPLIER':
+        if supplier is None:
+            raise ValidationError('حدد المورد للشراء الآجل.')
+        credit_acc, how = supplier_payable_account(supplier), f'شراء آجل من المورد {supplier.name}'
+    else:
+        raise ValidationError('مصدر تكلفة الأصل غير صالح.')
+    if credit_acc is None:
+        raise ValidationError('حساب الدفع مش مربوط بالشجرة.')
+
+    def _book():
+        entry = JournalEntry.objects.create(
+            date=asset.purchase_date, reference=unique_reference(f'AST-PUR-{asset.purchase_date.year}-{asset.id:04d}'),
+            description=f'إثبات شراء أصل ثابت {asset.code} - {asset.name} ({how})', status=JournalEntry.POSTED)
+        JournalItem.objects.create(entry=entry, account=asset.asset_account, debit=asset.purchase_cost, credit=ZERO,
+                                   description=f'تكلفة شراء أصل {asset.name}')
+        JournalItem.objects.create(entry=entry, account=credit_acc, debit=ZERO, credit=asset.purchase_cost,
+                                   description=f'سداد تكلفة أصل {asset.name}')
+        entry.post()
+        type(asset).objects.filter(pk=asset.pk).update(purchase_entry=entry)
+        asset.purchase_entry = entry
+        return entry
+    return guard_money_out({credit_acc.pk} if source in ('TREASURY', 'BANK') else set(), _book)

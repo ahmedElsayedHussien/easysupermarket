@@ -13,7 +13,7 @@ from apps.tenant.partners.models import Partner
 from apps.tenant.inventory.models import Product, Warehouse, SerialItem
 from apps.tenant.accounting.models import Treasury, BankAccount, EWallet
 from apps.tenant.core.models import Branch
-from apps.tenant.core.decorators import custom_permission_required
+from apps.tenant.core.decorators import any_permission_required, custom_permission_required
 from apps.tenant.core.access import (
     filter_by_branch, get_branch_scope, get_working_branch, is_branch_unassigned, BRANCH_UNASSIGNED_MESSAGE,
 )
@@ -469,3 +469,26 @@ def get_warehouse_products(request, warehouse_id):
         })
     
     return JsonResponse({'products': data})
+
+
+@login_required
+@any_permission_required('maintenance.revert_ticket', json=False, redirect_url='maintenance:ticket_list')
+@require_POST
+def revert_delivery(request, pk):
+    """«إلغاء التسليم» (maintenance.revert_ticket): the delivery entry reversed, the ticket ready for delivery again."""
+    from django.core.exceptions import ValidationError
+    ticket = get_object_or_404(filter_by_branch(MaintenanceTicket.objects.all(), request), pk=pk)
+    try:
+        ticket.revert_delivery(request.user, request.POST.get('reason'))
+        messages.success(request, 'اتلغى التسليم بقيد عكسي، والتذكرة رجعت «جاهزة للتسليم».')
+    except ValidationError as e:
+        messages.error(request, ' '.join(e.messages))
+    return redirect('maintenance:ticket_detail', pk=pk)
+
+
+@login_required
+@custom_permission_required('maintenance.view_maintenanceticket', redirect_url='core:main_screen')
+def wip_report_view(request):
+    """«صيانة تحت التنفيذ»: the account's balance against the parts of the open tickets."""
+    from .services import wip_report
+    return render(request, 'maintenance/wip_report.html', {'title': 'صيانة تحت التنفيذ', 'r': wip_report()})

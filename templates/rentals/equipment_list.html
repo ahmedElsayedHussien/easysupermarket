@@ -32,7 +32,7 @@
             <tbody>
                 {% for equipment in equipments %}
                 <tr>
-                    <td>{{ equipment.name }}</td>
+                    <td>{{ equipment.name }}{% if not equipment.fixed_asset_id %}<small class="d-block" style="color:#fbbf24;">مش مربوطة بسجل الأصول (من غير إهلاك)</small>{% endif %}</td>
                     <td><span class="badge" style="background: rgba(255,255,255,0.1);">{{ equipment.code }}</span></td>
                     <td class="text-neon-cyan">{{ equipment.daily_rate }} ج.م</td>
                     <td>

@@ -28,8 +28,19 @@
             <label class="form-label text-neon-blue">تكلفة الشراء (لوضع رصيد افتتاحي كأصل)</label>
             {{ form.purchase_cost }}
             {{ form.purchase_cost.errors }}
-            <small class="text-muted d-block mt-1">اتركها 0 إذا كنت لا تريد تسجيل قيد رصيد افتتاحي للمعدة.</small>
+            <small class="text-muted d-block mt-1">المعدة بتتسجّل في سجل الأصول (معدات التأجير) وبتاخد إهلاك. اتركها 0 لو مش عايز تسجّلها.</small>
         </div>
+        {% if form.cost_source %}
+        <div class="row g-2 mb-3">
+            <div class="col-md-6"><label class="form-label text-neon-blue">{{ form.cost_source.label }}</label>{{ form.cost_source }}</div>
+            <div class="col-md-6"><label class="form-label text-neon-blue">{{ form.purchase_date.label }}</label>{{ form.purchase_date }}</div>
+            <div class="col-md-4"><label class="form-label text-neon-blue">{{ form.treasury.label }}</label>{{ form.treasury }}</div>
+            <div class="col-md-4"><label class="form-label text-neon-blue">{{ form.bank_account.label }}</label>{{ form.bank_account }}</div>
+            <div class="col-md-4"><label class="form-label text-neon-blue">{{ form.supplier.label }}</label>{{ form.supplier }}</div>
+            <div class="col-md-6"><label class="form-label text-neon-blue">{{ form.useful_life_years.label }}</label>{{ form.useful_life_years }}</div>
+            <div class="col-md-6"><label class="form-label text-neon-blue">تاريخ رصيد أول المدة (للافتتاحي)</label>{{ form.opening_balance_date }}</div>
+        </div>
+        {% endif %}
 
         <div class="mb-3">
             <label class="form-label text-neon-blue">سعر الإيجار اليومي</label>

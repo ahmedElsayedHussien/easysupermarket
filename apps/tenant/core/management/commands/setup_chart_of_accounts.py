@@ -44,6 +44,7 @@ def setup_chart_of_accounts_data():
     _get_or_create(code='1135', defaults={'name': 'ذمم الموظفين والعهد', 'account_type': Account.ASSET, 'parent': curr_assets, 'allow_reconcile': True})
     _get_or_create(code='1140', defaults={'name': 'المخزون', 'account_type': Account.ASSET, 'parent': curr_assets})
     _get_or_create(code='1145', defaults={'name': 'دفعات مقدمة للموردين', 'account_type': Account.ASSET, 'parent': curr_assets, 'allow_reconcile': True})
+    _get_or_create(code='1146', defaults={'name': 'صيانة تحت التنفيذ (قطع على تذاكر مفتوحة)', 'account_type': Account.ASSET, 'parent': curr_assets})
     _get_or_create(code='1150', defaults={'name': 'عهد نقدية', 'account_type': Account.ASSET, 'parent': curr_assets, 'allow_reconcile': True})
     _get_or_create(code='1152', defaults={'name': 'مصروفات مدفوعة مقدماً', 'account_type': Account.ASSET, 'parent': curr_assets})
     _get_or_create(code='1155', defaults={'name': 'ضريبة خصم من المنبع لنا (مدينة)', 'account_type': Account.ASSET, 'parent': curr_assets, 'allow_reconcile': True})

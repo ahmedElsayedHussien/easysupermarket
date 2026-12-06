@@ -72,6 +72,11 @@ class Equipment(models.Model):
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_AVAILABLE, verbose_name='حالة المعدة')
     is_active = models.BooleanField(default=True, verbose_name='نشط')
 
+    # the asset register: a new equipment is a fixed asset (its acquisition entry, its depreciation); an old one
+    # without it keeps its own opening entry (no depreciation — said on its screen)
+    fixed_asset = models.OneToOneField('accounting.FixedAsset', on_delete=models.PROTECT, null=True, blank=True,
+                                       related_name='equipment', verbose_name='الأصل في سجل الأصول')
+    opening_balance_date = models.DateField(null=True, blank=True, verbose_name='تاريخ رصيد أول المدة')
     opening_journal_entry = models.OneToOneField(
         'accounting.JournalEntry', on_delete=models.SET_NULL, null=True, blank=True,
         related_name='equipment_opening', verbose_name='قيد الرصيد الافتتاحي'
@@ -115,7 +120,9 @@ class Equipment(models.Model):
             if not asset_account or not equity_account:
                 return  # Can't post
             desc = f'رصيد افتتاحي لمعدة الإيجار: {self.name} ({self.code})'
-            entry = post_entry(date=timezone.localdate(), reference=f'OPENING-EQ-{self.pk}', description=desc,
+            # dated the opening-balance date (like the assets / treasuries), never «today» of an old equipment
+            entry = post_entry(date=self.opening_balance_date or timezone.localdate(),
+                               reference=f'OPENING-EQ-{self.pk}', description=desc,
                                lines=[(asset_account, cost, ZERO, desc), (equity_account, ZERO, cost, desc)],
                                user=user, source=self)
             self.opening_journal_entry = entry
@@ -301,11 +308,15 @@ class Rental(models.Model):
                 if net_amount > 0:
                     desc = f'سداد صافي مستحقات إرجاع معدة ({name}) للعميل {self.customer.name} | الصافي: {net_amount} ج.م'
                     lines = [(customer_account, net_amount, ZERO, desc), (payment_account, ZERO, net_amount, desc)]
+                    # money paid out: the treasury / wallet never pays what it doesn't hold (locked)
+                    from apps.tenant.accounting.models import guard_money_out
+                    fields['settlement_journal_entry'] = guard_money_out(
+                        {payment_account.pk}, lambda: self._post('SET', desc, lines, user))
                 else:
                     desc = (f'تحصيل صافي غرامة إرجاع معدة ({name}) من العميل {self.customer.name} | '
                             f'الصافي: {abs(net_amount)} ج.م')
                     lines = [(payment_account, abs(net_amount), ZERO, desc), (customer_account, ZERO, abs(net_amount), desc)]
-                fields['settlement_journal_entry'] = self._post('SET', desc, lines, user)
+                    fields['settlement_journal_entry'] = self._post('SET', desc, lines, user)
 
             Equipment.objects.filter(pk=self.equipment_id).update(status=Equipment.STATUS_AVAILABLE,
                                                                   updated_at=timezone.now())

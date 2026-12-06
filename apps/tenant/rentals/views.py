@@ -35,13 +35,41 @@ class EquipmentCreateView(CustomPermissionRequiredMixin, CreateView):
     success_url = reverse_lazy('rentals:equipment_list')
 
     def form_valid(self, form):
-        response = super().form_valid(form)
+        """The equipment and its fixed asset (rental equipment 1215, depreciation) in one transaction — booked by its
+        cost source; a refusal keeps nothing and shows on the form."""
+        from django.core.exceptions import ValidationError
+        from django.db import transaction
+        from django.utils import timezone
+        from apps.tenant.accounting.asset_services import book_asset_acquisition
+        from apps.tenant.accounting.models import FixedAsset
+        from apps.tenant.services.journal_service import _get_system_account
+        cd = form.cleaned_data
         try:
-            self.object.post_opening_balance(user=self.request.user)
-            messages.success(self.request, 'تمت إضافة المعدة وتسجيل الرصيد الافتتاحي (إن وُجد) بنجاح.')
-        except Exception as e:
-            messages.warning(self.request, f'تمت إضافة المعدة ولكن حدث خطأ في القيد الافتتاحي: {e}')
-        return response
+            with transaction.atomic():
+                self.object = form.save()
+                cost = self.object.purchase_cost or 0
+                if cost > 0:
+                    source = cd.get('cost_source') or 'OPENING'
+                    from apps.tenant.accounting.account_mapping import mapped_account
+                    from apps.tenant.accounting.models import Account
+                    from .models import _get_or_create_account
+                    asset_acc = mapped_account('1215') or _get_or_create_account('1215', 'معدات التأجير',
+                                                                                 Account.ASSET, '1200')
+                    asset = FixedAsset.objects.create(
+                        name=self.object.name, category=FixedAsset.AssetCategory.EQUIPMENT,
+                        purchase_date=cd.get('purchase_date') or self.object.opening_balance_date or timezone.localdate(),
+                        purchase_cost=cost, useful_life_years=cd.get('useful_life_years') or 5,
+                        is_opening_balance=source == 'OPENING', opening_balance_date=self.object.opening_balance_date,
+                        asset_account=asset_acc, accumulated_depreciation_account=_get_system_account('1220'),
+                        depreciation_expense_account=_get_system_account('5220'), notes=f'معدة إيجار {self.object.code}')
+                    book_asset_acquisition(asset, source, cd.get('treasury'), cd.get('bank_account'), cd.get('supplier'),
+                                           user=self.request.user)
+                    type(self.object).objects.filter(pk=self.object.pk).update(fixed_asset=asset)
+        except ValidationError as e:
+            form.add_error(None, ' '.join(e.messages))
+            return self.form_invalid(form)
+        messages.success(self.request, 'تمت إضافة المعدة وتسجيلها في سجل الأصول.')
+        return redirect(self.success_url)
 
 class EquipmentUpdateView(CustomPermissionRequiredMixin, UpdateView):
     permission_required = 'rentals.change_equipment'

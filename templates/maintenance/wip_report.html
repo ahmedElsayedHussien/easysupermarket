@@ -1,0 +1,23 @@
+{% extends 'base.html' %}
+{% block title %}{{ title }}{% endblock %}
+{% block extra_css %}{% include "invoicing/_van_css.html" %}{% endblock %}
+{% block content %}
+<div class="vn">
+    <div class="vn-panel">
+        <div class="vn-head"><h1>🔧 {{ title }}</h1>
+            <a class="vn-btn" href="{% url 'maintenance:ticket_list' %}" style="margin-inline-start:auto;">↩ التذاكر</a></div>
+        <p class="note">رصيد حساب «صيانة تحت التنفيذ» لازم يساوي تكلفة قطع التذاكر المفتوحة.</p>
+        <div class="meta">
+            <div>رصيد الحساب<b>{{ r.ledger|floatformat:"2g" }}</b></div>
+            <div>تكلفة قطع التذاكر المفتوحة<b>{{ r.parts_cost|floatformat:"2g" }}</b></div>
+            <div>الفرق<b class="{% if r.diff %}warn{% endif %}">{{ r.diff|floatformat:"2g" }}</b></div>
+        </div>
+        {% if r.unbooked %}<p class="note warn">⚠️ فيه {{ r.unbooked }} قطعة على تذاكر مفتوحة من غير قيد تحت التنفيذ (اتضافت قبل التعديل) — شغّل <code>manage.py book_maintenance_wip --apply</code> بعد ما تراجع القايمة.</p>{% endif %}
+    </div>
+    <div class="vn-panel">
+        <table class="tbl"><thead><tr><th>التذكرة</th><th>الجهاز</th><th>العميل</th><th>تكلفة القطع</th></tr></thead>
+        <tbody>{% for t in r.tickets %}<tr><td><a href="{% url 'maintenance:ticket_detail' t.ticket_id %}">#{{ t.ticket_id }}</a></td><td>{{ t.ticket__device_model }}</td><td>{{ t.ticket__customer__name }}</td><td>{{ t.cost|floatformat:"2g" }}</td></tr>
+        {% empty %}<tr><td colspan="4">مفيش تذاكر مفتوحة عليها قطع.</td></tr>{% endfor %}</tbody></table>
+    </div>
+</div>
+{% endblock %}
