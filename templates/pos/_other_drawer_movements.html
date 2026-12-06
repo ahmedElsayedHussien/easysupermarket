@@ -1,0 +1,20 @@
+{% if total or rows %}
+<div class="p-3 rounded mb-4" style="background: rgba(255, 165, 2, 0.08); border: 1px solid rgba(255, 165, 2, 0.35);">
+    <div class="d-flex justify-content-between">
+        <span style="color:#ffa502;">⚠️ حركات تانية على الخزنة (من الأستاذ — داخلة في الرصيد المتوقع)</span>
+        <strong style="color:#ffa502;"><bdi dir="ltr">{% if total > 0 %}+{% endif %}{{ total|floatformat:2 }}</bdi> ج.م</strong>
+    </div>
+    {% if rows %}
+    <table class="table table-sm mb-0 mt-2" style="font-size:.85rem;">
+        <thead><tr><th>المرجع</th><th>الوصف</th><th class="text-start">المبلغ</th></tr></thead>
+        <tbody>
+        {% for r in rows %}
+            <tr><td><a href="{% url 'accounting:journal_detail' r.entry_id %}">{{ r.reference }}</a></td>
+                <td>{{ r.description|truncatechars:70 }}</td>
+                <td class="text-start"><bdi dir="ltr">{{ r.amount|floatformat:2 }}</bdi></td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% endif %}
+</div>
+{% endif %}

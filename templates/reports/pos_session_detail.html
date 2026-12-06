@@ -713,6 +713,7 @@
                 <span style="font-size: 0.85rem; color: var(--text-muted);">تسوية حركة النقدية الفعلية مع المتوقعة</span>
             </div>
 
+            {% include 'pos/_other_drawer_movements.html' with total=details.total_other_movements rows=details.other_movements %}
             <div class="recon-split">
                 <!-- Left: Flow Items -->
                 <div class="recon-flow-container" style="background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.05); border-radius: 10px; padding: 0.5rem 1rem;">
@@ -734,6 +735,12 @@
                     <div class="recon-item">
                         <span><i class="fas fa-plus-circle me-2" style="color: #2ed573; font-size: 0.85rem;"></i> (+) تحصيلات الصيانة النقدية:</span>
                         <span class="val" style="color: #2ed573;">+{{ details.total_cash_maintenance|floatformat:2 }} ج.م</span>
+                    </div>
+                    {% endif %}
+                    {% if details.total_other_movements %}
+                    <div class="recon-item">
+                        <span><i class="fas fa-exclamation-triangle me-2" style="color: #ffa502; font-size: 0.85rem;"></i> (±) حركات تانية على الخزنة:</span>
+                        <span class="val" style="color: #ffa502;"><bdi dir="ltr">{% if details.total_other_movements > 0 %}+{% endif %}{{ details.total_other_movements|floatformat:2 }}</bdi> ج.م</span>
                     </div>
                     {% endif %}
                     {% if details.total_cash_rentals > 0 %}

@@ -41,7 +41,7 @@ def get_pos_session_details(session):
         expected = session.closing_balance_expected
         actual = session.closing_balance_actual
         difference = session.difference
-        post_close_movements = live_expected - expected
+        post_close_movements = live_expected + d.get('post_end_linked', Decimal('0')) - expected
         if abs(post_close_movements) < Decimal('0.01'):
             post_close_movements = Decimal('0')
     else:

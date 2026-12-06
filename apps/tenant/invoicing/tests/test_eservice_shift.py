@@ -21,12 +21,26 @@ def make_machine(branch, name='فوري 1', **kw):
     return m
 
 
-def make_op(w, machine, ttype, principal, rev=D('0'), exp=D('0'), status=T.POSTED, session=None, **kw):
-    """Plain row (no journal entry): enough for the drawer / dashboard arithmetic."""
-    return T.objects.create(
+def make_op(w, machine, ttype, principal, rev=D('0'), exp=D('0'), status=T.POSTED, session=None, post=False, **kw):
+    """Plain row (no journal entry): enough for the dashboard arithmetic. ``post=True``: a real posting (its entry
+    on the drawer — the shift's expected cash is the drawer's ledger)."""
+    op = T.objects.create(
         transaction_type=ttype, pos_machine=machine, treasury=kw.pop('treasury', w.treasury),
         principal_amount=principal, commission_revenue=rev, commission_expense=exp,
-        status=status, pos_session=session, **kw)
+        status=T.DRAFT if post else status, pos_session=session, **kw)
+    if post:
+        op.post_transaction(user=w.admin)
+    return op
+
+
+def fund(account, amount):
+    """Dr ``account`` / Cr capital — before the shift opens."""
+    from apps.tenant.accounting.models import JournalEntry, JournalItem
+    from apps.tenant.core.tests.factories import account as acc
+    e = JournalEntry.objects.create(date=datetime.date(2026, 1, 1), reference=f'FUND-{account.pk}', description='fund')
+    JournalItem.objects.create(entry=e, account=account, debit=amount, credit=0)
+    JournalItem.objects.create(entry=e, account=acc('3100'), debit=0, credit=amount)
+    e.post()
 
 
 class EServiceShiftCashTests(TestCase):
@@ -37,6 +51,8 @@ class EServiceShiftCashTests(TestCase):
         cls.agent = make_partner('مندوب فوري', 'SUPPLIER')
 
     def setUp(self):
+        fund(self.w.treasury.ensure_account(), D('1000'))                 # the drawer holds its opening balance
+        fund(self.machine.account, D('1000'))
         self.session = POSSession.objects.create(
             branch=self.w.branch, treasury=self.w.treasury, user=self.w.cashier, opening_balance=D('1000'))
 
@@ -65,10 +81,10 @@ class EServiceShiftCashTests(TestCase):
         self.assertEqual(eservice_cash_for_session(self.session), D('-394'))  # -495 + 203 + 0 - 102
 
     def test_close_shift_expected_includes_eservice(self):
-        make_op(self.w, self.machine, T.CASH_OUT, D('300'), rev=D('3'), session=self.session)   # -297
-        make_op(self.w, self.machine, T.CASH_IN, D('100'), rev=D('2'), session=self.session)    # +102
+        make_op(self.w, self.machine, T.CASH_OUT, D('300'), rev=D('3'), session=self.session, post=True)   # -297
+        make_op(self.w, self.machine, T.CASH_IN, D('100'), rev=D('2'), session=self.session, post=True)    # +102
         make_op(self.w, self.machine, T.MERCHANT_RECHARGE, D('400'), agent=self.agent,
-                paid_on_credit=True, session=self.session)                                     # 0
+                paid_on_credit=True, session=self.session, post=True)                                     # 0
         c = login(self.client, self.w.cashier)
         r = c.get(f"{reverse('invoicing:pos_close_shift')}?session_id={self.session.id}")
         self.assertEqual(r.status_code, 200)
@@ -85,17 +101,17 @@ class EServiceShiftCashTests(TestCase):
     def test_cash_out_reduces_and_cash_in_increases(self):
         c = login(self.client, self.w.cashier)
         base = c.get(reverse('invoicing:pos_shift_stats_api')).json()['cash_in_drawer']
-        op = make_op(self.w, self.machine, T.CASH_OUT, D('100'), rev=D('2'), session=self.session)
+        op = make_op(self.w, self.machine, T.CASH_OUT, D('100'), rev=D('2'), session=self.session, post=True)
         self.assertAlmostEqual(c.get(reverse('invoicing:pos_shift_stats_api')).json()['cash_in_drawer'], base - 98)
-        op.delete()
-        make_op(self.w, self.machine, T.CASH_IN, D('100'), rev=D('2'), session=self.session)
+        op.cancel_transaction(user=self.w.admin, reason='غلط')
+        make_op(self.w, self.machine, T.CASH_IN, D('100'), rev=D('2'), session=self.session, post=True)
         data = c.get(reverse('invoicing:pos_shift_stats_api')).json()
         self.assertAlmostEqual(data['cash_in_drawer'], base + 102)
         self.assertAlmostEqual(data['eservice_cash'], 102)
 
     def test_shift_report_detail_includes_eservice(self):
         from apps.tenant.core.reports_views.shifts import get_pos_session_details
-        make_op(self.w, self.machine, T.CASH_OUT, D('200'), rev=D('4'), session=self.session)  # -196
+        make_op(self.w, self.machine, T.CASH_OUT, D('200'), rev=D('4'), session=self.session, post=True)  # -196
         dt = get_pos_session_details(self.session)
         self.assertEqual(dt['total_eservice_cash'], D('-196'))
         self.assertEqual(dt['expected_balance'], D('804'))

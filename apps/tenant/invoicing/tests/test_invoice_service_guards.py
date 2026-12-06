@@ -82,7 +82,8 @@ class ClosedShiftReturnTests(TestCase):
         stock_in(self.w.product, self.w.warehouse, 50, D('4'))
         old = POSSession.objects.create(branch=self.w.branch, treasury=self.w.treasury, user=self.w.admin)
         sale = make_invoice(self.w, lines=[(self.w.product, 3, 10)], pos_session=old)
-        POSSession.objects.filter(pk=old.pk).update(status=POSSession.CLOSED)
+        from django.utils import timezone
+        POSSession.objects.filter(pk=old.pk).update(status=POSSession.CLOSED, end_time=timezone.now())   # as a close does
         old.refresh_from_db()
         before = {k: v for k, v in shift_cash_summary(old).items() if isinstance(v, (D, int))}
         login(self.client, self.w.admin)

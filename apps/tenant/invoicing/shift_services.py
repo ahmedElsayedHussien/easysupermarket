@@ -180,10 +180,25 @@ def shift_cash_summary(session):
           .aggregate(d=Sum('debit'), c=Sum('credit'))) if drawer_acc else {'d': None, 'c': None}
     rental_settlements = (rs['d'] or Decimal('0')) - (rs['c'] or Decimal('0'))
 
-    expected = (session.opening_balance + agg['total_cash_sales'] - agg['total_cash_refunds']
-                + v_agg['total_cash_receipts'] - v_agg['total_cash_payments']
-                + r_agg['total_cash_rentals'] + rental_settlements + eservice_cash + maintenance_cash
-                + transfers_in - transfers_out)
+    detail_expected = (session.opening_balance + agg['total_cash_sales'] - agg['total_cash_refunds']
+                       + v_agg['total_cash_receipts'] - v_agg['total_cash_payments']
+                       + r_agg['total_cash_rentals'] + rental_settlements + eservice_cash + maintenance_cash
+                       + transfers_in - transfers_out)
+    # THE expected cash is the drawer's ledger: everything posted on it during the shift — an expense, a manual
+    # entry, an asset bought in cash… included. The breakdown above is for display; what it misses shows as
+    # «حركات تانية على الخزنة».
+    from apps.tenant.accounting.models import EServiceTransaction
+    covered = _entry_ids(invoices, vouchers, rentals, out_qs, in_qs, MaintenanceTicket.objects.filter(
+        status=MaintenanceTicket.STATUS_DELIVERED, treasury=session.treasury)
+        .filter(Q(pos_session=session) | (Q(pos_session__isnull=True) & delivered_window)),
+        EServiceTransaction.objects.filter(pos_session=session, status=EServiceTransaction.POSTED))
+    ledger_net, others, post_end = drawer_ledger(session, covered)
+    expected = detail_expected if ledger_net is None else session.opening_balance + ledger_net
+    # a document linked to the shift after its close is in the breakdown, not in the shift's ledger window
+    other_total = expected - (detail_expected - post_end)
+    from django.conf import settings as dj_settings
+    if getattr(dj_settings, 'SHIFT_LEDGER_STRICT', False) and other_total:
+        raise AssertionError(f'shift #{session.pk}: ledger {expected} != breakdown {detail_expected}: {others}')
 
     return {
         'posted_invoices': invoices,
@@ -200,7 +215,66 @@ def shift_cash_summary(session):
         'total_transfers_out': transfers_out,
         'total_transfers_net': transfers_in - transfers_out,
         'expected_balance': expected,
+        'detail_expected_balance': detail_expected,
+        'total_other_movements': other_total,
+        'other_movements': others,
+        'post_end_linked': post_end,
     }
+
+
+def _entry_ids(*querysets):
+    """The journal entries of the breakdown's documents: their entry fields, an invoice's settlements (linked by
+    content type) and the rentals' settlements."""
+    from django.contrib.contenttypes.models import ContentType
+    from apps.tenant.accounting.models import JournalEntry
+    ids = set()
+    for qs in querysets:
+        model = qs.model
+        fields = [f.attname for f in model._meta.concrete_fields
+                  if f.is_relation and f.related_model is JournalEntry]
+        pks = list(qs.order_by().values_list('pk', flat=True))
+        for row in model.objects.filter(pk__in=pks).values_list(*fields) if fields else ():
+            ids.update(i for i in row if i)
+        ct = ContentType.objects.get_for_model(model)
+        ids.update(JournalEntry.objects.filter(content_type=ct, object_id__in=pks).values_list('pk', flat=True))
+    return ids
+
+
+# the documents the breakdown of shift_cash_summary covers (their entries are not «other movements»)
+BREAKDOWN_MODELS = {('invoicing', 'invoice'), ('accounting', 'voucher'), ('accounting', 'internaltransfer'),
+                    ('rentals', 'rental'), ('maintenance', 'maintenanceticket'), ('accounting', 'eservicetransaction')}
+
+
+def drawer_ledger(session, covered=frozenset()):
+    """(net movement of the drawer's account posted during the shift — entries created between start and end,
+    without the shift's own variance entry; the cash drop at close comes after the end —, [the entries of
+    documents the breakdown does not cover: {'reference', 'description', 'amount'}], net of the covered
+    documents' entries posted after the end). (None, [], 0) without an account."""
+    from django.db.models import Q, Sum
+    from apps.tenant.accounting.models import JournalItem
+    acc = session.treasury.account_id if session.treasury_id else None
+    if not acc:
+        return None, [], ZERO
+    start, end = session.start_time, session.end_time
+    post_end = ZERO
+    if end and covered:
+        late = (JournalItem.objects.filter(account_id=acc, entry__status='POSTED', entry__created_at__gt=end,
+                                           entry_id__in=covered).aggregate(d=Sum('debit'), c=Sum('credit')))
+        post_end = (late['d'] or ZERO) - (late['c'] or ZERO)
+    items = (JournalItem.objects.filter(account_id=acc, entry__status='POSTED', entry__created_at__gte=start)
+             .filter(Q(entry__created_at__lte=end) if end else Q())
+             .exclude(entry__reference=f'SHIFT-{session.pk}-VAR'))
+    agg = items.aggregate(d=Sum('debit'), c=Sum('credit'))
+    net = (agg['d'] or ZERO) - (agg['c'] or ZERO)
+    others = []
+    for row in (items.values('entry_id', 'entry__reference', 'entry__description', 'entry__content_type__app_label',
+                             'entry__content_type__model')
+                .annotate(d=Sum('debit'), c=Sum('credit')).order_by('entry_id')):
+        if row['entry_id'] in covered or                 (row['entry__content_type__app_label'], row['entry__content_type__model']) in BREAKDOWN_MODELS:
+            continue
+        others.append({'entry_id': row['entry_id'], 'reference': row['entry__reference'],
+                       'description': row['entry__description'], 'amount': (row['d'] or ZERO) - (row['c'] or ZERO)})
+    return net, others, post_end
 
 
 def treasury_book_balance(treasury):
