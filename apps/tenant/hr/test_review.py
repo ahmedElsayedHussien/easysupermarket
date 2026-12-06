@@ -49,3 +49,57 @@ class HighIncomeTaxTests(TestCase):
             'high_income_threshold': '600000', 'hi_upper[]': ['700000', ''], 'hi_drop[]': ['1', '2']})
         s = PayrollTaxSettings.get()
         self.assertEqual(s.high_income_bands, [[700000.0, 1], [None, 2]])
+
+
+class PayrollBase(TestCase):
+    YEAR, MONTH = 2025, 2
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.w = build_world()
+        cls.worker = make_user('review_worker', role='CASHIER', branch=cls.w.branch)
+        cls.worker.date_joined = timezone.make_aware(datetime.datetime(2020, 1, 1))
+        cls.worker.save(update_fields=['date_joined'])
+        emp = cls.worker.employee_profile
+        emp.base_salary = D('10000')
+        emp.shift_start_time, emp.shift_end_time = datetime.time(9, 0), datetime.time(17, 0)
+        emp.save()
+        cls.emp = emp
+
+    def setUp(self):
+        login(self.client, self.w.admin)
+
+    def fill(self, year, month):
+        import calendar
+        last = calendar.monthrange(year, month)[1]
+        self.client.post(reverse('hr:attendance_manage'), {
+            'action': 'fill_period', 'date_from': f'{year}-{month:02d}-01', 'date_to': f'{year}-{month:02d}-{last}'})
+
+    def process(self, year=None, month=None):
+        year, month = year or self.YEAR, month or self.MONTH
+        self.fill(year, month)
+        self.client.post(reverse('hr:payroll_process'), {'month': month, 'year': year})
+        return Payroll.objects.get(employee=self.emp, month=month, year=year)
+
+    def confirm(self, p):
+        r = self.client.post(reverse('hr:payroll_confirm', args=[p.id]), follow=True)
+        p.refresh_from_db()
+        return r
+
+
+class PayrollEntryDateTests(PayrollBase):
+    """2) the accrual entry is dated the payroll month's last day; a closed month refuses the approval."""
+
+    def test_dated_on_the_last_day_of_the_month(self):
+        p = self.process()
+        self.confirm(p)
+        self.assertEqual(p.journal_entry.date, datetime.date(2025, 2, 28))
+
+    def test_a_closed_month_refuses_the_approval(self):
+        from apps.tenant.core.tests.factories import system_settings
+        p = self.process()
+        system_settings(accounting_lock_date=datetime.date(2025, 2, 28))
+        r = self.confirm(p)
+        self.assertIsNone(p.journal_entry_id)
+        self.assertFalse(p.is_paid)
+        self.assertContains(r, 'افتح فترة الشهر ده')

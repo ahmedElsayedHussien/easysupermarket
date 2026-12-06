@@ -4,6 +4,20 @@ from apps.tenant.accounting.models import JournalEntry, JournalItem, Account
 from apps.tenant.services.journal_service import _get_system_account, _next_reference
 from apps.tenant.core.usernames import display_username
 
+def payroll_entry_date(payroll):
+    """The accrual entry belongs to the payroll's month: its last day (refused if that period is closed)."""
+    import calendar
+    import datetime
+    from django.core.exceptions import ValidationError
+    from apps.tenant.accounting.models import _lock_date
+    day = datetime.date(payroll.year, payroll.month, calendar.monthrange(payroll.year, payroll.month)[1])
+    lock = _lock_date()
+    if lock and day <= lock:
+        raise ValidationError(f'فترة شهر {payroll.month}/{payroll.year} مقفولة محاسبياً (لحد {lock}) — قيد المسير '
+                              f'بيتأرخ بآخر يوم في الشهر ({day}). افتح فترة الشهر ده أو خلّي المحاسب يرحّله.')
+    return day
+
+
 @transaction.atomic
 def post_payroll(payroll):
     """
@@ -51,7 +65,7 @@ def post_payroll(payroll):
     if payroll.net_salary > 0:
         lines.append((accrued_salaries_acc, 0, payroll.net_salary, f"استحقاق راتب لشهر {month}"))
     from apps.tenant.accounting.posting import post_entry
-    entry = post_entry(date=timezone.localdate(), reference=_next_reference('PR-'),
+    entry = post_entry(date=payroll_entry_date(payroll), reference=_next_reference('PR-'),
                        description=f"استحقاق راتب {display_username(payroll.employee.user)} لشهر {month}",
                        lines=lines, source=payroll)
 

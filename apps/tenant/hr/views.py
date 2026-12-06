@@ -469,7 +469,7 @@ def payroll_confirm(request, pk):
             else:
                 messages.warning(request, 'فشل توليد القيد أو صافي الراتب صفر.')
     except Exception as e:
-        messages.error(request, f'خطأ أثناء الاعتماد: {e}')
+        messages.error(request, 'خطأ أثناء الاعتماد: ' + ' '.join(getattr(e, 'messages', None) or [str(e)]))
 
     return redirect(f"{reverse('hr:payroll_list')}?month={payroll.month}&year={payroll.year}")
 
