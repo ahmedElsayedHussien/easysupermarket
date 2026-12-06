@@ -284,7 +284,7 @@
           <hr class="border-secondary">
           <div class="d-flex justify-between py-1">
             <span class="text-muted fw-bold">إجمالي الإيراد</span>
-            <span class="fw-bold text-info fs-5">{{ ticket.total_revenue }} ج.م</span>
+            <span class="fw-bold text-info fs-5">{{ ticket.total_revenue }} ج.م</span><small class="d-block text-muted">+ ضريبة {{ ticket.current_vat_rate|floatformat:"-2" }}%: {{ ticket.vat_due }} ج.م — الإجمالي <strong class="text-warning">{{ ticket.grand_total }} ج.م</strong></small>
           </div>
           <div class="d-flex justify-between py-1">
             <span class="text-muted">صافي الربح</span>
@@ -308,7 +308,7 @@
         </div>
         <div class="card-body">
           <p class="text-muted small mb-3">
-            اختر طريقة السداد لتحصيل إجمالي الإيراد (<strong class="text-warning">{{ ticket.total_revenue }} ج.م</strong>) وترحيل القيد المحاسبي المزدوج.
+            اختر طريقة السداد لتحصيل الإجمالي شامل الضريبة (<strong class="text-warning">{{ ticket.grand_total }} ج.م</strong>) وترحيل القيد المحاسبي المزدوج.
           </p>
 
           <!-- Payment Method Dropdown -->
@@ -356,15 +356,15 @@
 
           <!-- Credit Info Notice -->
           <div id="creditGroup" class="alert alert-info py-2 px-3 small payment-field d-none">
-            <i class="fas fa-info-circle me-1"></i> سيتم تسليم الجهاز وترحيل مبلغ الصيانة كاملاً (<strong>{{ ticket.total_revenue }} ج.م</strong>) كدين آجل على حساب العميل <strong>{{ ticket.customer.name }}</strong>.
+            <i class="fas fa-info-circle me-1"></i> سيتم تسليم الجهاز وترحيل مبلغ الصيانة كاملاً شامل الضريبة (<strong>{{ ticket.grand_total }} ج.م</strong>) كدين آجل على حساب العميل <strong>{{ ticket.customer.name }}</strong>.
           </div>
 
           <!-- Split Payment Fields -->
           <div id="splitGroup" class="payment-field d-none">
             <div class="mb-3">
               <label class="form-label text-muted">المبلغ المدفوع فوراً (ج.م)</label>
-              <input type="number" step="0.01" id="deliveryPaidAmount" class="form-control bg-dark-glass text-white border-secondary" value="0" max="{{ ticket.total_revenue }}" oninput="updateSplitRemaining()">
-              <small class="text-muted">المتبقي الآجل على العميل: <strong id="splitRemainingDisplay" class="text-warning">{{ ticket.total_revenue }}</strong> ج.م</small>
+              <input type="number" step="0.01" id="deliveryPaidAmount" class="form-control bg-dark-glass text-white border-secondary" value="0" max="{{ ticket.grand_total }}" oninput="updateSplitRemaining()">
+              <small class="text-muted">المتبقي الآجل على العميل: <strong id="splitRemainingDisplay" class="text-warning">{{ ticket.grand_total }}</strong> ج.م</small>
             </div>
             
             <div class="mb-3">
@@ -625,7 +625,7 @@ async function deletePart(partId) {
 }
 
 // ---- Payment Helper Functions ----
-const TICKET_TOTAL = parseFloat("{{ ticket.total_revenue }}") || 0;
+const TICKET_TOTAL = parseFloat("{{ ticket.grand_total }}") || 0;
 
 function togglePaymentFields() {
   const method = document.getElementById('deliveryPaymentMethod')?.value;

@@ -46,6 +46,12 @@ def _get_or_create_account(code, name, account_type, parent_code=None):
     return acc
 
 
+def _vat_account():
+    """Output VAT (2130, or the account mapped for it)."""
+    from apps.tenant.services.journal_service import _get_system_account
+    return _get_system_account('2130')
+
+
 def _money_account(treasury, ewallet):
     """The ledger account of the cash box / e-wallet that receives or pays (created if missing)."""
     holder = treasury or ewallet
@@ -153,6 +159,9 @@ class Rental(models.Model):
 
     daily_rate = models.DecimalField(max_digits=18, decimal_places=2, verbose_name='سعر اليوم (وقت الإيجار)')
     total_amount = models.DecimalField(max_digits=18, decimal_places=2, verbose_name='إجمالي المبلغ', blank=True, null=True)
+    # VAT on the rent (prices are net), fixed when the contract is booked; refunds / penalties carry the same rate
+    vat_rate = models.DecimalField(max_digits=5, decimal_places=2, default=0, verbose_name='نسبة الضريبة %')
+    vat_amount = models.DecimalField(max_digits=18, decimal_places=2, default=0, verbose_name='ضريبة القيمة المضافة')
     refund_amount = models.DecimalField(max_digits=18, decimal_places=2, default=0, verbose_name='المبلغ المسترد')
     penalty_amount = models.DecimalField(max_digits=18, decimal_places=2, default=0, verbose_name='غرامة تأخير / تلف')
 
@@ -236,20 +245,27 @@ class Rental(models.Model):
                     raise ValidationError('يجب تحديد خزينة أو محفظة للدفع الكاش.')
                 payment_account = _money_account(self.treasury, self.ewallet)
 
+            from apps.tenant.core.money import money
+            from apps.tenant.maintenance.models import services_vat_rate
+            self.vat_rate = services_vat_rate()
+            self.vat_amount = money(total * self.vat_rate / Decimal('100'))
+            gross = total + self.vat_amount                   # the customer pays the VAT on top of the (net) rent
             desc = f'إثبات إيراد تأجير المعدة ({equipment.name}) للعميل {self.customer.name}'
-            self.accrual_journal_entry = self._post('ACR', desc, [(customer_account, total, ZERO, desc),
-                                                                 (revenue_account, ZERO, total, desc)],
-                                                    user, date=self.start_date)
+            lines = [(customer_account, gross, ZERO, desc), (revenue_account, ZERO, total, desc)]
+            if self.vat_amount > 0:
+                lines.append((_vat_account(), ZERO, self.vat_amount, f'ضريبة قيمة مضافة - {desc}'))
+            self.accrual_journal_entry = self._post('ACR', desc, lines, user, date=self.start_date)
             if payment_account is not None:
                 desc = f'سداد إيجار المعدة ({equipment.name}) نقداً من العميل {self.customer.name}'
-                self.payment_journal_entry = self._post('PAY', desc, [(payment_account, total, ZERO, desc),
-                                                                     (customer_account, ZERO, total, desc)],
+                self.payment_journal_entry = self._post('PAY', desc, [(payment_account, gross, ZERO, desc),
+                                                                     (customer_account, ZERO, gross, desc)],
                                                         user, date=self.start_date)
             equipment.status = Equipment.STATUS_RENTED
             equipment.save(update_fields=['status', 'updated_at'])
             self.equipment = equipment
             Rental.objects.filter(pk=self.pk).update(accrual_journal_entry=self.accrual_journal_entry,
-                                                     payment_journal_entry=self.payment_journal_entry)
+                                                     payment_journal_entry=self.payment_journal_entry,
+                                                     vat_rate=self.vat_rate, vat_amount=self.vat_amount)
 
     def return_equipment(self, refund_amount=0, refund_method='none', treasury=None, ewallet=None, penalty_amount=0,
                          user=None):
@@ -280,7 +296,11 @@ class Rental(models.Model):
             total_amount = Decimal(str(locked.total_amount or 0))
             if refund_amount > total_amount:
                 raise ValidationError(f'مبلغ المرتجع ({refund_amount}) لا يمكن أن يتجاوز إجمالي العقد ({total_amount}).')
-            net_amount = refund_amount - penalty_amount
+            from apps.tenant.core.money import money
+            rate = Decimal(str(locked.vat_rate or 0))
+            refund_vat = money(refund_amount * rate / Decimal('100'))       # a credit note carries the contract's VAT
+            penalty_vat = money(penalty_amount * rate / Decimal('100'))
+            net_amount = (refund_amount + refund_vat) - (penalty_amount + penalty_vat)
             payment_account = None
             if refund_method == 'cash' and net_amount != 0:
                 if not treasury and not ewallet:
@@ -295,15 +315,19 @@ class Rental(models.Model):
             if penalty_amount > 0:
                 penalty_revenue_acc = _get_or_create_account('4220', 'إيرادات غرامات وتأخيرات', Account.REVENUE, '4000')
                 desc = f'غرامة تأخير/تلف معدة ({name}) على العميل {self.customer.name} | مبلغ الغرامة: {penalty_amount} ج.م'
-                fields['penalty_journal_entry'] = self._post('PEN', desc, [(customer_account, penalty_amount, ZERO, desc),
-                                                                          (penalty_revenue_acc, ZERO, penalty_amount, desc)],
-                                                             user)
+                lines = [(customer_account, penalty_amount + penalty_vat, ZERO, desc),
+                         (penalty_revenue_acc, ZERO, penalty_amount, desc)]
+                if penalty_vat > 0:
+                    lines.append((_vat_account(), ZERO, penalty_vat, f'ضريبة قيمة مضافة - {desc}'))
+                fields['penalty_journal_entry'] = self._post('PEN', desc, lines, user)
             if refund_amount > 0:
                 desc = (f'تسوية إيراد مبكر وإرجاع معدة ({name}) للعميل {self.customer.name} | '
                         f'مبلغ المرتجع: {refund_amount} ج.م')
-                fields['refund_journal_entry'] = self._post('REF', desc, [(revenue_account, refund_amount, ZERO, desc),
-                                                                         (customer_account, ZERO, refund_amount, desc)],
-                                                            user)
+                lines = [(revenue_account, refund_amount, ZERO, desc),
+                         (customer_account, ZERO, refund_amount + refund_vat, desc)]
+                if refund_vat > 0:
+                    lines.append((_vat_account(), refund_vat, ZERO, f'ضريبة قيمة مضافة - {desc}'))
+                fields['refund_journal_entry'] = self._post('REF', desc, lines, user)
             if payment_account is not None:
                 if net_amount > 0:
                     desc = f'سداد صافي مستحقات إرجاع معدة ({name}) للعميل {self.customer.name} | الصافي: {net_amount} ج.م'

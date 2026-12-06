@@ -137,12 +137,13 @@ def shift_cash_summary(session):
 
     # --- rentals of the shift / on the drawer ---
     rentals = Rental.objects.filter(Q(pos_session=session) | (Q(treasury=session.treasury) & in_window)).distinct()
+    r_gross = m.ExpressionWrapper(F('total_amount') + F('vat_amount'), output_field=DEC)   # the rent + its VAT
     r_agg = rentals.aggregate(
-        total_rentals_amount=Coalesce(Sum('total_amount'), Decimal('0')),
+        total_rentals_amount=Coalesce(Sum(r_gross), Decimal('0')),
         # cash INTO THIS drawer only (a rental paid by e-wallet in the shift is not drawer cash)
-        total_cash_rentals=Coalesce(Sum('total_amount', filter=Q(payment_method=Rental.PAYMENT_CASH,
+        total_cash_rentals=Coalesce(Sum(r_gross, filter=Q(payment_method=Rental.PAYMENT_CASH,
                                                                  treasury=session.treasury)), Decimal('0')),
-        total_credit_rentals=Coalesce(Sum('total_amount', filter=~Q(payment_method=Rental.PAYMENT_CASH)), Decimal('0')),
+        total_credit_rentals=Coalesce(Sum(r_gross, filter=~Q(payment_method=Rental.PAYMENT_CASH)), Decimal('0')),
         rentals_count=Count('id'),
     )
 

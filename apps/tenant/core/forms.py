@@ -84,6 +84,7 @@ class SystemSettingForm(forms.ModelForm):
         'rep_price_margin_percent': (0, 100),
         'rep_return_without_invoice_max': (0, None),
         'credit_overdue_block_days': (0, 3650),
+        'services_vat_rate': (0, 100),
         'bonus_return_lookback_days': (0, 3650),
         'rep_cash_alert_amount': (0, None),
         'rep_idle_alert_minutes': (0, 1440),
@@ -99,6 +100,10 @@ class SystemSettingForm(forms.ModelForm):
         label='أيام الإجازة الأسبوعية',
         help_text='تُستخدم في حساب الحضور والغياب والمرتبات. يمكن اختيار أكثر من يوم أو عدم اختيار أي يوم.',
     )
+
+    def clean_services_vat_rate(self):
+        value = self.cleaned_data.get('services_vat_rate')
+        return self.instance.services_vat_rate if value is None else value
 
     class Meta:
         model = SystemSetting
@@ -128,6 +133,7 @@ class SystemSettingForm(forms.ModelForm):
             'einvoice_rep_shortage': forms.CheckboxInput(attrs=_CHECK),
             'rep_return_without_invoice_max': _num(step='0.01'),
             'credit_overdue_block_days': _num(),
+            'services_vat_rate': _num(),
             'rep_sell_assigned_only': forms.CheckboxInput(attrs=_CHECK),
             'bonus_return_lookback_days': _num(),
             'rep_cash_alert_amount': _num(step='0.01'),

@@ -33,6 +33,7 @@
                 </p>
                 <p><strong>طريقة السداد:</strong> {{ rental.get_payment_method_display }}</p>
                 <p><strong>إجمالي المبلغ:</strong> <span class="text-neon-green">{{ rental.total_amount }} ج.م</span></p>
+                {% if rental.vat_amount %}<p><strong>ضريبة القيمة المضافة ({{ rental.vat_rate|floatformat:"-2" }}%):</strong> {{ rental.vat_amount }} ج.م</p>{% endif %}
                 {% if rental.penalty_amount > 0 %}
                 <p><strong>غرامة تأخير/تلف:</strong> <span class="text-neon-pink">{{ rental.penalty_amount }} ج.م</span></p>
                 {% endif %}

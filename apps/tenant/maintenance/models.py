@@ -26,6 +26,12 @@ User = settings.AUTH_USER_MODEL
 # ---------------------------------------------------------------------------
 # MaintenanceTicket
 # ---------------------------------------------------------------------------
+def services_vat_rate():
+    """The VAT % on services (maintenance and rentals) from the settings."""
+    from apps.tenant.core.models import SystemSetting
+    return Decimal(str(getattr(SystemSetting.get_settings(), 'services_vat_rate', 0) or 0))
+
+
 class MaintenanceTicket(models.Model):
     STATUS_PENDING        = 'PENDING'
     STATUS_IN_PROGRESS    = 'IN_PROGRESS'
@@ -151,6 +157,10 @@ class MaintenanceTicket(models.Model):
         'invoicing.POSSession', on_delete=models.SET_NULL, null=True, blank=True,
         related_name='maintenance_tickets', verbose_name=_('وردية الكاشير')
     )
+    # VAT on the service (labor + parts at selling price — prices are net), fixed at delivery
+    vat_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0'), verbose_name=_('نسبة الضريبة %'))
+    vat_amount = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal('0'),
+                                     verbose_name=_('ضريبة القيمة المضافة'))
     cancelled_at = models.DateTimeField(null=True, blank=True, verbose_name=_('وقت الإلغاء'))
     cancelled_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
                                      verbose_name=_('ألغاها'))
@@ -189,6 +199,24 @@ class MaintenanceTicket(models.Model):
     def ticket_profit(self):
         """صافي الربح = المصنعية + (سعر بيع القطع - تكلفة القطع)."""
         return self.labor_cost + (self.parts_selling_total - self.parts_cost_total)
+
+    def current_vat_rate(self):
+        """The rate of this ticket: its own once delivered, else the setting's."""
+        if self.status == self.STATUS_DELIVERED:
+            return self.vat_rate or Decimal('0')
+        return services_vat_rate()
+
+    @property
+    def vat_due(self):
+        from apps.tenant.core.money import money
+        if self.status == self.STATUS_DELIVERED:
+            return self.vat_amount or Decimal('0')
+        return money(self.total_revenue * self.current_vat_rate() / Decimal('100'))
+
+    @property
+    def grand_total(self):
+        """What the customer pays: the service (net) + its VAT."""
+        return self.total_revenue + self.vat_due
 
     @property
     def is_closed(self):
@@ -245,7 +273,10 @@ class MaintenanceTicket(models.Model):
             self.ewallet = ewallet
             self.pos_session = pos_session
 
-            total = self.total_revenue
+            from apps.tenant.core.money import money
+            self.vat_rate = services_vat_rate()                       # the setting's, fixed on the ticket
+            self.vat_amount = money(self.total_revenue * self.vat_rate / Decimal('100'))
+            total = self.total_revenue + self.vat_amount             # the customer pays the VAT on top
             if payment_method == self.PAYMENT_SPLIT:
                 p_amt = Decimal(str(paid_amount or '0'))
                 self.paid_amount = max(Decimal('0'), min(p_amt, total))
@@ -285,7 +316,8 @@ class MaintenanceTicket(models.Model):
             delivered_day = locked.delivered_at.date() if locked.delivered_at else None
             type(self).objects.filter(pk=self.pk).update(
                 status=self.STATUS_DONE, delivered_at=None, delivered_by=None, journal_entry=None,
-                paid_amount=Decimal('0'), remaining_amount=Decimal('0'), pos_session=None, updated_at=timezone.now())
+                paid_amount=Decimal('0'), remaining_amount=Decimal('0'), pos_session=None,
+                vat_rate=Decimal('0'), vat_amount=Decimal('0'), updated_at=timezone.now())
             if locked.technician_id and delivered_day:
                 from apps.tenant.maintenance.commission_models import CommissionRecord
                 CommissionRecord.objects.filter(user_id=locked.technician_id, period_start__lte=delivered_day,

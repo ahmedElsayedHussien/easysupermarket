@@ -42,7 +42,8 @@ def check_ticket_credit(ticket, user):
     from apps.tenant.invoicing.credit_control import check_credit_limit, worst_overdue
     from apps.tenant.invoicing.views import _is_generic_cash_customer
     credit = ticket.remaining_amount if ticket.payment_method == ticket.PAYMENT_SPLIT else (
-        ticket.total_revenue if ticket.payment_method == ticket.PAYMENT_CREDIT else Decimal('0'))
+        ticket.total_revenue + (ticket.vat_amount or Decimal('0'))
+        if ticket.payment_method == ticket.PAYMENT_CREDIT else Decimal('0'))
     credit = Decimal(str(credit or 0))
     if credit <= 0:
         return
@@ -74,7 +75,8 @@ def post_maintenance_journal(ticket, user) -> JournalEntry:
     labor   = ticket.labor_cost
     parts_s = ticket.parts_selling_total   # parts at selling price
     parts_c = ticket.parts_cost_total      # parts at actual FIFO cost
-    total   = ticket.total_revenue         # labor + parts_selling
+    vat     = ticket.vat_amount or Decimal('0')
+    total   = ticket.total_revenue + vat   # labor + parts_selling + VAT: what the customer pays
 
     if total == Decimal('0') and parts_c == Decimal('0'):
         return None  # Nothing to record (free warranty ticket)
@@ -118,6 +120,8 @@ def post_maintenance_journal(ticket, user) -> JournalEntry:
         lines.append((acc_revenue_m, Decimal('0'), labor, 'إيرادات المصنعية'))
     if parts_s > 0:
         lines.append((acc_revenue_s, Decimal('0'), parts_s, 'إيرادات بيع قطع الغيار'))
+    if vat > 0:
+        lines.append((_get_system_account('2130'), Decimal('0'), vat, f'ضريبة قيمة مضافة صيانة #{ticket.id}'))
     if wip_cost > 0:
         lines.append((_get_system_account('1146'), Decimal('0'), wip_cost, 'قطع الغيار من «تحت التنفيذ»'))
     if stock_cost > 0:

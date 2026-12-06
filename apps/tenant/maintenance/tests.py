@@ -13,6 +13,9 @@ class MaintenanceTicketTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.w = build_world()
+        from decimal import Decimal
+        from apps.tenant.core.models import SystemSetting       # these tests are about the flow; VAT: test_vat
+        SystemSetting.objects.update_or_create(pk=1, defaults={'services_vat_rate': Decimal('0')})
 
     def setUp(self):
         stock_in(self.w.product, self.w.warehouse, 10, '3')
@@ -75,6 +78,9 @@ class MaintenanceLifecycleTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.w = build_world()
+        from decimal import Decimal
+        from apps.tenant.core.models import SystemSetting       # these tests are about the flow; VAT: test_vat
+        SystemSetting.objects.update_or_create(pk=1, defaults={'services_vat_rate': Decimal('0')})
 
     def setUp(self):
         stock_in(self.w.product, self.w.warehouse, 10, '3')
