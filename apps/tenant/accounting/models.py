@@ -3352,6 +3352,9 @@ class FixedAsset(models.Model):
         max_digits=18, decimal_places=2, default=Decimal('0.00'),
         verbose_name='مجمع الإهلاك السابق (رصيد افتتاحي)'
     )
+    # the day the books start on the system (like a treasury's / customer's): the opening entry's date — never the
+    # purchase date (a car bought in 2018 would land in closed years and split the opening trial balance)
+    opening_balance_date = models.DateField(null=True, blank=True, verbose_name='تاريخ رصيد أول المدة')
 
     # Depreciation Policy (Straight-Line)
     useful_life_years = models.DecimalField(
@@ -3408,7 +3411,7 @@ class FixedAsset(models.Model):
         permissions = [('revert_fixedasset', 'تصليح الأصول: إلغاء آخر إهلاك، إلغاء الاستبعاد')]
 
     LOCKED_ONCE_POSTED = ('asset_account_id', 'accumulated_depreciation_account_id', 'depreciation_expense_account_id',
-                          'purchase_date')
+                          'purchase_date', 'opening_balance_date')
 
     def __str__(self):
         return f"{self.code} - {self.name} ({self.get_category_display()})"

@@ -80,6 +80,25 @@ class OpeningAssetTests(AssetBase):
         self.assertEqual((bal(account('1210')), bal(account('1220'))), (D('0'), D('0')))
         self.assertFalse(any(r['diff'] for r in svc.register_vs_ledger()))
 
+    def test_an_old_asset_is_booked_at_the_opening_date_not_the_purchase_date(self):
+        from apps.tenant.accounting import periods
+        periods.close_until(datetime.date(Y, 6, 30), self.w.admin)               # an old period closed
+        car = self.asset(opening=True, opening_dep='4000', bought=datetime.date(2018, 3, 1), name='عربية')
+        e = svc.book_asset_opening(car)                                            # no date: today, not 2018
+        self.assertEqual(e.date, TODAY)
+        self.assertEqual(FixedAsset.objects.get(pk=car.pk).opening_balance_date, TODAY)
+        start = datetime.date(Y, 7, 1)
+        van = self.asset(opening=True, bought=datetime.date(2019, 5, 1), name='فان', opening_balance_date=start)
+        self.assertEqual(svc.book_asset_opening(van).date, start)
+        self.assertEqual(FixedAsset.objects.get(pk=van.pk).purchase_date, datetime.date(2019, 5, 1))
+
+    def test_the_command_takes_the_go_live_date(self):
+        old = self.asset(opening=True, bought=datetime.date(2017, 1, 1), name='قديم جدًا')
+        start = datetime.date(Y, 1, 1)
+        call_command('book_asset_openings', '--apply', f'--date={start.isoformat()}')
+        self.assertEqual(svc.opening_entry(old).date, start)
+        self.assertEqual(FixedAsset.objects.get(pk=old.pk).opening_balance_date, start)
+
     def test_the_create_screen_books_it_and_the_command_finds_the_old_ones(self):
         old = self.asset(opening=True, opening_dep='500', name='قديم')
         self.assertEqual([x.pk for x in svc.assets_without_opening()], [old.pk])

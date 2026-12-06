@@ -1040,13 +1040,14 @@ class FixedAssetForm(BaseGlassForm):
         fields = [
             'name', 'category', 'branch', 'location',
             'purchase_date', 'purchase_cost', 'salvage_value',
-            'is_opening_balance', 'opening_accumulated_depreciation',
+            'is_opening_balance', 'opening_accumulated_depreciation', 'opening_balance_date',
             'useful_life_years', 'depreciation_rate',
             'asset_account', 'accumulated_depreciation_account', 'depreciation_expense_account',
             'notes'
         ]
         widgets = {
             'purchase_date': forms.DateInput(attrs={'type': 'date'}),
+            'opening_balance_date': forms.DateInput(attrs={'type': 'date'}),
             'notes': forms.Textarea(attrs={'rows': 2, 'placeholder': 'أي تفاصيل فنية، رقم سيريال، الضمان، إلخ...'}),
         }
 

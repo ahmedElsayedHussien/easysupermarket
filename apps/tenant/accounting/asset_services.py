@@ -49,10 +49,17 @@ def opening_amounts(asset):
     return cost, dep, cost - dep
 
 
+def opening_date(asset):
+    """The opening entry's date: the asset's opening-balance date, else today — like a treasury's (never the
+    purchase date: an old asset would land in closed years and split the opening trial balance)."""
+    return asset.opening_balance_date or timezone.localdate()
+
+
 def book_asset_opening(asset):
     """The opening entry of an asset that existed before the system (like a treasury's book_opening_balance):
     Dr the asset account (cost) / Cr the accumulated depreciation (its opening part, if any) / Cr 3999 (the net),
-    dated the purchase date, reference OPENING-ASSET-<id>. Idempotent: a posted one is returned as it is."""
+    dated its opening-balance date (else today), reference OPENING-ASSET-<id>. Idempotent: a posted one is
+    returned as it is."""
     from apps.tenant.services.journal_service import _get_system_account
     from .models import JournalEntry, JournalItem
     cost, dep, net = opening_amounts(asset)
@@ -66,7 +73,10 @@ def book_asset_opening(asset):
             existing.items.all().delete()
             entry = existing
         else:
-            entry = JournalEntry.objects.create(date=asset.purchase_date, reference=opening_reference(asset),
+            if not asset.opening_balance_date:                # the date it is booked at is kept on the asset
+                asset.opening_balance_date = opening_date(asset)
+                type(asset).objects.filter(pk=asset.pk).update(opening_balance_date=asset.opening_balance_date)
+            entry = JournalEntry.objects.create(date=asset.opening_balance_date, reference=opening_reference(asset),
                                                 description=f'رصيد افتتاحي - أصل {asset.code} {asset.name}',
                                                 status=JournalEntry.DRAFT)
         from django.contrib.contenttypes.models import ContentType
