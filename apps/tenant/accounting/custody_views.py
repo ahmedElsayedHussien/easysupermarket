@@ -163,7 +163,8 @@ def fiscal_years_view(request):
                 until = parse_date(request.POST.get('until') or '')
                 if until is None:
                     raise ValidationError('اختار التاريخ اللي هتقفل لحده.')
-                periods.close_until(until, request.user, request.POST.get('note', ''))
+                periods.close_until(until, request.user, request.POST.get('note', ''),
+                                    accept_inventory_gap=bool(request.POST.get('accept_inventory_gap')))
                 messages.success(request, f'الدفاتر اتقفلت لحد {until:%d/%m/%Y} — مفيش ترحيل بتاريخ قبله.')
             else:
                 if not request.user.has_perm('accounting.reopen_periodclose'):
@@ -188,7 +189,8 @@ def fiscal_years_view(request):
                 fy.reopen_year(get_object_or_404(FiscalYearClose, year=year), user=request.user)
                 messages.success(request, f'اتفتحت سنة {year} تاني واتعكس قيد إقفالها.')
             else:
-                c = fy.close_year(year, user=request.user)
+                c = fy.close_year(year, user=request.user,
+                                  accept_inventory_gap=bool(request.POST.get('accept_inventory_gap')))
                 messages.success(request, f'اتقفلت سنة {year}: صافي {"ربح" if c.net_profit >= 0 else "خسارة"} {abs(c.net_profit)} اتنقل للأرباح المحتجزة، والدفاتر اتقفلت لحد 31/12/{year}.')
         except ValidationError as e:
             messages.error(request, ' '.join(e.messages))

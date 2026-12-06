@@ -25,12 +25,13 @@
 <div class="fy">
     <div class="fy-panel">
         <h1>🗓️ إقفال الشهور</h1>
-        <p class="note">الدفاتر مقفولة لحد: <strong>{% if lock_date %}{{ lock_date|date:"d/m/Y" }}{% else %}مفيش قفل{% endif %}</strong> — أي ترحيل أو تعديل بتاريخ قبله أو فيه مرفوض. الإقفال بيترفض لو فيه قيود مسودة في الفترة أو القيود مش متوازنة.</p>
+        <p class="note">الدفاتر مقفولة لحد: <strong>{% if lock_date %}{{ lock_date|date:"d/m/Y" }}{% else %}مفيش قفل{% endif %}</strong> — أي ترحيل أو تعديل بتاريخ قبله أو فيه مرفوض. الإقفال بيترفض لو فيه مستندات أو قيود مسودة في الفترة، أو تحويلات بالطريق، أو ورديات مفتوحة، أو طلبات تحميل/تفريغ معلّقة، أو القيود مش متوازنة. فرق المخزون بس يعدّي بتأكيد.</p>
         {% if can_close_period %}
         <form method="post" style="display:flex;flex-wrap:wrap;gap:.5rem;align-items:flex-end;margin-top:.75rem;">{% csrf_token %}
             <input type="hidden" name="action" value="close_period">
             <label style="flex:1;min-width:150px;"><span class="sub">اقفل لحد تاريخ</span><input type="date" name="until" class="form-control" required></label>
             <label style="flex:2;min-width:200px;"><span class="sub">ملاحظة</span><input name="note" class="form-control" maxlength="255"></label>
+            <label class="sub" style="display:flex;gap:.3rem;align-items:center;" title="لو قيمة المخزون مش مطابقة لحساب المخزون في الأستاذ"><input type="checkbox" name="accept_inventory_gap" value="1"> اقفل رغم فرق المخزون (بيتسجل)</label>
             <button class="fy-btn" onclick="return confirm('إقفال الدفاتر لحد التاريخ ده؟');">إقفال</button>
         </form>
         {% endif %}
@@ -74,7 +75,8 @@
                         {% if r.close.closing_entry_id %}<a class="fy-btn ghost" style="text-decoration:none;" href="{% url 'accounting:journal_detail' r.close.closing_entry_id %}">🧾 القيد</a>{% endif %}
                         {% if can_close %}
                         <form method="post" style="display:inline;">{% csrf_token %}<input type="hidden" name="year" value="{{ r.year|stringformat:'d' }}">
-                            {% if r.can_close %}<button name="action" value="close" class="fy-btn" onclick="return confirm('إقفال سنة {{ r.year|stringformat:'d' }} وقفل دفاترها؟');">إقفال</button>{% endif %}
+                            {% if r.can_close %}<label class="sub" style="display:inline-flex;gap:.2rem;align-items:center;"><input type="checkbox" name="accept_inventory_gap" value="1"> رغم فرق المخزون</label>
+                            <button name="action" value="close" class="fy-btn" onclick="return confirm('إقفال سنة {{ r.year|stringformat:'d' }} وقفل دفاترها؟');">إقفال</button>{% endif %}
                             {% if r.can_reopen %}<button name="action" value="reopen" class="fy-btn ghost" onclick="return confirm('فتح سنة {{ r.year|stringformat:'d' }} تاني وعكس قيد إقفالها؟');">إعادة فتح</button>{% endif %}
                         </form>
                         {% endif %}

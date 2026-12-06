@@ -17,6 +17,7 @@ from .models import Account, FiscalYearClose, JournalEntry, JournalItem
 
 ZERO = Decimal('0')
 MONEY = DecimalField(max_digits=20, decimal_places=2)
+EXACT = DecimalField(max_digits=22, decimal_places=4)          # JournalItem's precision: the closing entry balances
 RETAINED_EARNINGS = '3200'
 
 
@@ -56,7 +57,7 @@ def years_overview():
     return rows
 
 
-def close_year(year, user=None):
+def close_year(year, user=None, accept_inventory_gap=False):
     from apps.tenant.core.models import SystemSetting
     from apps.tenant.services.journal_service import _get_system_account, unique_reference
     end = datetime.date(year, 12, 31)
@@ -75,9 +76,13 @@ def close_year(year, user=None):
     lock = settings.accounting_lock_date
     if lock and lock >= end:
         raise ValidationError(f'الدفاتر مقفولة لحد {lock} — افتح القفل الأول من الإعدادات أو اختار سنة بعده.')
+    from .periods import checked_note
+    # the same checks as closing a period, on what is still open of the year
+    start_after = max(lock, datetime.date(year - 1, 12, 31)) if lock else None
+    note = checked_note(start_after, end, '', accept_inventory_gap)
     with transaction.atomic():
-        rows = (_year_items(year).values('account_id').annotate(
-            net=Coalesce(Sum(F('debit') - F('credit')), Value(ZERO), output_field=MONEY)).exclude(net=0))
+        rows = list(_year_items(year).values('account_id').annotate(
+            net=Coalesce(Sum(F('debit') - F('credit')), Value(ZERO), output_field=EXACT)).exclude(net=0))
         accounts = {a.id: a for a in Account.objects.filter(id__in=[r['account_id'] for r in rows])}
         summary = year_summary(year)
         entry = JournalEntry.objects.create(date=end, reference=unique_reference(f'FY-{year}-CLOSE'),
@@ -88,7 +93,8 @@ def close_year(year, user=None):
             JournalItem.objects.create(entry=entry, account=accounts[r['account_id']],
                                        debit=-net if net < 0 else ZERO, credit=net if net > 0 else ZERO,
                                        description=f'إقفال {year}')
-        profit = summary['net_profit']
+        # the profit from the very rows closed (4 places): the entry always balances; year_summary is for display
+        profit = -sum((r['net'] for r in rows), ZERO)
         if profit:
             JournalItem.objects.create(entry=entry, account=_get_system_account(RETAINED_EARNINGS),
                                        debit=-profit if profit < 0 else ZERO, credit=profit if profit > 0 else ZERO,
@@ -99,6 +105,10 @@ def close_year(year, user=None):
         close = FiscalYearClose.objects.create(year=year, revenue=summary['revenue'], expenses=summary['expenses'],
                                                net_profit=profit, closing_entry=entry, previous_lock_date=lock,
                                                closed_by=user)
+        if note:
+            from .models import PeriodClose
+            PeriodClose.objects.create(action=PeriodClose.CLOSE, lock_date=end, previous_lock_date=lock, user=user,
+                                       note=f'إقفال سنة {year} {note}'[:255])
         settings.accounting_lock_date = end
         settings.save(update_fields=['accounting_lock_date'])
     return close
@@ -107,13 +117,20 @@ def close_year(year, user=None):
 def reopen_year(close, user=None):
     from apps.tenant.core.models import SystemSetting
     from apps.tenant.services.journal_service import reverse_journal_entry
+    from .models import PeriodClose
     latest = FiscalYearClose.objects.order_by('-year').first()
     if latest is None or latest.pk != close.pk:
         raise ValidationError('ينفع تفتح آخر سنة مقفولة بس.')
     with transaction.atomic():
-        settings = SystemSetting.get_settings()
+        settings = SystemSetting.objects.select_for_update().get(pk=SystemSetting.get_settings().pk)
+        lock = settings.accounting_lock_date
+        if lock and lock > datetime.date(close.year, 12, 31):
+            raise ValidationError(f'فيه فترات بعد سنة {close.year} مقفولة (لحد {lock:%d/%m/%Y}) — افتح الفترات اللي '
+                                  'بعد السنة الأول من إقفال الفترات.')
         settings.accounting_lock_date = close.previous_lock_date
         settings.save(update_fields=['accounting_lock_date'])
+        PeriodClose.objects.create(action=PeriodClose.REOPEN, lock_date=close.previous_lock_date,
+                                   previous_lock_date=lock, user=user, note=f'إعادة فتح سنة {close.year}')
         if close.closing_entry_id and not close.closing_entry.is_reversed:
             reverse_journal_entry(close.closing_entry, reason=f'إعادة فتح سنة {close.year}', user=user,
                                   date=datetime.date(close.year, 12, 31))
