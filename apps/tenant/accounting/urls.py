@@ -121,6 +121,10 @@ urlpatterns = [
     path('cheques/<int:pk>/clear-payable/', views.ChequeClearPayableActionView.as_view(), name='cheque_clear_payable'),
     path('cheques/<int:pk>/cancel-payable/', views.ChequeCancelPayableActionView.as_view(), name='cheque_cancel_payable'),
     path('cheques/<int:pk>/revert/', views.ChequeRevertActionView.as_view(), name='cheque_revert'),
+    path('fixed-assets/<int:pk>/revert-depreciation/', views.fixed_asset_revert_depreciation, name='fixed_asset_revert_depreciation'),
+    path('fixed-assets/<int:pk>/revert-disposal/', views.fixed_asset_revert_disposal, name='fixed_asset_revert_disposal'),
+    path('fixed-assets/register-vs-ledger/', views.fixed_asset_register_vs_ledger, name='fixed_asset_register_vs_ledger'),
+    path('loans/<int:pk>/revert-installment/', views.loan_revert_installment, name='loan_revert_installment'),
     path('cheques/<int:pk>/cancel-receivable/', views.ChequeCancelReceivableActionView.as_view(), name='cheque_cancel_receivable'),
     path('cheques/<int:pk>/represent/', views.ChequeRepresentActionView.as_view(), name='cheque_represent'),
 

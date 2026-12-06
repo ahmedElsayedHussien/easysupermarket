@@ -12,6 +12,7 @@
             <small class="text-white-50">إدارة الأصول الثابتة، جداول الاستهلاك الدوري، واحتساب الإهلاك بضغطة زر</small>
         </div>
         <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+            <a href="{% url 'accounting:fixed_asset_register_vs_ledger' %}" class="btn btn-outline-light" style="border-radius: 8px; padding: 0.55rem 1.1rem;">📒 السجل مقابل الأستاذ</a>
             <a href="{% url 'accounting:fixed_asset_depreciation_run' %}" class="btn" style="background: linear-gradient(135deg, #ff7300, #ff9500); border: none; color: #fff; font-weight: 700; border-radius: 8px; box-shadow: 0 4px 15px rgba(255,115,0,0.4); padding: 0.55rem 1.25rem;">
                 <i class="fas fa-bolt"></i> تشغيل الإهلاك الشهري
             </a>

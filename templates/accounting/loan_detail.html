@@ -454,4 +454,14 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 });
 </script>
+
+{% if perms.accounting.revert_loaninstallment %}
+<div style="margin: 1rem auto; max-width: 1100px; padding: 1rem 1.2rem; border-radius: 12px; border: 1px solid rgba(239,68,68,.35); background: rgba(239,68,68,.05);">
+    <h5 style="color:#f87171; margin:0 0 .6rem;">🛠️ إلغاء سداد آخر قسط</h5>
+    <form method="post" action="{% url 'accounting:loan_revert_installment' loan.pk %}" style="display:flex; gap:.4rem;" onsubmit="return confirm('إلغاء سداد آخر قسط مدفوع بقيد عكسي؟');">
+        {% csrf_token %}<input name="reason" required minlength="3" placeholder="سبب الإلغاء (إجباري)" class="form-control form-control-sm">
+        <button class="btn btn-outline-danger btn-sm">↩️ إلغاء سداد آخر قسط</button>
+    </form>
+</div>
+{% endif %}
 {% endblock %}

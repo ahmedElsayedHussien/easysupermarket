@@ -3405,11 +3405,23 @@ class FixedAsset(models.Model):
         verbose_name = 'أصل ثابت'
         verbose_name_plural = 'الأصول الثابتة'
         ordering = ['-purchase_date', '-id']
+        permissions = [('revert_fixedasset', 'تصليح الأصول: إلغاء آخر إهلاك، إلغاء الاستبعاد')]
+
+    LOCKED_ONCE_POSTED = ('asset_account_id', 'accumulated_depreciation_account_id', 'depreciation_expense_account_id',
+                          'purchase_date')
 
     def __str__(self):
         return f"{self.code} - {self.name} ({self.get_category_display()})"
 
     def save(self, *args, **kwargs):
+        if self.pk and kwargs.get('update_fields') is None:
+            # the accounts and the purchase date are locked once the asset has a purchase / opening entry or a
+            # depreciation log (the useful life and the salvage value stay: a new estimate, for what is to come)
+            old = FixedAsset.objects.filter(pk=self.pk).values(*self.LOCKED_ONCE_POSTED).first()
+            if old and any(old[f] != getattr(self, f) for f in self.LOCKED_ONCE_POSTED):
+                from .asset_services import has_postings
+                if has_postings(self):
+                    raise ValidationError('حسابات الأصل وتاريخ شرائه مقفولين: عليه قيد شراء أو افتتاحي أو إهلاك.')
         if not self.code:
             # race-safe; the surrounding view (FixedAssetCreateView) runs inside transaction.atomic()
             self.code = _next_doc_number('fixed_asset', FixedAsset, 'code', "AST-", width=4)
@@ -3597,6 +3609,7 @@ class Loan(models.Model):
         verbose_name = 'قرض / تمويل'
         verbose_name_plural = 'القروض والتسهيلات'
         ordering = ['-start_date', '-id']
+        permissions = [('revert_loaninstallment', 'إلغاء سداد آخر قسط قرض')]
 
     def __str__(self):
         return f"{self.code} - {self.name} ({self.lender_name})"

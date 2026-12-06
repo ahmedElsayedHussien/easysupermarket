@@ -1,0 +1,26 @@
+{% extends 'base.html' %}
+{% block title %}{{ title }}{% endblock %}
+{% block extra_css %}{% include "invoicing/_van_css.html" %}{% endblock %}
+{% block content %}
+<div class="vn">
+    <div class="vn-panel">
+        <div class="vn-head"><h1>📒 {{ title }}</h1>
+            <a class="vn-btn" href="{% url 'accounting:fixed_asset_list' %}" style="margin-inline-start:auto;">↩ الأصول الثابتة</a></div>
+        <p class="note">لكل حساب أصل: تكلفة الأصول غير المستبعدة في السجل مقابل رصيد الحساب في الأستاذ. ولكل حساب مجمع: الإهلاك الافتتاحي والمسجّل للأصول غير المستبعدة مقابل رصيده الدائن. أي فرق معناه حركة على الحساب من غير السجل أو أصل من غير قيده.</p>
+        {% if unbooked %}<p class="note warn">⚠️ فيه {{ unbooked|length }} أصل افتتاحي من غير قيد افتتاحي — شغّل <code>manage.py book_asset_openings --apply</code> بعد ما تراجع القايمة.</p>{% endif %}
+    </div>
+    <div class="vn-panel">
+        <table class="tbl">
+            <thead><tr><th>الحساب</th><th>النوع</th><th>السجل</th><th>الأستاذ</th><th>الفرق</th></tr></thead>
+            <tbody>
+            {% for r in rows %}
+            <tr><td>{{ r.account.code }} — {{ r.account.name }}</td><td>{{ r.kind }}</td>
+                <td>{{ r.register|floatformat:"2g" }}</td><td>{{ r.ledger|floatformat:"2g" }}</td>
+                <td class="{% if r.diff %}warn{% endif %}">{{ r.diff|floatformat:"2g" }}</td></tr>
+            {% empty %}<tr><td colspan="5">مفيش أصول.</td></tr>{% endfor %}
+            </tbody>
+        </table>
+        {% if rows and not any_diff %}<p class="note">✅ السجل مطابق للأستاذ.</p>{% endif %}
+    </div>
+</div>
+{% endblock %}

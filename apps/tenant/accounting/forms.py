@@ -1,3 +1,4 @@
+from django.core.exceptions import ValidationError
 from django.utils import timezone
 from django import forms
 from django.forms import inlineformset_factory
@@ -1076,6 +1077,12 @@ class FixedAssetForm(BaseGlassForm):
             self.fields['treasury'].widget = forms.HiddenInput()
             self.fields['bank_account'].widget = forms.HiddenInput()
             self.fields['supplier'].widget = forms.HiddenInput()
+            from .asset_services import has_postings
+            if has_postings(self.instance):
+                for name in ('asset_account', 'accumulated_depreciation_account', 'depreciation_expense_account',
+                             'purchase_date'):
+                    self.fields[name].disabled = True
+                    self.fields[name].help_text = 'مقفول: الأصل عليه قيد شراء أو افتتاحي أو إهلاك.'
 
         # Limit account choices to active leaves
         self.fields['asset_account'].queryset = Account.objects.filter(account_type=Account.ASSET, is_active=True)
@@ -1208,7 +1215,15 @@ class FixedAssetDepreciationRunForm(forms.Form):
         if not cleaned_data.get('month'):
             cleaned_data['month'] = str(today.month)
         if not cleaned_data.get('run_date'):
-            cleaned_data['run_date'] = today
+            from .asset_services import month_end
+            cleaned_data['run_date'] = min(month_end(cleaned_data['year'], cleaned_data['month']), today) \
+                if (int(cleaned_data['year']), int(cleaned_data['month'])) == (today.year, today.month) \
+                else month_end(cleaned_data['year'], cleaned_data['month'])
+        from .asset_services import check_run_date
+        try:
+            check_run_date(cleaned_data['year'], cleaned_data['month'], cleaned_data['run_date'])
+        except ValidationError as e:
+            self.add_error('run_date', e.messages[0])
         return cleaned_data
 
 

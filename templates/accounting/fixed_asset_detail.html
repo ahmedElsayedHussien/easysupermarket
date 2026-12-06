@@ -319,4 +319,24 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 </script>
 {% endif %}
+
+{% if perms.accounting.revert_fixedasset %}
+<div style="margin: 1rem auto; max-width: 1100px; padding: 1rem 1.2rem; border-radius: 12px; border: 1px solid rgba(239,68,68,.35); background: rgba(239,68,68,.05);">
+    <h5 style="color:#f87171; margin:0 0 .6rem;">🛠️ تصليح الأصل</h5>
+    <div style="display:flex; gap:.8rem; flex-wrap:wrap;">
+        {% if asset.status != 'DISPOSED' and logs %}
+        <form method="post" action="{% url 'accounting:fixed_asset_revert_depreciation' asset.pk %}" style="display:flex; gap:.4rem;" onsubmit="return confirm('إلغاء آخر إهلاك للأصل ده بقيد؟');">
+            {% csrf_token %}<input name="reason" required minlength="3" placeholder="سبب الإلغاء (إجباري)" class="form-control form-control-sm">
+            <button class="btn btn-outline-danger btn-sm">↩️ إلغاء آخر إهلاك</button>
+        </form>
+        {% endif %}
+        {% if asset.status == 'DISPOSED' %}
+        <form method="post" action="{% url 'accounting:fixed_asset_revert_disposal' asset.pk %}" style="display:flex; gap:.4rem;" onsubmit="return confirm('إلغاء استبعاد الأصل بقيد عكسي؟');">
+            {% csrf_token %}<input name="reason" required minlength="3" placeholder="سبب الإلغاء (إجباري)" class="form-control form-control-sm">
+            <button class="btn btn-outline-danger btn-sm">↩️ إلغاء الاستبعاد</button>
+        </form>
+        {% endif %}
+    </div>
+</div>
+{% endif %}
 {% endblock %}

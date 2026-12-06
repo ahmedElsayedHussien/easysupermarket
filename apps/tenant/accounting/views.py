@@ -5,7 +5,7 @@ from django.contrib.auth.decorators import login_required
 from django.views.decorators.http import require_POST
 from django.contrib.auth.mixins import LoginRequiredMixin
 from apps.tenant.core.mixins import CustomPermissionRequiredMixin
-from apps.tenant.core.decorators import custom_permission_required, is_admin_user
+from apps.tenant.core.decorators import any_permission_required, custom_permission_required, is_admin_user
 
 import datetime
 from decimal import Decimal, InvalidOperation
@@ -2646,6 +2646,14 @@ class FixedAssetCreateView(CustomPermissionRequiredMixin, CreateView):
 
             asset.save()
 
+            from .asset_services import book_asset_opening, supplier_payable_account
+            if asset.is_opening_balance or pay_type == 'OPENING':
+                # an asset that existed before the system: its own opening entry (like a treasury's)
+                if not asset.is_opening_balance:
+                    asset.is_opening_balance = True
+                    asset.save(update_fields=['is_opening_balance'])
+                book_asset_opening(asset)
+
             # إثبات قيد الشراء في حال الشراء الجديد
             if not asset.is_opening_balance and pay_type != 'OPENING':
                 ref = _unique_reference(f"AST-PUR-{asset.purchase_date.year}-{asset.id:04d}")
@@ -2659,27 +2667,31 @@ class FixedAssetCreateView(CustomPermissionRequiredMixin, CreateView):
                     credit_acc = bank_account.ensure_account()
                     desc_suffix = f"سداد بنكي من {bank_account.name}"
                 elif pay_type == 'SUPPLIER' and supplier:
-                    credit_acc = supplier.account or _get_system_account('2110')
+                    credit_acc = supplier_payable_account(supplier)          # his own account, never 2110
                     desc_suffix = f"شراء آجل من المورد {supplier.name}"
 
                 if credit_acc:
-                    entry = JournalEntry.objects.create(
-                        date=asset.purchase_date,
-                        reference=ref,
-                        description=f"إثبات شراء أصل ثابت {asset.code} - {asset.name} ({desc_suffix})",
-                        status=JournalEntry.POSTED
-                    )
-                    JournalItem.objects.create(
-                        entry=entry, account=asset.asset_account, debit=asset.purchase_cost, credit=Decimal('0.00'),
-                        description=f"تكلفة شراء أصل {asset.name}"
-                    )
-                    JournalItem.objects.create(
-                        entry=entry, account=credit_acc, debit=Decimal('0.00'), credit=asset.purchase_cost,
-                        description=f"سداد تكلفة أصل {asset.name}"
-                    )
-                    entry.post()
-                    asset.purchase_entry = entry
-                    asset.save(update_fields=['purchase_entry'])
+                    def _book():
+                        entry = JournalEntry.objects.create(
+                            date=asset.purchase_date,
+                            reference=ref,
+                            description=f"إثبات شراء أصل ثابت {asset.code} - {asset.name} ({desc_suffix})",
+                            status=JournalEntry.POSTED
+                        )
+                        JournalItem.objects.create(
+                            entry=entry, account=asset.asset_account, debit=asset.purchase_cost, credit=Decimal('0.00'),
+                            description=f"تكلفة شراء أصل {asset.name}"
+                        )
+                        JournalItem.objects.create(
+                            entry=entry, account=credit_acc, debit=Decimal('0.00'), credit=asset.purchase_cost,
+                            description=f"سداد تكلفة أصل {asset.name}"
+                        )
+                        entry.post()
+                        asset.purchase_entry = entry
+                        asset.save(update_fields=['purchase_entry'])
+                    # a cash / bank purchase never takes the box below zero (locked)
+                    from .models import guard_money_out
+                    guard_money_out({credit_acc.pk} if pay_type in ('TREASURY', 'BANK') else set(), _book)
 
             messages.success(self.request, f"تمت إضافة الأصل {asset.name} ({asset.code}) بنجاح.")
             return redirect('accounting:fixed_asset_detail', pk=asset.pk)
@@ -2779,10 +2791,8 @@ class FixedAssetDisposalView(CustomPermissionRequiredMixin, View):
             gain_or_loss = disposal_amount - net_book_val
 
             # one disposal per asset -> the reference is unique by construction (no time-suffix hack)
-            ref = f"AST-DISP-{disposal_date.year}-{asset.id:04d}"
-            if JournalEntry.objects.filter(reference=ref).exists():
-                messages.error(request, f'يوجد قيد استبعاد سابق بالمرجع {ref} لهذا الأصل. برجاء مراجعته قبل إعادة الاستبعاد.')
-                return redirect('accounting:fixed_asset_detail', pk=asset.pk)
+            # a disposal undone («إلغاء الاستبعاد») may be redone: the next free reference
+            ref = _unique_reference(f"AST-DISP-{disposal_date.year}-{asset.id:04d}")
 
             entry = JournalEntry.objects.create(
                 date=disposal_date,
@@ -2849,10 +2859,12 @@ class FixedAssetDepreciationRunView(CustomPermissionRequiredMixin, View):
         year = int(request.GET.get('year', today.year))
         month = int(request.GET.get('month', today.month))
 
+        from .asset_services import month_end
         form = FixedAssetDepreciationRunForm(initial={
             'year': year,
             'month': month,
-            'run_date': today,
+            'run_date': min(month_end(year, month), today) if (year, month) == (today.year, today.month)
+            else month_end(year, month),
             'notes': f"إهلاك الأصول الثابتة عن شهر {month:02d} / {year}"
         })
 
@@ -2870,7 +2882,8 @@ class FixedAssetDepreciationRunView(CustomPermissionRequiredMixin, View):
             remaining = max(asset.depreciable_base - asset.total_accumulated_depreciation, Decimal('0.00'))
             amount_to_depreciate = min(monthly_amount, remaining)
 
-            can_run = not is_already_run and amount_to_depreciate > Decimal('0.00') and asset.purchase_date <= today
+            from .asset_services import in_month
+            can_run = not is_already_run and amount_to_depreciate > Decimal('0.00') and in_month(asset, year, month)
 
             if can_run:
                 total_run_depreciation += amount_to_depreciate
@@ -2932,7 +2945,8 @@ class FixedAssetDepreciationRunView(CustomPermissionRequiredMixin, View):
         for asset in all_active_assets:
             if asset.id in already_run_asset_ids:
                 continue
-            if asset.purchase_date > run_date:
+            from .asset_services import in_month
+            if not in_month(asset, year, month):              # bought after the month: not in its run
                 continue
             monthly_amount = asset.monthly_depreciation_amount
             remaining = max(asset.depreciable_base - asset.total_accumulated_depreciation, Decimal('0.00'))
@@ -3233,10 +3247,15 @@ class LoanInstallmentPayView(CustomPermissionRequiredMixin, View):
                 return redirect('accounting:loan_detail', pk=loan.pk)
 
             # one payment per installment -> unique by construction (no time-suffix hack)
-            ref = f"LOAN-PAY-{pay_date.year}-{loan.id:04d}-{installment.installment_number:02d}"
-            if JournalEntry.objects.filter(reference=ref).exists():
-                messages.error(request, f'يوجد قيد سداد سابق بالمرجع {ref} لهذا القسط. برجاء مراجعته.')
-                return redirect('accounting:loan_detail', pk=loan.pk)
+            # a payment undone («إلغاء سداد قسط») may be redone: the next free reference
+            ref = _unique_reference(f"LOAN-PAY-{pay_date.year}-{loan.id:04d}-{installment.installment_number:02d}")
+
+            # the box never pays what it doesn't hold — locked, so two payments at once are counted in turn
+            Account.objects.select_for_update(of=('self',)).filter(pk=payment_account.pk).first()
+            before_balance = Account.objects.get(pk=payment_account.pk).current_balance
+            if before_balance < installment.total_amount:
+                raise ValidationError(f'رصيد «{dest_name}» مش مكفي: فيه {before_balance:,.2f} والقسط '
+                                      f'{installment.total_amount:,.2f}.')
 
             entry = JournalEntry.objects.create(
                 date=pay_date,
@@ -3305,6 +3324,7 @@ def partner_open_invoices(request):
 
 
 @login_required
+@any_permission_required(admin_only=True, json=False, redirect_url='accounting:liquidity_dashboard')
 @require_POST
 def money_box_adjust_opening(request, kind, pk):
     """«تعديل الرصيد الافتتاحي» of a treasury / bank / wallet — the admin only: the old opening entry is reversed and a
@@ -3334,3 +3354,56 @@ def money_box_adjust_opening(request, kind, pk):
         return redirect(back, pk=pk)
     messages.success(request, f'اتعدّل الرصيد الافتتاحي لـ «{box.name}» (قيد عكسي للقديم + قيد جديد).')
     return redirect(back, pk=pk)
+
+
+# --- الأصول والقروض: التصليح وسجل الأصول مقابل الأستاذ ---------------------------------------------------------------
+
+def _fix_action(request, run, back):
+    try:
+        run()
+        messages.success(request, 'اتعمل التصليح بقيد واتسجّل.')
+    except ValidationError as e:
+        messages.error(request, _error_text(e))
+    return redirect(*back)
+
+
+@login_required
+@any_permission_required('accounting.revert_fixedasset', json=False, redirect_url='accounting:fixed_asset_list')
+@require_POST
+def fixed_asset_revert_depreciation(request, pk):
+    from .asset_services import revert_last_depreciation
+    asset = get_object_or_404(FixedAsset, pk=pk)
+    return _fix_action(request, lambda: revert_last_depreciation(asset, request.POST.get('reason'), request.user),
+                       ('accounting:fixed_asset_detail', pk))
+
+
+@login_required
+@any_permission_required('accounting.revert_fixedasset', json=False, redirect_url='accounting:fixed_asset_list')
+@require_POST
+def fixed_asset_revert_disposal(request, pk):
+    from .asset_services import revert_disposal
+    asset = get_object_or_404(FixedAsset, pk=pk)
+    return _fix_action(request, lambda: revert_disposal(asset, request.POST.get('reason'), request.user),
+                       ('accounting:fixed_asset_detail', pk))
+
+
+@login_required
+@any_permission_required('accounting.revert_loaninstallment', json=False, redirect_url='accounting:loan_list')
+@require_POST
+def loan_revert_installment(request, pk):
+    from .asset_services import revert_last_installment
+    loan = get_object_or_404(Loan, pk=pk)
+    return _fix_action(request, lambda: revert_last_installment(loan, request.POST.get('reason'), request.user),
+                       ('accounting:loan_detail', pk))
+
+
+@login_required
+@custom_permission_required('accounting.view_fixedasset', redirect_url='core:main_screen')
+def fixed_asset_register_vs_ledger(request):
+    """«سجل الأصول مقابل الأستاذ»: per asset / accumulated-depreciation account, the register against the ledger."""
+    from .asset_services import assets_without_opening, register_vs_ledger
+    rows = register_vs_ledger()
+    return render(request, 'accounting/fixed_asset_register_vs_ledger.html', {
+        'title': 'سجل الأصول مقابل الأستاذ', 'rows': rows,
+        'any_diff': any(r['diff'] for r in rows), 'unbooked': assets_without_opening(),
+    })
