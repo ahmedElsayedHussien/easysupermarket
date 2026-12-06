@@ -282,5 +282,9 @@ class BranchPosDefaultsTests(TestCase):
             voucher_type=Voucher.RECEIPT, amount=D('10'), partner=self.w.customer,
             account=self.w.customer.receivable_account, payment_method=Voucher.CASH, branch=self.w.branch,
         )
+        # payment_account is read only (nothing chosen yet); confirm_voucher picks the document branch's default
+        self.assertIsNone(v.payment_account)
+        Voucher.objects.get(pk=v.pk).confirm_voucher()
+        v = Voucher.objects.get(pk=v.pk)
+        self.assertEqual(v.treasury, self.branch_treasury)
         self.assertEqual(v.payment_account, self.branch_treasury.ensure_account())
-        self.assertEqual(Voucher.objects.get(pk=v.pk).treasury, self.branch_treasury)
