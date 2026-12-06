@@ -399,6 +399,10 @@ class Rental(models.Model):
             Rental.objects.filter(pk=self.pk).update(updated_at=timezone.now(), **fields)
             for k, v in fields.items():
                 setattr(self, k, v)
+            from apps.tenant.core.audit import _write          # update() sends no signal: the return is logged here
+            _write('UPDATE', self, {'الحالة': [self.STATUS_ACTIVE, self.STATUS_RETURNED],
+                                    'المبلغ المسترد': [None, str(refund_amount)],
+                                    'الغرامة': [None, str(penalty_amount)]}, user=user)
 
     def __str__(self):
         return f"عقد إيجار {self.id} - {self.equipment.name}"
