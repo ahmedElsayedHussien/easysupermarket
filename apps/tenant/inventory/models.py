@@ -23,6 +23,18 @@ from apps.tenant.core.money import unit
 # Warehouse
 # ---------------------------------------------------------------------------
 
+VAN_WAREHOUSE_MESSAGE = 'مخزن عربية المندوب بيتحرك بطلب تحميل/تفريغ، والعجز بفاتورة عجز.'
+
+
+def van_warehouse_ids():
+    """Every rep's van and «توالف العربية»: they move only through loading / unloading orders and the rep's own
+    screens (custody), never an ordinary adjustment, stocktake or transfer."""
+    from apps.tenant.invoicing.models import SalesRep
+    ids = set(SalesRep.objects.exclude(van_warehouse=None).values_list('van_warehouse_id', flat=True))
+    ids |= set(SalesRep.objects.exclude(van_damaged_warehouse=None).values_list('van_damaged_warehouse_id', flat=True))
+    return ids
+
+
 def damaged_warehouses_of(branch_id):
     """The branch's damaged-goods warehouses (is_damaged, active) — never a rep's «توالف العربية»."""
     from apps.tenant.invoicing.models import SalesRep
@@ -679,6 +691,9 @@ class StockAdjustment(models.Model):
     date = models.DateField(default=timezone.localdate, verbose_name=_('التاريخ'))
     reason = models.CharField(max_length=255, verbose_name=_('السبب / البيان'))
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='DRAFT', verbose_name=_('الحالة'))
+    # a stocktake: when the server took the book quantities (system_quantity) — the variance is the count against
+    # THAT snapshot, applied to the stock as it is at confirmation (sales / receipts in between stay as they were)
+    counted_at = models.DateTimeField(null=True, blank=True, verbose_name=_('وقت لقطة الجرد'))
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,

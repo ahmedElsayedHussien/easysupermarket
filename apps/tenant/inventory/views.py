@@ -1160,8 +1160,18 @@ def adjustment_list(request):
 @login_required
 @custom_permission_required('inventory.view_stockadjustment', redirect_url='core:main_screen')
 def adjustment_detail(request, pk):
-    adj = get_object_or_404(StockAdjustment.objects.select_related('warehouse', 'created_by').prefetch_related('lines__product', 'lines__uom__uom'), pk=pk)
-    return render(request, 'inventory/adjustment_detail.html', {'adjustment': adj, 'title': f'تفاصيل التسوية #{adj.id}'})
+    from apps.tenant.core.access import filter_by_branch
+    adj = get_object_or_404(filter_by_branch(StockAdjustment.objects.select_related('warehouse', 'created_by')
+                                             .prefetch_related('lines__product', 'lines__uom__uom'),
+                                             request, 'warehouse__branch'), pk=pk)
+    moved_since = None
+    if adj.adjustment_type == 'STOCKTAKE' and adj.status == 'DRAFT' and adj.counted_at:
+        # sales / receipts of the counted products since the count: the variance stays the count's (said here)
+        moved_since = StockMovement.objects.filter(
+            warehouse=adj.warehouse, product_id__in=adj.lines.values('product_id'),
+            created_at__gt=adj.counted_at).count()
+    return render(request, 'inventory/adjustment_detail.html', {'adjustment': adj, 'moved_since': moved_since,
+                                                                'title': f'تفاصيل التسوية #{adj.id}'})
 
 @login_required
 @custom_permission_required('inventory.delete_stockadjustment', redirect_url='core:main_screen')
@@ -1218,7 +1228,24 @@ def adjustment_create(request):
             return redirect('inventory:adjustment_create')
 
         from apps.tenant.core.access import filter_by_branch
+        from .models import VAN_WAREHOUSE_MESSAGE, van_warehouse_ids
         warehouse = get_object_or_404(filter_by_branch(Warehouse.objects.all(), request), id=warehouse_id)
+        if warehouse.pk in van_warehouse_ids():
+            messages.error(request, VAN_WAREHOUSE_MESSAGE)
+            return redirect('inventory:adjustment_create')
+        import datetime as _dt
+        try:
+            date_str = _dt.date.fromisoformat((date_str or '').strip()) if (date_str or '').strip() else timezone.localdate()
+        except ValueError:
+            messages.error(request, 'التاريخ غير صحيح.')
+            return redirect('inventory:adjustment_create')
+        bad_units = [pid for pid, uom_id, q, cost in valid_lines if uom_id and uom_id != 'base' and not
+                     ProductUoM.objects.filter(id=uom_id if str(uom_id).isdigit() else 0, product_id=pid).exists()]
+        if bad_units:
+            names = ', '.join(Product.objects.filter(id__in=[p for p in bad_units if str(p).isdigit()])
+                              .values_list('name', flat=True))
+            messages.error(request, f'الوحدة مش وحدة الصنف: {names}.')
+            return redirect('inventory:adjustment_create')
         
         adj = StockAdjustment.objects.create(
             warehouse=warehouse,
@@ -1260,7 +1287,8 @@ def adjustment_create(request):
         return redirect('inventory:adjustment_list')
         
     from apps.tenant.core.access import filter_by_branch
-    warehouses = filter_by_branch(Warehouse.objects.filter(is_active=True), request)
+    from .models import van_warehouse_ids
+    warehouses = filter_by_branch(Warehouse.objects.filter(is_active=True), request).exclude(pk__in=van_warehouse_ids())
     products = Product.objects.filter(is_active=True).prefetch_related('uoms__uom', 'extra_barcodes')
     return render(request, 'inventory/adjustment_form.html', {
         'warehouses': warehouses,
@@ -1298,7 +1326,8 @@ def _post_adjustment_journal(adj, user, reference, description, items):
 @login_required
 @custom_permission_required('inventory.change_stockadjustment', redirect_url='core:main_screen')
 def adjustment_confirm(request, pk):
-    get_object_or_404(StockAdjustment, pk=pk)
+    from apps.tenant.core.access import filter_by_branch
+    get_object_or_404(filter_by_branch(StockAdjustment.objects.all(), request, 'warehouse__branch'), pk=pk)
 
     if request.method != 'POST':
         return redirect('inventory:adjustment_list')
@@ -1316,6 +1345,9 @@ def adjustment_confirm(request, pk):
                 raise _AdjustmentAbort('لا يمكن ترحيل تسوية لا تحتوي على أي أصناف!')
             if adj.adjustment_type == 'STOCKTAKE' and not request.user.has_perm('inventory.perform_stocktake'):
                 raise _AdjustmentAbort('اعتماد الجرد الفعلي محتاج صلاحية «الجرد الفعلي واعتماد فروقاته».')
+            from .models import VAN_WAREHOUSE_MESSAGE, van_warehouse_ids
+            if adj.warehouse_id in van_warehouse_ids():
+                raise _AdjustmentAbort(VAN_WAREHOUSE_MESSAGE)
             # serial-tracked goods are counted by their serials, never by batches
             serial_lines = [l.product.name for l in adj.lines.select_related('product')
                             if l.product.product_type == 'SERIALIZED' and adj.adjustment_type != 'STOCKTAKE']
@@ -1343,9 +1375,14 @@ def adjustment_confirm(request, pk):
                     factor = line.factor
                     if line.product.product_type == 'SERVICE':
                         continue
-                    if line.physical_quantity is not None and factor > Decimal('0'):
-                        # Never trust the system quantity captured by the browser / at draft time:
-                        # recompute it now, on locked rows, and derive the variance from it.
+                    # the variance is the count against the book quantity the SERVER took when the count was saved
+                    # (system_quantity, never typed in the browser) — not the stock now: what sold or arrived since
+                    # the count is already in the stock and must not turn into a false gain / shortage
+                    if adj.counted_at is not None:
+                        base_variance = (line.physical_quantity - line.system_quantity) * factor
+                        _locked_stock(line.product, adj.warehouse)          # lock the rows the variance moves
+                    elif line.physical_quantity is not None and factor > Decimal('0'):
+                        # an old draft without a snapshot time: recomputed on locked rows, as before
                         system_base = _locked_stock(line.product, adj.warehouse)
                         physical_base = line.physical_quantity * factor
                         base_variance = physical_base - system_base
@@ -1493,6 +1530,13 @@ def adjustment_confirm(request, pk):
 
 
 
+def _stocktake_warehouses(request):
+    """The warehouses a stocktake may count: the user's branch scope, active, never a rep's van."""
+    from apps.tenant.core.access import filter_by_branch
+    from .models import van_warehouse_ids
+    return filter_by_branch(Warehouse.objects.filter(is_active=True), request).exclude(pk__in=van_warehouse_ids())
+
+
 def _stocktake_snapshot(warehouse, product_ids=None):
     """{product_id: (book quantity, average cost or None)} for one warehouse in 3 queries.
     Serialized items count unsold serials; average cost is over positive batches."""
@@ -1535,7 +1579,7 @@ def stocktake_create(request):
         warehouse_id = request.GET.get('warehouse_id')
         if warehouse_id:
             try:
-                wh = Warehouse.objects.get(id=warehouse_id)
+                wh = _stocktake_warehouses(request).get(id=warehouse_id)
                 from django.db.models import Sum, Count, F, DecimalField, ExpressionWrapper
                 from .models import SerialItem
                 products = list(
@@ -1592,18 +1636,24 @@ def stocktake_create(request):
         action = request.POST.get('action', 'save_and_confirm')
 
         try:
-            warehouse = Warehouse.objects.get(id=warehouse_id)
+            warehouse = _stocktake_warehouses(request).get(id=warehouse_id)
         except (Warehouse.DoesNotExist, ValueError):
-            messages.error(request, 'يرجى تحديد المستودع بشكل صحيح.')
+            messages.error(request, 'يرجى تحديد المستودع بشكل صحيح (من مخازن فرعك — مش عربية مندوب).')
+            return redirect('inventory:stocktake')
+        try:
+            stock_date = datetime.date.fromisoformat(date_str.strip())
+        except ValueError:
+            messages.error(request, 'التاريخ غير صحيح.')
             return redirect('inventory:stocktake')
 
         adj = StockAdjustment.objects.create(
             warehouse=warehouse,
             adjustment_type='STOCKTAKE',
             reason=reason,
-            date=date_str,
+            date=stock_date,
             created_by=request.user,
-            status='DRAFT'
+            status='DRAFT',
+            counted_at=timezone.now(),           # the moment the server takes the book quantities below
         )
 
         product_ids = request.POST.getlist('product_id[]')
@@ -1653,7 +1703,7 @@ def stocktake_create(request):
             messages.success(request, f'تم حفظ مسودة الجرد رقم #{adj.id} بنجاح.')
             return redirect('inventory:adjustment_detail', pk=adj.id)
 
-    warehouses = Warehouse.objects.filter(is_active=True)
+    warehouses = _stocktake_warehouses(request)
     products = Product.objects.filter(is_active=True).prefetch_related('extra_barcodes')
     return render(request, 'inventory/stocktake_form.html', {
         'warehouses': warehouses,

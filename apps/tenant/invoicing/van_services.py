@@ -327,7 +327,7 @@ def approve_loading(order, approved, user=None):
 
 
 def issue_loading(order, user=None):
-    from apps.tenant.inventory.transfer_services import post_transfer
+    from apps.tenant.inventory.transfer_services import post_van_transfer as post_transfer
     with transaction.atomic():
         order = _locked(LoadingOrder, order.pk)
         if order.status != LoadingOrder.APPROVED:
@@ -408,7 +408,7 @@ def create_unloading_request(rep, rows, user=None, notes=''):
 
 def receive_unloading(order, actual, user=None, damaged_warehouse=None):
     """actual: {line_id: (sound, damaged)} as counted in the warehouse (missing = as requested)."""
-    from apps.tenant.inventory.transfer_services import post_transfer
+    from apps.tenant.inventory.transfer_services import post_van_transfer as post_transfer
     with transaction.atomic():
         order = _locked(UnloadingOrder, order.pk)
         if order.status != UnloadingOrder.PENDING:
@@ -494,7 +494,7 @@ def _reason(reason):
 def mark_damaged(rep, product_id, qty, reason, user=None):
     """«سجّله تالف»: goods broken in the van move to the rep's «توالف العربية» right away (never sold again
     unless a supervisor approves bringing them back). A reason is required; shown in the rep's day."""
-    from apps.tenant.inventory.transfer_services import post_transfer
+    from apps.tenant.inventory.transfer_services import post_van_transfer as post_transfer
     from .models import VanConditionChange
     product, q = _one_product_qty(product_id, qty)
     reason = _reason(reason)
@@ -544,7 +544,7 @@ def request_restore(rep, product_id, qty, reason, user=None):
 
 def decide_restore(change, approve, user=None):
     """A supervisor approves (the goods move back into the van, sellable) or rejects a «رجّعه للسليم» request."""
-    from apps.tenant.inventory.transfer_services import post_transfer
+    from apps.tenant.inventory.transfer_services import post_van_transfer as post_transfer
     from .models import VanConditionChange
     with transaction.atomic():
         change = VanConditionChange.objects.select_for_update().select_related('rep', 'product').get(pk=change.pk)

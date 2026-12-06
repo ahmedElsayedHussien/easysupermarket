@@ -31,7 +31,9 @@ class _TransferAbort(Exception):
 
 
 def _scope_warehouses(request):
-    return filter_by_branch(Warehouse.objects.filter(is_active=True).select_related('branch'), request)
+    from .models import van_warehouse_ids
+    return filter_by_branch(Warehouse.objects.filter(is_active=True).exclude(pk__in=van_warehouse_ids())
+                            .select_related('branch'), request)
 
 
 def _source_warehouses(request):
@@ -94,8 +96,10 @@ def _posted_rows(post):
 @login_required
 @custom_permission_required('inventory.change_inventorybatch', redirect_url='core:main_screen')
 def stock_transfer_create(request):
+    from .models import van_warehouse_ids
     sources = _source_warehouses(request)
-    destinations = Warehouse.objects.filter(is_active=True).select_related('branch').order_by('branch__name', 'name')
+    destinations = Warehouse.objects.filter(is_active=True).exclude(pk__in=van_warehouse_ids()) \
+        .select_related('branch').order_by('branch__name', 'name')
 
     if request.method == 'POST':
         try:
