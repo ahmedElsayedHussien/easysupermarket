@@ -66,7 +66,7 @@ class ReturnRefundTests(TestCase):
     def test_unpaid_credit_sale_cannot_be_refunded_in_cash(self):
         sale = make_invoice(self.w, lines=[(self.w.product, 5, 10)], payment_type='CREDIT')
         self.assertEqual(money_refund_allowance(sale), D('0'))
-        data = self._return(sale, 2, 'CASH')
+        data = self._return(sale, 2, 'CASH', treasury_id=self.w.treasury.id)
         self.assertEqual(data['status'], 'error')
         self.assertIn('رصيد دائن', data['message'])
         self.assertFalse(Invoice.objects.filter(invoice_type=Invoice.RETURN_SALE).exists())
@@ -78,16 +78,16 @@ class ReturnRefundTests(TestCase):
         sale = make_invoice(self.w, lines=[(self.w.product, 5, 10)], payment_type='CREDIT')   # owes 50
         self._receipt('50')                                                                  # paid
         self.assertEqual(money_refund_allowance(sale), D('50'))
-        self._ret(self._return(sale, 2, 'CASH'))
+        self._ret(self._return(sale, 2, 'CASH', treasury_id=self.w.treasury.id))
         self.assertEqual(money_refund_allowance(sale), D('30'))
 
     def test_partially_paid_credit_sale(self):
         sale = make_invoice(self.w, lines=[(self.w.product, 5, 10)], payment_type='CREDIT')   # owes 50
         self._receipt('20')
         self.assertEqual(money_refund_allowance(sale), D('20'))
-        self.assertEqual(self._return(sale, 3, 'CASH')['status'], 'error')                   # 30 > 20
-        self._ret(self._return(sale, 2, 'CASH'))                                              # 20 ok
-        self.assertEqual(self._return(sale, 1, 'CASH')['status'], 'error')                   # nothing left
+        self.assertEqual(self._return(sale, 3, 'CASH', treasury_id=self.w.treasury.id)['status'], 'error')                   # 30 > 20
+        self._ret(self._return(sale, 2, 'CASH', treasury_id=self.w.treasury.id))                                              # 20 ok
+        self.assertEqual(self._return(sale, 1, 'CASH', treasury_id=self.w.treasury.id)['status'], 'error')                   # nothing left
 
     def test_split_sale_cash_part_only(self):
         sale = make_invoice(self.w, lines=[(self.w.product, 10, 10)], payment_type='SPLIT', confirm=False)
@@ -97,8 +97,9 @@ class ReturnRefundTests(TestCase):
         confirm_invoice(sale.id)
         sale.refresh_from_db()
         self.assertEqual(money_refund_allowance(sale), D('40'))
-        self.assertEqual(self._return(sale, 5, 'CASH')['status'], 'error')                   # 50 > 40
-        ret = self._ret(self._return(sale, 5, 'SPLIT', split_payments={'cash': 40, 'credit': 10}))
+        self.assertEqual(self._return(sale, 5, 'CASH', treasury_id=self.w.treasury.id)['status'], 'error')                   # 50 > 40
+        ret = self._ret(self._return(sale, 5, 'SPLIT', split_payments={'cash': 40, 'credit': 10},
+                                         treasury_id=self.w.treasury.id))
         dr, cr = entry_totals(ret.journal_entry)
         self.assertEqual(dr, cr)
         self.assertEqual(money_refund_allowance(sale), D('0'))
@@ -131,7 +132,7 @@ class ReturnRefundTests(TestCase):
         self.client.cookies.load({})  # header branch = admin's own branch (main)
         data = self._return(sale, 1, 'CASH', treasury_id=other.id)
         self.assertEqual(data['status'], 'error')
-        self.assertIn('الفرع الحالي', data['message'])
+        self.assertIn('فرع تاني', data['message'])                       # checked by _resolve_money_account
 
     def test_detail_page_shows_allowance(self):
         sale = make_invoice(self.w, lines=[(self.w.product, 5, 10)], payment_type='CREDIT')

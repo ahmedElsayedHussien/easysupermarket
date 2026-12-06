@@ -1279,6 +1279,27 @@ class _SaleAbort(Exception):
         self.status = status
 
 
+def _resolve_money_account(model, obj_id, branch, label):
+    """A treasury / bank account / e-wallet id from a request: it must exist, be linked to an active ledger account
+    and — for a treasury (the only branch-bound box; banks and wallets are company-wide) — belong to ``branch``.
+    Returns its pk (None for no id); else ValidationError with a clear message."""
+    from django.core.exceptions import ValidationError
+    if obj_id in (None, '', 0, '0'):
+        return None
+    try:
+        pk = int(obj_id)
+    except (TypeError, ValueError):
+        raise ValidationError(f'{label} غير صالح.')
+    obj = model.objects.select_related('account').filter(pk=pk).first()
+    if obj is None:
+        raise ValidationError(f'{label} المحدد مش موجود.')
+    if obj.account_id is None or not obj.account.is_active:
+        raise ValidationError(f'{label} «{obj}» مش نشط أو مش مربوط بحساب.')
+    if getattr(obj, 'branch_id', None) and branch is not None and obj.branch_id != branch.id:
+        raise ValidationError(f'{label} «{obj}» تبع فرع تاني.')
+    return obj.pk
+
+
 def _to_decimal(value, field_label, default='0'):
     from decimal import InvalidOperation as _InvalidOperation
     try:
@@ -1509,6 +1530,18 @@ def complete_sale(request):
                         insta_bank_account_id = bank_account_id
                     if not insta_bank_account_id and cl_bank > 0:
                         raise _SaleAbort('يجب اختيار حساب إنستاباي / التحويل البنكي من القائمة العلوية أو تحديده في الإعدادات.')
+
+                from django.core.exceptions import ValidationError as _VE
+                from apps.tenant.accounting.models import BankAccount, EWallet, Treasury
+                try:
+                    treasury_id = (open_session.treasury_id if open_session.treasury_id else
+                                   _resolve_money_account(Treasury, treasury_id, branch, 'الخزنة'))
+                    bank_account_id = _resolve_money_account(BankAccount, bank_account_id, branch, 'حساب الفيزا / البنك')
+                    insta_bank_account_id = _resolve_money_account(BankAccount, insta_bank_account_id, branch,
+                                                                   'حساب إنستاباي / التحويل البنكي')
+                    ewallet_id = _resolve_money_account(EWallet, ewallet_id, branch, 'المحفظة')
+                except _VE as e:
+                    raise _SaleAbort(' '.join(e.messages))
 
                 notes = str(data.get('notes', '') or '')
 
@@ -1956,33 +1989,41 @@ def process_invoice_return(request, invoice_id):
         req_ewallet = Decimal(str(split_data.get('ewallet', 0) or 0)) if payment_type == Invoice.SPLIT else (Decimal('1') if payment_type == Invoice.EWALLET else Decimal('0'))
         req_bank = Decimal(str(split_data.get('bank', 0) or 0)) if payment_type == Invoice.SPLIT else (Decimal('1') if payment_type == Invoice.BANK_TRANSFER else Decimal('0'))
 
-        # Defaults of the branch the refund belongs to (the original invoice's branch).
-        branch_defaults = get_pos_defaults(original_invoice.branch if original_invoice.branch_id else None)
-        if req_cash > 0 and not treasury_id:
-            def_t = branch_defaults['treasury'] or Treasury.objects.business().first()
-            treasury_id = def_t.id if def_t else None
-
-        if (req_card > 0 or req_bank > 0) and not bank_account_id:
-            def_b = branch_defaults['bank_account'] or BankAccount.objects.first()
-            bank_account_id = def_b.id if def_b else None
-
-        if req_ewallet > 0 and not ewallet_id:
-            def_w = branch_defaults['ewallet'] or EWallet.objects.first()
-            ewallet_id = def_w.id if def_w else None
-
+        # The refund's boxes: the open shift's drawer (cash), else the one chosen, the original invoice's, or the
+        # default of the invoice's branch — checked (exists, active, a treasury of that branch); never «any first».
+        from django.core.exceptions import ValidationError as _VE
+        refund_branch = original_invoice.branch if original_invoice.branch_id else None
+        branch_defaults = get_pos_defaults(refund_branch)
         open_session = POSSession.objects.filter(user=request.user, status=POSSession.OPEN).first()
         # A return belongs to the shift open NOW (never re-opens the figures of the
         # original sale's shift, which may already be closed and counted).
         session_to_use = open_session
-        # Cash refunded during an open shift comes out of that shift's drawer.
-        if open_session and open_session.treasury_id and req_cash > 0:
-            treasury_id = open_session.treasury_id
-        elif req_cash > 0 and treasury_id:
-            # Without a shift: only a treasury of the current working branch.
-            from apps.tenant.accounting.forms import scoped_treasuries
-            if not scoped_treasuries(request.user).filter(pk=treasury_id).exists():
-                return JsonResponse({'status': 'error', 'message':
-                    'الخزينة المختارة لا تتبع الفرع الحالي. اختر خزينة من خزائن الفرع لصرف النقدية.'})
+
+        def _box(model, chosen, default_key, label, needed):
+            if not needed:
+                return None
+            default = branch_defaults.get(default_key)
+            pk = _resolve_money_account(model, chosen or (default.pk if default else None), refund_branch, label)
+            if pk is None:
+                raise _VE(f'حدد {label} اللي هيترد منها المبلغ (أو اضبط الافتراضي للفرع «{refund_branch}»).')
+            return pk
+
+        try:
+            if req_cash > 0 and open_session and open_session.treasury_id:
+                treasury_id = open_session.treasury_id          # cash refunded during a shift: its drawer
+            else:
+                treasury_id = _box(Treasury, treasury_id, 'treasury', 'الخزنة', req_cash > 0)
+                if treasury_id:
+                    from apps.tenant.accounting.forms import scoped_treasuries
+                    if not scoped_treasuries(request.user).filter(pk=treasury_id).exists():
+                        raise _VE('الخزينة المختارة لا تتبع الفرع الحالي. اختر خزينة من خزائن الفرع لصرف النقدية.')
+            bank_account_id = _box(BankAccount, bank_account_id, 'bank_account', 'حساب البنك',
+                                   req_card > 0 or req_bank > 0)
+            insta_bank_account_id = _resolve_money_account(BankAccount, insta_bank_account_id, refund_branch,
+                                                           'حساب إنستاباي') if req_bank > 0 else None
+            ewallet_id = _box(EWallet, ewallet_id, 'ewallet', 'المحفظة', req_ewallet > 0)
+        except _VE as e:
+            return JsonResponse({'status': 'error', 'message': ' '.join(e.messages)})
 
         damaged_items = [it for it in items if it.get('condition') == 'DAMAGED']
         if damaged_items:
