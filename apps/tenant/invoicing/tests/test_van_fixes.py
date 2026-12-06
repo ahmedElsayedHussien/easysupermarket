@@ -15,7 +15,7 @@ from apps.tenant.invoicing.models import SalesRep, UnloadingOrder
 def to_damaged(rep, product, qty, user):
     """Put ``qty`` of the van into the rep's «توالف العربية» (what «سجّله تالف» does) — damaged goods are
     unloaded from there."""
-    from apps.tenant.inventory.transfer_services import post_transfer
+    from apps.tenant.inventory.transfer_services import post_van_transfer as post_transfer  # a van move, like van_services
     post_transfer(rep.van_warehouse, rep.van_damaged_warehouse,
                   [{'product': product, 'uom': None, 'factor': D('1'), 'qty': D(str(qty)), 'base_qty': D(str(qty))}],
                   user=user)
@@ -373,7 +373,7 @@ class DamagedCustomerReturnTests(VanBase):
         assertInventoryMatchesLedger(self)
 
     def test_cancel_refused_once_the_damaged_goods_left_the_van_store(self):
-        from apps.tenant.inventory.transfer_services import post_transfer
+        from apps.tenant.inventory.transfer_services import post_van_transfer as post_transfer  # a van move, like van_services
         from apps.tenant.services.invoice_service import cancel_invoice
         ret = self.give_back(0, 2)
         post_transfer(self.rep.van_damaged_warehouse, self.damaged_wh,
