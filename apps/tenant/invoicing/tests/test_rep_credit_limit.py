@@ -296,7 +296,8 @@ class CreditLimitScreenTests(VanBase):
         self.save('100000')
         self.save('50000')
         logs = AuditLog.objects.filter(content_type=ContentType.objects.get_for_model(SalesRep),
-                                       object_id=str(self.rep.pk), action='UPDATE').order_by('id')
+                                       object_id=str(self.rep.pk), action='UPDATE',
+                                       changes__has_key='حد الآجل').order_by('id')   # the rep's other fields log too
         self.assertEqual(logs.count(), 2)
         last = logs.last()
         self.assertEqual(last.user, self.w.admin)

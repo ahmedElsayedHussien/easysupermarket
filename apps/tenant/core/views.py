@@ -706,8 +706,34 @@ def database_backup_view(request):
         'pg_dump_path': backup_service.find_pg_tool('pg_dump') if request.user.is_superuser else None,
         'backup_dir': db_info.get('schema'),
         'max_upload_mb': backup_service.MAX_UPLOAD_BYTES // (1024 * 1024),
+        'backup_copy_dir': SystemSetting.get_settings().backup_copy_dir if request.user.is_superuser else None,
     }
     return render(request, 'core/database_backup.html', context)
+
+
+@login_required
+@require_POST
+def database_backup_copy_dir(request):
+    """«مسار نسخة تانية» (a path on the server: platform superusers only): save it, or test it."""
+    if not request.user.is_superuser:
+        messages.error(request, 'المسار ده على السيرفر — بيتحدد من مدير المنصة بس.')
+        return redirect('core:database_backup')
+    path = (request.POST.get('backup_copy_dir') or '').strip()
+    if request.POST.get('action') == 'test':
+        ok, msg = backup_service.check_copy_dir(path)
+        (messages.success if ok else messages.error)(request, msg)
+        return redirect('core:database_backup')
+    if path:
+        ok, msg = backup_service.check_copy_dir(path)
+        if not ok:
+            messages.error(request, f'ماتحفظش: {msg}')
+            return redirect('core:database_backup')
+    s = SystemSetting.get_settings()
+    s.backup_copy_dir = path
+    s.save()
+    messages.success(request, 'اتحفظ مسار النسخة التانية — النسخة التلقائية هتتنسخ له كمان.' if path
+                     else 'اتشال مسار النسخة التانية.')
+    return redirect('core:database_backup')
 
 
 @login_required

@@ -91,10 +91,15 @@ class Command(BaseCommand):
         if not force and autos and datetime.datetime.now() - autos[0]['created_at'] < MIN_AGE:
             status, detail = 'skipped', f"recent backup {autos[0]['filename']}"
         else:
-            ok, msg, _path = backup_service.create_backup(auto=True)
+            ok, msg, path = backup_service.create_backup(auto=True)
             if not ok:
                 return 'failed', msg
             status, detail = 'created', msg
+            copied = backup_service.copy_to_second_location(path)
+            if copied is True:
+                detail += ' (copied to the second location)'
+            elif copied:
+                detail += f' (WARNING: second copy failed: {copied})'
 
         removed = backup_service.prune_auto_backups(keep)
         if removed:

@@ -255,6 +255,9 @@ class SystemSetting(models.Model):
     auto_backup_enabled = models.BooleanField(default=False, verbose_name=_('نسخ احتياطي تلقائي يومي'))
     auto_backup_retention = models.PositiveIntegerField(
         default=7, validators=[MinValueValidator(1), MaxValueValidator(365)], verbose_name=_('عدد النسخ التلقائية المحفوظة'))
+    # a second place for the automatic backup (an external disk / a synced cloud folder) — a path ON THE SERVER,
+    # so only a platform superuser sets it (backup screen); the copy goes to <path>/<schema>/
+    backup_copy_dir = models.CharField(max_length=500, blank=True, default='', verbose_name=_('مسار نسخة تانية'))
     
     # Sidebar Navigation Visibility Settings
     # Quick Navigation

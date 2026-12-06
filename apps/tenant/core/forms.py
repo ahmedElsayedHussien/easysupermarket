@@ -108,7 +108,7 @@ class SystemSettingForm(forms.ModelForm):
     class Meta:
         model = SystemSetting
         # the lock date moves only through accounting.periods (checks + history), never as a plain field
-        exclude = ['accounting_lock_date']
+        exclude = ['accounting_lock_date', 'backup_copy_dir']     # backup_copy_dir: the backup screen, superuser
         widgets = {
             'store_name': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'اسم المؤسسة / المتجر'}),
             'store_phone': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'مثال: 0225000000', 'dir': 'ltr'}),

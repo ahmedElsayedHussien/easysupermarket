@@ -42,6 +42,7 @@ urlpatterns = [
     path('settings/backup/download/<str:filename>/', views.database_backup_download, name='database_backup_download'),
     path('settings/backup/delete/<str:filename>/', views.database_backup_delete, name='database_backup_delete'),
     path('settings/backup/restore/', views.database_backup_restore, name='database_backup_restore'),
+    path('settings/backup/copy-dir/', views.database_backup_copy_dir, name='database_backup_copy_dir'),
     path('settings/backup/restore/<str:filename>/', views.database_backup_restore, name='database_backup_restore_file'),
     # Purchase Reports
     path('reports/purchases/product/', reports_views.ProductPurchasesReportView.as_view(), name='report_product_purchases'),

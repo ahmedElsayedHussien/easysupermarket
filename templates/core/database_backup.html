@@ -110,6 +110,16 @@
                         <div><strong>المسار:</strong> <code>{{ db_info.path }}</code></div>
                         <div><strong>الحجم الحالي:</strong> <code>{{ db_info.size|filesizeformat }}</code></div>
                     {% endif %}
+                    {% if request.user.is_superuser %}
+                    <form method="POST" action="{% url 'core:database_backup_copy_dir' %}" class="mt-3 d-flex flex-wrap gap-2 align-items-center">
+                        {% csrf_token %}
+                        <label class="text-muted" for="backup_copy_dir">مسار نسخة تانية (هارد خارجي / فولدر متزامن مع السحابة):</label>
+                        <input type="text" id="backup_copy_dir" name="backup_copy_dir" class="form-control" style="max-width:340px;" value="{{ backup_copy_dir }}" placeholder="E:\Backups">
+                        <button type="submit" name="action" value="test" class="btn btn-outline-info btn-sm">اختبر المسار</button>
+                        <button type="submit" name="action" value="save" class="btn btn-outline-warning btn-sm">حفظ</button>
+                        <small class="text-muted d-block w-100">النسخة التلقائية بتتنسخ هنا كمان (في فولدر باسم مساحة العمل). لو النسخ فشل، النسخة الأصلية ما بتتأثرش وبيتسجل تحذير.</small>
+                    </form>
+                    {% endif %}
                 </div>
             </div>
             <div class="col-md-5 text-md-end text-start">

@@ -485,6 +485,48 @@ def _check_sql_file(path, schema):
     return True
 
 
+def _copy_dir_for_tenant(base):
+    return os.path.join(base, current_schema_name())
+
+
+def check_copy_dir(path):
+    """«اختبر المسار»: (ok, message) — a probe file written and removed in <path>/<schema>/."""
+    path = (path or '').strip()
+    if not path:
+        return False, 'اكتب المسار الأول.'
+    if not os.path.isabs(path):
+        return False, 'اكتب مسار كامل (زي E:\\Backups أو /mnt/backup).'
+    try:
+        target = _copy_dir_for_tenant(path)
+        os.makedirs(target, exist_ok=True)
+        probe = os.path.join(target, '.write_test')
+        with open(probe, 'w') as fh:
+            fh.write('ok')
+        os.remove(probe)
+    except Exception as e:  # noqa: BLE001
+        return False, f'المسار مش متاح للكتابة: {e}'
+    return True, f'المسار شغال — النسخ هتتنسخ في {target}'
+
+
+def copy_to_second_location(filepath):
+    """Copy a backup and its signature to SystemSetting.backup_copy_dir/<schema>/. Returns None (not set),
+    True, or the error text — a failure is logged as a warning and never touches the original."""
+    from apps.tenant.core.settings_helpers import setting
+    base = (setting('backup_copy_dir') or '').strip()
+    if not base:
+        return None
+    try:
+        target = _copy_dir_for_tenant(base)
+        os.makedirs(target, exist_ok=True)
+        for p in (filepath, _sig_path(filepath)):
+            if os.path.isfile(p):
+                shutil.copy2(p, os.path.join(target, os.path.basename(p)))
+    except Exception as e:  # noqa: BLE001
+        logger.warning('Second backup copy to %s failed: %s', base, e)
+        return str(e)
+    return True
+
+
 def restore_with_safety_copy(filepath):
     """The screen's restore: a backup of the current data first (``pre_restore_...``) — if it fails, nothing is
     restored. Returns (ok, message, safety filename or '')."""
