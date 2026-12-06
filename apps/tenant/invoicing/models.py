@@ -135,6 +135,9 @@ class Invoice(models.Model):
     SERVICE = 'SERVICE'
     RETURN_SERVICE = 'RETURN_SERVICE'
     SERVICE_TYPES = (SERVICE, RETURN_SERVICE)
+    # the documents the ETA receives: invoices (I) and credit notes (C) — a credit note counts negative
+    ETA_INVOICE_TYPES = (SALE, SERVICE)
+    CREDIT_NOTE_TYPES = (RETURN_SALE, RETURN_SERVICE)
 
     INVOICE_TYPE_CHOICES = [
         (SALE, 'فاتورة مبيعات'),
@@ -414,6 +417,10 @@ class Invoice(models.Model):
         if self.status == self.POSTED:
             raise ValidationError('لا يمكن حذف فاتورة مرحّلة.')
         return super().delete(*args, **kwargs)
+
+    @property
+    def is_credit_note(self):
+        return self.invoice_type in self.CREDIT_NOTE_TYPES
 
     @property
     def gross_subtotal(self):

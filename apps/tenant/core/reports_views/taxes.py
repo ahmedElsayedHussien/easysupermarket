@@ -26,6 +26,9 @@ class TaxReportView(CustomPermissionRequiredMixin, TemplateView):
 
         sales = Invoice.objects.filter(invoice_type=Invoice.SALE, status=Invoice.POSTED)
         returns_sales = Invoice.objects.filter(invoice_type=Invoice.RETURN_SALE, status=Invoice.POSTED)
+        # the tax documents of maintenance tickets / rentals (their VAT is booked to output VAT by the ticket / contract)
+        services = Invoice.objects.filter(invoice_type=Invoice.SERVICE, status=Invoice.POSTED)
+        services_credit = Invoice.objects.filter(invoice_type=Invoice.RETURN_SERVICE, status=Invoice.POSTED)
         purchases = Invoice.objects.filter(invoice_type=Invoice.PURCHASE, status=Invoice.POSTED)
         returns_purchases = Invoice.objects.filter(invoice_type=Invoice.RETURN_PURCHASE, status=Invoice.POSTED)
         expenses = Expense.objects.filter(status=Expense.POSTED)
@@ -38,6 +41,8 @@ class TaxReportView(CustomPermissionRequiredMixin, TemplateView):
         if start_date:
             sales = sales.filter(date__gte=start_date)
             returns_sales = returns_sales.filter(date__gte=start_date)
+            services = services.filter(date__gte=start_date)
+            services_credit = services_credit.filter(date__gte=start_date)
             purchases = purchases.filter(date__gte=start_date)
             returns_purchases = returns_purchases.filter(date__gte=start_date)
             expenses = expenses.filter(date__gte=start_date)
@@ -45,6 +50,8 @@ class TaxReportView(CustomPermissionRequiredMixin, TemplateView):
         if end_date:
             sales = sales.filter(date__lte=end_date)
             returns_sales = returns_sales.filter(date__lte=end_date)
+            services = services.filter(date__lte=end_date)
+            services_credit = services_credit.filter(date__lte=end_date)
             purchases = purchases.filter(date__lte=end_date)
             returns_purchases = returns_purchases.filter(date__lte=end_date)
             expenses = expenses.filter(date__lte=end_date)
@@ -52,7 +59,9 @@ class TaxReportView(CustomPermissionRequiredMixin, TemplateView):
         # Output Tax (المبيعات)
         sales_tax = sales.aggregate(s=Sum('tax_amount'))['s'] or Decimal('0')
         returns_sales_tax = returns_sales.aggregate(s=Sum('tax_amount'))['s'] or Decimal('0')
-        net_output_tax = sales_tax - returns_sales_tax
+        services_tax = (services.aggregate(s=Sum('tax_amount'))['s'] or Decimal('0')) - \
+            (services_credit.aggregate(s=Sum('tax_amount'))['s'] or Decimal('0'))
+        net_output_tax = sales_tax - returns_sales_tax + services_tax
 
         # Input Tax (المشتريات والمصروفات)
         purchases_tax = purchases.aggregate(s=Sum('tax_amount'))['s'] or Decimal('0')
@@ -80,6 +89,7 @@ class TaxReportView(CustomPermissionRequiredMixin, TemplateView):
             'end_date': end_date,
             'sales_tax': sales_tax,
             'returns_sales_tax': returns_sales_tax,
+            'services_tax': services_tax,
             'net_output_tax': net_output_tax,
             
             'purchases_tax': purchases_tax,
@@ -121,12 +131,20 @@ class EInvoicingReportView(CustomPermissionRequiredMixin, TemplateView):
             
         logs = logs.order_by('-invoice__date', '-created_at')
         
+        from django.db.models import Case, F, When
+        from apps.tenant.invoicing.models import Invoice
+
+        def signed(field):                       # a credit note (sales / service) counts negative
+            from django.db.models import DecimalField
+            dec = DecimalField(max_digits=18, decimal_places=2)
+            return Coalesce(Sum(Case(When(invoice__invoice_type__in=Invoice.CREDIT_NOTE_TYPES, then=-F(field)),
+                                     default=F(field), output_field=dec)), Decimal('0.00'), output_field=dec)
         agg = logs.aggregate(
             total_invoices=Count('id'),
-            total_amount=Coalesce(Sum('invoice__subtotal'), Decimal('0.00')),
-            total_vat=Coalesce(Sum('invoice__tax_amount'), Decimal('0.00')),
-            total_wht=Coalesce(Sum('invoice__wht_amount'), Decimal('0.00')),
-            total_net=Coalesce(Sum('invoice__total_amount'), Decimal('0.00')),
+            total_amount=signed('invoice__subtotal'),
+            total_vat=signed('invoice__tax_amount'),
+            total_wht=signed('invoice__wht_amount'),
+            total_net=signed('invoice__total_amount'),
         )
         total_invoices = agg['total_invoices']
         total_amount = agg['total_amount']

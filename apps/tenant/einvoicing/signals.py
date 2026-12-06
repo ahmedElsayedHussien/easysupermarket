@@ -39,11 +39,11 @@ def create_einvoice_log(sender, instance, created=False, **kwargs):
     from .models import excluded_from_eta
     if excluded_from_eta(instance):
         return                                    # a shortage invoice kept out of the e-invoice (setting)
-    if instance.invoice_type in ('SALE', 'SERVICE'):
+    if instance.invoice_type in Invoice.ETA_INVOICE_TYPES:
         # Only invoices with taxes applied are sent (user rule).
         if getattr(instance, 'tax_amount', 0) > 0:
             EInvoiceLog.objects.get_or_create(invoice=instance)
-    elif instance.invoice_type in ('RETURN_SALE', 'RETURN_SERVICE') and instance.parent_invoice_id:
+    elif instance.invoice_type in Invoice.CREDIT_NOTE_TYPES and instance.parent_invoice_id:
         # A return of an invoice that went (or is going) to the ETA becomes a credit note.
         if EInvoiceLog.objects.filter(invoice_id=instance.parent_invoice_id).exists():
             EInvoiceLog.objects.get_or_create(invoice=instance)

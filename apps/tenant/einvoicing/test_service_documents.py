@@ -114,11 +114,13 @@ class MaintenanceDocumentTests(ServiceDocumentBase):
             update_invoice_payment_method(inv.pk, 'CASH', treasury_id=self.w.treasury.pk, user=self.w.admin)
         self.assertEqual(Invoice.objects.get(pk=inv.pk).status, Invoice.POSTED)
 
-    def test_no_document_when_the_e_invoice_system_is_off_or_nothing_is_taxed(self):
+    def test_with_the_system_off_the_document_is_issued_but_not_queued_and_none_without_vat(self):
         TaxIntegrationSettings.objects.filter(id=1).update(enable_einvoicing=False)
         t = self.ticket()
         t.deliver(self.w.admin, treasury=self.w.treasury)
-        self.assertIsNone(MaintenanceTicket.objects.get(pk=t.pk).service_invoice_id)
+        inv = MaintenanceTicket.objects.get(pk=t.pk).service_invoice
+        self.assertEqual(inv.status, Invoice.POSTED)                         # the tax document of the VAT charged
+        self.assertFalse(EInvoiceLog.objects.filter(invoice=inv).exists())
         TaxIntegrationSettings.objects.filter(id=1).update(enable_einvoicing=True)
         SystemSetting.objects.filter(pk=1).update(services_vat_rate=D('0'))
         t = self.ticket()
@@ -170,3 +172,58 @@ class RentalDocumentTests(ServiceDocumentBase):
         self.assertContains(resp, '342')
         resp = self.client.get(reverse('rentals:rental_detail', args=[r.pk]))
         self.assertContains(resp, r.service_invoice.invoice_number)
+
+
+class ServiceVatDeclarationTests(ServiceDocumentBase):
+    """The service documents in the VAT close (a credit note negative) and in the tax report."""
+
+    def rent(self, rate='500', days=2):
+        eq = Equipment.objects.create(name='مولد', code=f'EQT-{Equipment.objects.count() + 1}', daily_rate=D(rate))
+        r = Rental.objects.create(equipment=eq, customer=self.w.customer, days_rented=days,
+                                  payment_method=Rental.PAYMENT_CREDIT, created_by=self.w.admin)
+        r.post_rental(user=self.w.admin)
+        return Rental.objects.get(pk=r.pk)
+
+    def accept(self, inv):
+        log = EInvoiceLog.objects.get(invoice=inv)
+        log.record_eta_totals(build_invoice_json(inv.id))
+        EInvoiceLog.objects.filter(pk=log.pk).update(status='VALID', uuid=f'U-{inv.pk}')
+
+    def test_the_close_declares_the_service_document_less_its_credit_note(self):
+        import datetime
+        from apps.tenant.accounting.tax_settlement import close_vat
+        SystemSetting.objects.filter(pk=1).update(services_vat_rate=D('10'))
+        r = self.rent()                                                        # 1000 + 100 VAT
+        self.accept(r.service_invoice)
+        r.return_equipment(refund_amount='300', refund_method='none', user=self.w.admin)   # credit note: 30 VAT
+        credit = Rental.objects.get(pk=r.pk).refund_invoice
+        self.assertEqual((credit.invoice_type, credit.tax_amount), (Invoice.RETURN_SERVICE, D('30')))
+        self.accept(credit)
+        from django.urls import reverse
+        from apps.tenant.core.tests.factories import login
+        login(self.client, self.w.admin)
+        ctx = self.client.get(reverse('core:report_einvoicing')).context       # the accepted documents, signed
+        self.assertEqual(ctx['total_vat'], D('70'))
+        t = close_vat(datetime.date.today())
+        self.assertEqual((t.eta_output_vat, t.output_vat, t.rounding_adjustment), (D('70'), D('70'), D('0')))
+
+    def test_the_report_output_vat_is_the_output_vat_account_movement(self):
+        import datetime
+        from django.db.models import Sum
+        from django.urls import reverse
+        from apps.tenant.accounting.models import JournalItem
+        from apps.tenant.core.tests.factories import account, login, make_invoice
+        today = datetime.date.today()
+        make_invoice(self.w, lines=[(self.w.product, 2, D('10'), 14)])        # a sale: 2.80
+        t = self.ticket()
+        t.deliver(self.w.admin, treasury=self.w.treasury)                       # 28
+        r = self.rent()                                                        # 140
+        r.return_equipment(refund_amount='200', penalty_amount='50', refund_method='none', user=self.w.admin)
+        login(self.client, self.w.admin)
+        ctx = self.client.get(reverse('core:report_taxes'),
+                              {'start_date': today.isoformat(), 'end_date': today.isoformat()}).context
+        agg = JournalItem.objects.filter(account=account('2130'), entry__status='POSTED',
+                                         entry__date=today).aggregate(c=Sum('credit'), d=Sum('debit'))
+        self.assertEqual(ctx['net_output_tax'], (agg['c'] or D('0')) - (agg['d'] or D('0')))
+        self.assertEqual(ctx['services_tax'], D('28') + D('140') - D('28') + D('7'))   # ticket + rent − refund + penalty
+        self.assertContains(self.client.get(reverse('core:report_taxes')), 'ضريبة الخدمات (صيانة وإيجار)')

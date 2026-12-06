@@ -49,11 +49,12 @@ def _warehouse(branch, preferred=None):
 
 
 def issue(*, invoice_type, partner, branch, date, lines, notes, payment_type='CREDIT', parent=None, warehouse=None):
-    """A posted service document with ``lines`` [(product, quantity, unit_price, tax_rate)], queued for the
-    e-invoice system. None when the e-invoice system is off or nothing is taxed (only taxed documents are sent)."""
+    """A posted service document with ``lines`` [(product, quantity, unit_price, tax_rate)] — the tax document of
+    the VAT the ticket / contract charged (the tax report reads it) — queued for the e-invoice system when it is on.
+    None when nothing is taxed."""
     from apps.tenant.invoicing.models import Invoice, InvoiceLine
     lines = [ln for ln in lines if Decimal(str(ln[1])) > 0]
-    if not einvoicing_on() or not lines or not any(Decimal(str(ln[3] or 0)) > 0 for ln in lines):
+    if not lines or not any(Decimal(str(ln[3] or 0)) > 0 for ln in lines):
         return None
     inv = Invoice.objects.create(invoice_type=invoice_type, partner=partner, branch=branch,
                                  warehouse=_warehouse(branch, warehouse), date=date, payment_type=payment_type,

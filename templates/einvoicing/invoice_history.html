@@ -45,7 +45,7 @@
                 <tbody>
                     {% for log in logs %}
                     <tr>
-                        <td class="fw-bold text-nowrap">{{ log.invoice.invoice_number }}{% if log.invoice.invoice_type == 'RETURN_SALE' %} <small class="badge bg-info text-dark">إشعار دائن</small>{% endif %}</td>
+                        <td class="fw-bold text-nowrap">{{ log.invoice.invoice_number }}{% if log.invoice.is_credit_note %} <small class="badge bg-info text-dark">إشعار دائن</small>{% endif %}</td>
                         <td class="text-nowrap" dir="ltr">{{ log.updated_at|date:"Y-m-d H:i" }}</td>
                         <td class="text-neon-gold fw-bold text-nowrap">{{ log.invoice.total_amount }}</td>
                         <td>

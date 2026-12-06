@@ -61,7 +61,7 @@ def eta_documents_vat(period_end):
     ).order_by('pk').values_list('pk', 'invoice__invoice_type', 'eta_tax_total', 'rounding_diff'))
     vat = diff = ZERO
     for _pk, invoice_type, tax, rounding in rows:
-        sign = -1 if invoice_type == Invoice.RETURN_SALE else 1
+        sign = -1 if invoice_type in Invoice.CREDIT_NOTE_TYPES else 1
         vat += sign * tax
         diff += sign * (rounding or ZERO)
     return [r[0] for r in rows], vat, diff

@@ -53,6 +53,10 @@
                     <td>(يخصم) ضريبة مرتجعات المبيعات</td>
                     <td class="en" style="text-align: left; color: var(--neon-red);">{{ returns_sales_tax|floatformat:2 }}</td>
                 </tr>
+                <tr>
+                    <td>ضريبة الخدمات (صيانة وإيجار) — بعد إشعارات الدائن</td>
+                    <td class="en" style="text-align: left; color: var(--text-primary);">{{ services_tax|floatformat:2 }}</td>
+                </tr>
                 <tr style="font-weight: bold;">
                     <td>صافي الضريبة المحصلة</td>
                     <td class="en" style="text-align: left; color: var(--neon-cyan);">{{ net_output_tax|floatformat:2 }}</td>
