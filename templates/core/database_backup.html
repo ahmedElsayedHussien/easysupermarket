@@ -175,7 +175,7 @@
                             <a href="{% url 'core:database_backup_download' b.filename %}" class="btn btn-sm btn-outline-info" title="تنزيل الملف للجهاز">
                                 <i class="fas fa-download"></i> تنزيل
                             </a>
-                            <form action="{% url 'core:database_backup_restore_file' b.filename %}" method="POST" class="d-inline" onsubmit="return confirm('⚠️ تحذير أمان هام:\nهل أنت متأكد من استعادة هذه النسخة الاحتياطية؟\nسيتم استبدال البيانات الحالية بالكامل بالبيانات المحفوظة في هذا الملف!');">
+                            <form action="{% url 'core:database_backup_restore_file' b.filename %}" method="POST" class="d-inline" onsubmit="if(!confirm('⚠️ تحذير أمان هام:\nهل أنت متأكد من استعادة هذه النسخة الاحتياطية؟\nسيتم استبدال البيانات الحالية بالكامل (هيتاخد نسخة أمان من الوضع الحالي الأول).')) return false; var p=prompt('اكتب كلمة السر بتاعتك للتأكيد:'); if(!p) return false; this.password.value=p; return true;"><input type="hidden" name="password">
                                 {% csrf_token %}
                                 <button type="submit" class="btn btn-sm btn-outline-warning" title="استعادة هذه النسخة">
                                     <i class="fas fa-undo"></i> استعادة
@@ -223,7 +223,8 @@
             ارفع حزمة <code>.zip</code> تم تنزيلها من هذه الصفحة لنفس مساحة العمل (الحد الأقصى {{ max_upload_mb }} MB). لأسباب أمنية يتم رفض أي ملف غير موقّع من النظام أو يخص مساحة عمل أخرى.
         </p>
 
-        <form action="{% url 'core:database_backup_restore' %}" method="POST" enctype="multipart/form-data" class="row g-3 align-items-center" onsubmit="return confirm('⚠️ تنبيه أمان هام:\nاستعادة النسخة الاحتياطية ستقوم باستبدال كافة البيانات الحالية بالقاعدة المرفوعة.\nهل تود المتابعة؟');">
+        <form action="{% url 'core:database_backup_restore' %}" method="POST" enctype="multipart/form-data" class="row g-3 align-items-center" onsubmit="return confirm('⚠️ تنبيه أمان هام:\nاستعادة النسخة الاحتياطية ستقوم باستبدال كافة البيانات الحالية بالقاعدة المرفوعة (هيتاخد نسخة أمان من الوضع الحالي الأول).\nهل تود المتابعة؟');">
+            <div class="col-md-4"><input type="password" name="password" class="form-control" placeholder="كلمة السر بتاعتك للتأكيد" required autocomplete="current-password"></div>
             {% csrf_token %}
             <div class="col-md-7">
                 <input type="file" name="backup_file" class="form-control" style="background: #1e293b; border-color: #334155; color: #f8fafc;" accept=".zip" required>

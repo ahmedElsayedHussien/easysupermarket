@@ -797,6 +797,10 @@ def database_backup_restore(request, filename=None):
     denied = _backup_access_denied(request)
     if denied:
         return denied
+    # the most dangerous button: the current user's password confirms it
+    if not request.user.check_password(request.POST.get('password') or ''):
+        messages.error(request, '❌ كلمة السر غلط — الاستعادة بتمسح البيانات الحالية ومحتاجة كلمة سرك للتأكيد.')
+        return redirect('core:database_backup')
 
     try:
         uploaded_file = request.FILES.get('backup_file')
@@ -815,12 +819,26 @@ def database_backup_restore(request, filename=None):
         messages.error(request, f'❌ {backup_service.GENERIC_ERROR}')
         return redirect('core:database_backup')
 
-    ok, msg = backup_service.restore_backup(target_path)
+    ok, msg, safety = backup_service.restore_with_safety_copy(target_path)
+    _audit_restore(request, os.path.basename(target_path), safety, ok)
     if ok:
-        messages.success(request, f'✅ {msg}')
+        messages.success(request, f'✅ {msg} — لو عايز ترجع زي ما كنت قبل الاستعادة، استعيد نسخة الأمان «{safety}».')
     else:
-        messages.error(request, f'❌ {msg}')
+        messages.error(request, f'❌ {msg}' + (f' (نسخة الأمان «{safety}» محفوظة)' if safety else ''))
     return redirect('core:database_backup')
+
+
+def _audit_restore(request, source, safety, ok):
+    """Logged AFTER the restore (a row written before it would be replaced by the restored data). The user may
+    not exist in the restored data: the name is kept in the row itself."""
+    from django.contrib.auth import get_user_model
+    from .audit import _write
+    from .models import SystemSetting
+    user = request.user if get_user_model().objects.filter(pk=request.user.pk).exists() else None
+    _write('UPDATE', SystemSetting.get_settings(), changes={'استعادة نسخة احتياطية': [
+        f'من الملف {source}', f'نسخة الأمان {safety or "—"}',
+        f'بواسطة {request.user.get_username()} — {"تمت" if ok else "فشلت"}']}, user=user, request=request,
+        repr_text='استعادة نسخة احتياطية')
 
 
 @login_required

@@ -228,16 +228,18 @@ def verify_signature(path, sig_data=None):
 # ---------------------------------------------------------------------------
 
 AUTO_PREFIX = 'auto_'
+# the copy of the current data taken right before a restore from the screen (never pruned, like a manual one)
+PRE_RESTORE_PREFIX = 'pre_restore_'
 
 
-def create_backup(auto=False):
+def create_backup(auto=False, prefix=None):
     """
     Creates a signed backup of the current tenant in its folder.
     ``auto=True`` (scheduled ``manage.py auto_backup``) names the file ``auto_backup_...``
     so retention pruning only ever touches automatic backups.
     Returns (success: bool, filename_or_error: str, filepath: str)
     """
-    prefix = AUTO_PREFIX if auto else ''
+    prefix = prefix if prefix is not None else (AUTO_PREFIX if auto else '')
     try:
         b_dir = get_backup_dir()
         schema = current_schema_name()
@@ -481,6 +483,16 @@ def _check_sql_file(path, schema):
                 logger.error('Backup %s rejected: shell escape at line %d', path, lineno)
                 return False
     return True
+
+
+def restore_with_safety_copy(filepath):
+    """The screen's restore: a backup of the current data first (``pre_restore_...``) — if it fails, nothing is
+    restored. Returns (ok, message, safety filename or '')."""
+    ok, name, _path = create_backup(prefix=PRE_RESTORE_PREFIX)
+    if not ok:
+        return False, f'مقدرناش ناخد نسخة أمان من البيانات الحالية قبل الاستعادة ({name}) — الاستعادة اتلغت.', ''
+    ok, msg = restore_backup(filepath)
+    return ok, msg, name
 
 
 def restore_backup(filepath, trusted_operator=False):
