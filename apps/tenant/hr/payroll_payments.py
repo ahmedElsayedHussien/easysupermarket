@@ -61,13 +61,19 @@ def approved(payrolls):
     return payrolls.filter(is_paid=True, journal_entry__isnull=False)
 
 
+def _paid(kind):
+    """A live (not cancelled) payment of ``kind`` covers the payroll."""
+    from django.db.models import Exists, OuterRef
+    return Exists(PayrollPayment.objects.filter(kind=kind, cancelled_at__isnull=True, payrolls=OuterRef('pk')))
+
+
 def unpaid_salaries(payrolls):
-    return approved(payrolls).exclude(payments__kind=PayrollPayment.SALARIES).filter(net_salary__gt=0)
+    return approved(payrolls).filter(~_paid(PayrollPayment.SALARIES)).filter(net_salary__gt=0)
 
 
 def government_due(payrolls):
     """(payrolls not remitted yet, insurance total, tax total) — one aggregate."""
-    due = approved(payrolls).exclude(payments__kind=PayrollPayment.GOVERNMENT)
+    due = approved(payrolls).filter(~_paid(PayrollPayment.GOVERNMENT))
     agg = due.aggregate(ins=Sum('social_insurance'), er=Sum('employer_insurance'), tax=Sum('income_tax'))
     return due, (agg['ins'] or ZERO) + (agg['er'] or ZERO), agg['tax'] or ZERO
 
@@ -114,3 +120,63 @@ def pay_government(payrolls, year, month, treasury, bank, user=None, date=None):
         payment.journal_entry = _post(payment, label, lines, user)
         payment.save(update_fields=['journal_entry'])
     return payment
+
+
+REVERT_PERM = 'hr.revert_payroll'
+
+
+def _check_revert(user, reason):
+    reason = (reason or '').strip()
+    if user is None or not user.has_perm(REVERT_PERM):
+        raise ValidationError('الإلغاء محتاج صلاحية «إلغاء اعتماد مسير / إلغاء صرف مسير».')
+    if not reason:
+        raise ValidationError('اكتب سبب الإلغاء.')
+    return reason
+
+
+def _reverse(entry, reason, user):
+    """The reversal on the original's date while that period is open (the month is cleaned), else today."""
+    from apps.tenant.accounting.models import _lock_date
+    from apps.tenant.services.journal_service import reverse_journal_entry
+    lock = _lock_date()
+    date = entry.date if not (lock and entry.date <= lock) else None
+    return reverse_journal_entry(entry, reason=reason, user=user, date=date)
+
+
+def revert_payroll(payroll, user, reason):
+    """«إلغاء اعتماد المسير» (hr.revert_payroll): the accrual entry is reversed, the loans this payroll closed are
+    active again, and the payroll is a draft to fix / recompute. Not once paid (salaries or government dues)."""
+    from apps.tenant.core.audit import _write
+    from .models import EmployeeLoan, Payroll
+    reason = _check_revert(user, reason)
+    with transaction.atomic():
+        p = Payroll.objects.select_for_update(of=('self',)).get(pk=payroll.pk)
+        if not p.journal_entry_id:
+            raise ValidationError('المسير مش معتمد.')
+        if PayrollPayment.objects.filter(payrolls=p, cancelled_at__isnull=True).exists():
+            raise ValidationError('المسير اتصرف (أو اتسددت تأميناته وضرايبه) — الغي الصرف الأول.')
+        entry = p.journal_entry
+        _reverse(entry, f'إلغاء اعتماد مسير {p.month}/{p.year}: {reason}', user)
+        loan_ids = list(p.loan_deductions.values_list('loan_id', flat=True))
+        EmployeeLoan.objects.filter(id__in=loan_ids, status=EmployeeLoan.SETTLED).update(status=EmployeeLoan.ACTIVE)
+        Payroll.objects.filter(pk=p.pk).update(is_paid=False, paid_at=None, journal_entry=None)
+        _write('UPDATE', p, changes={'إلغاء اعتماد المسير': [entry.reference, reason]}, user=user)
+    payroll.refresh_from_db()
+    return payroll
+
+
+def revert_payment(payment, user, reason):
+    """«إلغاء صرف المسير» (hr.revert_payroll): the payment's entry is reversed (the money is back in the treasury /
+    bank) and its payrolls are unpaid again; the payment stays, marked cancelled."""
+    from apps.tenant.core.audit import _write
+    reason = _check_revert(user, reason)
+    with transaction.atomic():
+        pm = PayrollPayment.objects.select_for_update(of=('self',)).get(pk=payment.pk)
+        if pm.cancelled_at:
+            raise ValidationError('الصرف ده ملغي بالفعل.')
+        if pm.journal_entry_id:
+            _reverse(pm.journal_entry, f'إلغاء {pm.get_kind_display()} {pm.month}/{pm.year}: {reason}', user)
+        pm.cancelled_at, pm.cancelled_by, pm.cancel_reason = timezone.now(), user, reason[:255]
+        pm.save(update_fields=['cancelled_at', 'cancelled_by', 'cancel_reason'])
+        _write('UPDATE', pm, changes={'إلغاء الصرف': [str(pm.amount), reason]}, user=user)
+    return pm

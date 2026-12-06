@@ -15,7 +15,7 @@ from django.db.models import Sum
 from django.db.models.functions import Coalesce
 from .models import Attendance, Payroll
 from apps.tenant.core.models import Employee
-from apps.tenant.core.decorators import custom_permission_required, is_admin_user
+from apps.tenant.core.decorators import any_permission_required, custom_permission_required, is_admin_user
 from .services import post_payroll
 from .attendance_services import compute_hours
 from apps.tenant.core.usernames import display_username
@@ -282,7 +282,8 @@ def payroll_list(request):
     month_qs = scoped.filter(year=year, month=month)
     unpaid = pay.unpaid_salaries(month_qs).aggregate(n=Count('id'), s=Coalesce(Sum('net_salary'), Decimal('0')))
     _, gov_insurance, gov_tax = pay.government_due(month_qs)
-    paid_ids = set(PayrollPayment.objects.filter(kind=PayrollPayment.SALARIES, payrolls__in=month_qs)
+    paid_ids = set(PayrollPayment.objects.filter(kind=PayrollPayment.SALARIES, payrolls__in=month_qs,
+                                                 cancelled_at__isnull=True)
                    .values_list('payrolls__id', flat=True))
     for p in payrolls:
         p.salary_paid = p.id in paid_ids
@@ -299,6 +300,7 @@ def payroll_list(request):
             'treasury', 'bank_account', 'journal_entry', 'created_by').distinct(),
         'treasuries': scoped_treasuries(request.user), 'banks': BankAccount.objects.all(),
         'can_pay': request.user.has_perm('hr.add_payrollpayment'),
+        'can_revert': request.user.has_perm('hr.revert_payroll'),
         **_period_choices(year),
     }
     return render(request, 'hr/payroll_list.html', context)
@@ -472,6 +474,37 @@ def payroll_confirm(request, pk):
         messages.error(request, 'خطأ أثناء الاعتماد: ' + ' '.join(getattr(e, 'messages', None) or [str(e)]))
 
     return redirect(f"{reverse('hr:payroll_list')}?month={payroll.month}&year={payroll.year}")
+
+
+@any_permission_required('hr.revert_payroll', json=False, redirect_url='hr:payroll_list')
+@require_POST
+def payroll_revert(request, pk):
+    """«إلغاء اعتماد المسير»: the accrual reversed, the payroll a draft again."""
+    from django.core.exceptions import ValidationError
+    from .payroll_payments import revert_payroll
+    payroll = get_object_or_404(_scope_by_branch(Payroll.objects.all(), request.user, 'employee__branch'), pk=pk)
+    try:
+        revert_payroll(payroll, request.user, request.POST.get('reason'))
+        messages.success(request, 'اتلغى اعتماد المسير بقيد عكسي، ورجع مسودة يتعدّل ويتحسب تاني.')
+    except ValidationError as e:
+        messages.error(request, ' '.join(e.messages))
+    return redirect(f"{reverse('hr:payroll_list')}?month={payroll.month}&year={payroll.year}")
+
+
+@any_permission_required('hr.revert_payroll', json=False, redirect_url='hr:payroll_list')
+@require_POST
+def payroll_payment_revert(request, pk):
+    """«إلغاء صرف المسير»: the payment's entry reversed, its payrolls unpaid again."""
+    from django.core.exceptions import ValidationError
+    from .models import PayrollPayment
+    from .payroll_payments import revert_payment
+    payment = get_object_or_404(PayrollPayment, pk=pk)
+    try:
+        revert_payment(payment, request.user, request.POST.get('reason'))
+        messages.success(request, 'اتلغى الصرف بقيد عكسي، والفلوس رجعت للخزنة / البنك.')
+    except ValidationError as e:
+        messages.error(request, ' '.join(e.messages))
+    return redirect(f"{reverse('hr:payroll_list')}?month={payment.month}&year={payment.year}")
 
 
 # ---------------------------------------------------------------------------

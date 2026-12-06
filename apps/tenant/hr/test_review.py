@@ -103,3 +103,82 @@ class PayrollEntryDateTests(PayrollBase):
         self.assertIsNone(p.journal_entry_id)
         self.assertFalse(p.is_paid)
         self.assertContains(r, 'افتح فترة الشهر ده')
+
+
+class PayrollRevertTests(PayrollBase):
+    """3) «إلغاء اعتماد المسير» and «إلغاء صرف المسير»: reversed, balances back, the loan active again."""
+
+    def setUp(self):
+        super().setUp()
+        from apps.tenant.accounting.models import JournalEntry, JournalItem
+        from apps.tenant.core.tests.factories import account
+        e = JournalEntry.objects.create(date=datetime.date(2025, 1, 1), reference='CAP-REV', description='رأس مال')
+        JournalItem.objects.create(entry=e, account=self.w.treasury.ensure_account(), debit=D('50000'), credit=0)
+        JournalItem.objects.create(entry=e, account=account('3100'), debit=0, credit=D('50000'))
+        e.post()
+
+    def balances(self):
+        from django.db.models import Sum
+        from apps.tenant.accounting.models import JournalItem
+        from apps.tenant.core.tests.factories import account
+        out = {}
+        for code in ('5210', '2160', '1135', '2165', '2166'):
+            agg = JournalItem.objects.filter(account=account(code), entry__status='POSTED').aggregate(
+                d=Sum('debit'), c=Sum('credit'))
+            out[code] = (agg['d'] or D('0')) - (agg['c'] or D('0'))
+        out['box'] = self.w.treasury.ensure_account().current_balance
+        return out
+
+    def loan(self):
+        from apps.tenant.hr.loan_services import create_cash_loan
+        return create_cash_loan(self.emp, D('1000'), 1, self.YEAR, self.MONTH, self.w.treasury, user=self.w.admin)
+
+    def test_revert_brings_the_balances_and_the_loan_back(self):
+        from apps.tenant.hr.models import EmployeeLoan
+        from apps.tenant.hr.payroll_payments import revert_payroll
+        loan = self.loan()
+        before = self.balances()
+        p = self.process()
+        self.confirm(p)
+        self.assertEqual(EmployeeLoan.objects.get(pk=loan.pk).status, EmployeeLoan.SETTLED)
+        clerk = make_user(role='ACCOUNTANT', branch=self.w.branch)
+        from django.core.exceptions import ValidationError
+        with self.assertRaisesMessage(ValidationError, 'صلاحية'):
+            revert_payroll(p, clerk, 'غلط')
+        with self.assertRaisesMessage(ValidationError, 'سبب الإلغاء'):
+            revert_payroll(p, self.w.admin, ' ')
+        r = self.client.post(reverse('hr:payroll_revert', args=[p.id]), {'reason': 'إضافي غلط'}, follow=True)
+        self.assertContains(r, 'رجع مسودة')
+        p.refresh_from_db()
+        self.assertEqual((p.is_paid, p.journal_entry_id), (False, None))
+        self.assertEqual(self.balances(), before)
+        self.assertEqual(EmployeeLoan.objects.get(pk=loan.pk).status, EmployeeLoan.ACTIVE)
+        p = self.process()                                              # a draft: recomputed and approved again
+        self.confirm(p)
+        self.assertIsNotNone(p.journal_entry_id)
+
+    def test_a_paid_payroll_needs_the_payment_cancelled_first(self):
+        from django.core.exceptions import ValidationError
+        from apps.tenant.hr.models import PayrollPayment
+        from apps.tenant.hr.payroll_payments import revert_payroll
+        before = self.balances()
+        p = self.process()
+        self.confirm(p)
+        self.client.post(reverse('hr:payroll_pay'), {'kind': 'salaries', 'month': self.MONTH, 'year': self.YEAR,
+                                                     'source': f't:{self.w.treasury.id}'})
+        pm = PayrollPayment.objects.get(kind=PayrollPayment.SALARIES)
+        with self.assertRaisesMessage(ValidationError, 'الغي الصرف الأول'):
+            revert_payroll(p, self.w.admin, 'غلط')
+        self.client.post(reverse('hr:payroll_payment_revert', args=[pm.id]), {'reason': 'اتصرف بالغلط'})
+        pm.refresh_from_db()
+        self.assertIsNotNone(pm.cancelled_at)
+        r = self.client.get(reverse('hr:payroll_list'), {'month': self.MONTH, 'year': self.YEAR})
+        self.assertEqual(r.context['unpaid']['n'], 1)                   # payable again
+        revert_payroll(p, self.w.admin, 'غلط')
+        self.assertEqual(self.balances(), before)
+
+    def test_the_permission_is_in_the_catalog_for_the_manager_only(self):
+        from apps.tenant.core.permission_catalog import ALL_PERMS, ROLE_DEFAULTS
+        self.assertIn('hr.revert_payroll', ALL_PERMS)
+        self.assertIn('hr.revert_payroll', ROLE_DEFAULTS['MANAGER'])
+        self.assertNotIn('hr.revert_payroll', ROLE_DEFAULTS.get('ACCOUNTANT', []))

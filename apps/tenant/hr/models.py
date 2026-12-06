@@ -79,6 +79,7 @@ class Payroll(models.Model):
         verbose_name = _('مسير راتب')
         verbose_name_plural = _('مسيرات الرواتب')
         unique_together = ('employee', 'month', 'year')
+        permissions = [('revert_payroll', 'إلغاء اعتماد مسير / إلغاء صرف مسير (بقيد عكسي وبسبب)')]
 
     def __str__(self):
         return f"راتب {display_username(self.employee.user)} - {self.month}/{self.year}"
@@ -323,6 +324,11 @@ class PayrollPayment(models.Model):
     journal_entry = models.ForeignKey('accounting.JournalEntry', on_delete=models.SET_NULL, null=True, blank=True,
                                       related_name='+', verbose_name=_('القيد'))
     payrolls = models.ManyToManyField(Payroll, related_name='payments', blank=True, verbose_name=_('المسيرات'))
+    # «إلغاء صرف المسير»: its entry reversed; the payrolls are unpaid again (kept for the trail)
+    cancelled_at = models.DateTimeField(null=True, blank=True, verbose_name=_('وقت الإلغاء'))
+    cancelled_by = models.ForeignKey('auth.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+                                     verbose_name=_('ألغاه'))
+    cancel_reason = models.CharField(max_length=255, blank=True, default='', verbose_name=_('سبب الإلغاء'))
     created_by = models.ForeignKey('auth.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
                                    verbose_name=_('بواسطة'))
     created_at = models.DateTimeField(auto_now_add=True)

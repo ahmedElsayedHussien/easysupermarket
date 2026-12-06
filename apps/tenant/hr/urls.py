@@ -22,4 +22,6 @@ urlpatterns = [
     path('loans/<int:pk>/cancel/', views.loan_cancel, name='loan_cancel'),
     path('payroll/process/', views.payroll_process, name='payroll_process'),
     path('payroll/<int:pk>/confirm/', views.payroll_confirm, name='payroll_confirm'),
+    path('payroll/<int:pk>/revert/', views.payroll_revert, name='payroll_revert'),
+    path('payroll/payments/<int:pk>/revert/', views.payroll_payment_revert, name='payroll_payment_revert'),
 ]

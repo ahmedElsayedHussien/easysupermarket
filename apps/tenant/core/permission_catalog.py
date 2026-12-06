@@ -223,6 +223,7 @@ SECTIONS = [
         ('hr.add_payroll', 'إعداد مسير رواتب'),
         ('hr.change_payroll', 'اعتماد مسير رواتب'),
         ('hr.add_payrollpayment', 'صرف المرتبات وسداد التأمينات والضرائب'),
+        ('hr.revert_payroll', 'إلغاء اعتماد مسير / إلغاء صرف مسير (بقيد عكسي، وبسبب، وبيتسجل)'),
         ('hr.change_payrolltaxsettings', 'إعدادات ضريبة كسب العمل والتأمينات في المسير'),
         ('hr.view_leaverequest', 'عرض الإجازات وأرصدتها'),
         ('hr.add_leaverequest', 'تسجيل طلب إجازة لموظف'),

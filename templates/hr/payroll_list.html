@@ -114,7 +114,7 @@
             </form>
         </div>
         {% if payments %}
-        <div class="note" style="margin-top:.7rem;">{% for pm in payments %}<div>{{ pm.date|date:"Y-m-d" }} — {{ pm.get_kind_display }}: {{ pm.amount|floatformat:"2g" }} من {% if pm.treasury %}{{ pm.treasury.name }}{% else %}{{ pm.bank_account.name }}{% endif %}{% if pm.journal_entry_id %} · <a href="{% url 'accounting:journal_detail' pm.journal_entry_id %}" style="color:var(--neon-cyan);">{{ pm.journal_entry.reference }}</a>{% endif %}</div>{% endfor %}</div>
+        <div class="note" style="margin-top:.7rem;">{% for pm in payments %}<div>{{ pm.date|date:"Y-m-d" }} — {{ pm.get_kind_display }}: {{ pm.amount|floatformat:"2g" }} من {% if pm.treasury %}{{ pm.treasury.name }}{% else %}{{ pm.bank_account.name }}{% endif %}{% if pm.journal_entry_id %} · <a href="{% url 'accounting:journal_detail' pm.journal_entry_id %}" style="color:var(--neon-cyan);">{{ pm.journal_entry.reference }}</a>{% endif %}{% if pm.cancelled_at %} · <span class="text-danger">ملغي ({{ pm.cancel_reason }})</span>{% elif can_revert %} <form method="post" action="{% url 'hr:payroll_payment_revert' pm.id %}" style="display:inline;" onsubmit="var r=prompt('سبب إلغاء الصرف؟'); if(!r) return false; this.reason.value=r; return true;">{% csrf_token %}<input type="hidden" name="reason"><button type="submit" class="pr-btn" style="padding:.1rem .45rem; font-size:.7rem;">↩ إلغاء الصرف</button></form>{% endif %}</div>{% endfor %}</div>
         {% endif %}
     </div>
     {% endif %}
@@ -172,6 +172,13 @@
                             {% endif %}
                         {% elif p.journal_entry %}
                             <a class="pr-btn" style="padding:.25rem .55rem; font-size:.75rem;" href="{% url 'accounting:journal_detail' p.journal_entry_id %}">🧾 {{ p.journal_entry.reference }}</a>
+                            {% if can_revert and not p.salary_paid %}
+                            <form method="post" action="{% url 'hr:payroll_revert' p.id %}" style="display:inline;"
+                                  onsubmit="var r=prompt('سبب إلغاء اعتماد مسير {{ p.employee.user|display_name }}؟'); if(!r) return false; this.reason.value=r; return true;">
+                                {% csrf_token %}<input type="hidden" name="reason">
+                                <button type="submit" class="pr-btn" style="padding:.25rem .55rem; font-size:.75rem;" title="إلغاء اعتماد المسير بقيد عكسي">↩ إلغاء الاعتماد</button>
+                            </form>
+                            {% endif %}
                         {% endif %}
                     </td>
                 </tr>
