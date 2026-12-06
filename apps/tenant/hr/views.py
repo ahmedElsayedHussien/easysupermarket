@@ -407,7 +407,8 @@ def payroll_process(request):
                 clamped.append(display_username(emp.user))
                 net_salary = Decimal('0.00')
             # social insurance (employee share) and salary tax come off the gross
-            tx = payroll_tax.compute(emp, net_salary, tax_settings)
+            tx = payroll_tax.compute(emp, net_salary, tax_settings,
+                                     history=payroll_tax.tax_history(emp, year, month))   # cumulative over the year
             net_salary = max(net_salary - tx['social_insurance'] - tx['income_tax'], Decimal('0.00'))
 
             payroll, _ = Payroll.objects.update_or_create(
@@ -968,6 +969,8 @@ def payroll_tax_settings(request):
                 return Decimal(v) if v else default
             s.tax_enabled = bool(request.POST.get('tax_enabled'))
             s.insurance_enabled = bool(request.POST.get('insurance_enabled'))
+            if 'tax_overpaid_carry_shown' in request.POST:
+                s.tax_overpaid_carry = bool(request.POST.get('tax_overpaid_carry'))
             s.personal_exemption = dec('personal_exemption', s.personal_exemption)
             s.employee_insurance_rate = dec('employee_insurance_rate', s.employee_insurance_rate)
             s.employer_insurance_rate = dec('employer_insurance_rate', s.employer_insurance_rate)

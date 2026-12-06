@@ -182,3 +182,60 @@ class PayrollRevertTests(PayrollBase):
         self.assertIn('hr.revert_payroll', ALL_PERMS)
         self.assertIn('hr.revert_payroll', ROLE_DEFAULTS['MANAGER'])
         self.assertNotIn('hr.revert_payroll', ROLE_DEFAULTS.get('ACCOUNTANT', []))
+
+
+class CumulativeTaxTests(PayrollBase):
+    """4) the month's tax is cumulative over the year: a steady salary unchanged, a bonus month leaves the year right."""
+
+    def setUp(self):
+        super().setUp()
+        s = PayrollTaxSettings.get()
+        s.tax_enabled = s.insurance_enabled = True
+        s.save()
+
+    def run_year(self, bonus_month=None, months=range(1, 13)):
+        from apps.tenant.core.models import Employee
+        out = []
+        for m in months:
+            Employee.objects.filter(pk=self.emp.pk).update(
+                base_salary=D('30000') if m == bonus_month else D('10000'), insurance_wage=D('10000'))
+            p = self.process(2025, m)
+            self.confirm(p)
+            out.append(p.income_tax)
+        return out
+
+    def test_a_steady_salary_pays_the_same_tax_every_month(self):
+        taxes = self.run_year(months=range(1, 5))
+        self.assertEqual(taxes, [D('592.50')] * 4)                     # the single-month figure (test_tax_settings)
+
+    def test_a_bonus_month_leaves_the_years_total_right(self):
+        from apps.tenant.hr.payroll_tax import settings_annual_tax
+        taxes = self.run_year(bonus_month=6)
+        # the year: 11 × 10000 + 30000 gross, insurance 12 × 1100 → (140000 − 13200) − 20000 = 106,800
+        self.assertEqual(sum(taxes), settings_annual_tax(D('106800'), PayrollTaxSettings.get()))   # 11,110
+        self.assertEqual(sum(taxes), D('11110'))
+        from apps.tenant.hr.payroll_tax import compute
+        self.emp.refresh_from_db()
+        alone = compute(self.emp, D('30000'), PayrollTaxSettings.get())['income_tax']   # as if 30000 all year
+        self.assertLess(taxes[5], alone)
+
+    def test_a_month_before_the_first_payroll_is_not_counted_as_zero(self):
+        taxes = self.run_year(months=[3, 4])                            # the system started in March
+        self.assertEqual(taxes, [D('592.50'), D('592.50')])
+
+    def test_a_mid_year_starter_counts_from_his_first_month(self):
+        from apps.tenant.hr.models import EmployeeProfile
+        EmployeeProfile.objects.update_or_create(employee=self.emp, defaults={'hire_date': datetime.date(2025, 7, 1)})
+        taxes = self.run_year(months=[7, 8])
+        self.assertEqual(taxes, [D('592.50'), D('592.50')])            # not spread over January–July
+
+    def test_an_excess_withheld_comes_off_the_next_month_or_is_dropped(self):
+        from apps.tenant.hr.payroll_tax import compute
+        s = PayrollTaxSettings.get()
+        history = {'months': 1, 'taxable': D('8900'), 'withheld': D('1000')}    # 592.50 was due: 407.50 too much
+        self.assertEqual(compute(self.emp, D('10000'), s, history)['income_tax'], D('185.00'))   # 1185 − 1000
+        s.tax_overpaid_carry = False
+        self.assertEqual(compute(self.emp, D('10000'), s, history)['income_tax'], D('592.50'))   # 1185 − 592.50
+        history['withheld'] = D('2000')                                          # more than this month's due
+        s.tax_overpaid_carry = True
+        self.assertEqual(compute(self.emp, D('10000'), s, history)['income_tax'], D('0'))

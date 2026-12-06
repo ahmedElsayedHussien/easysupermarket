@@ -277,6 +277,10 @@ class PayrollTaxSettings(models.Model):
         help_text=_('المادة 8 من قانون الضريبة على الدخل بعد تعديلها بالقانون 7 لسنة 2024.'))
     high_income_bands = models.JSONField(default=_default_high_income_bands,
                                          verbose_name=_('الشرائح اللي بتتشال للدخل فوق الحد'))
+    tax_overpaid_carry = models.BooleanField(
+        default=True, verbose_name=_('الضريبة المخصومة زيادة تتخصم من الشهور الجاية'),
+        help_text=_('الضريبة تراكمية من أول السنة؛ لو المخصوم قبل كده أكتر من المستحق، الشهر بيبقى صفر، والزيادة '
+                    'تتخصم من الشهور الجاية (مفعّل) أو تتساب (مقفول).'))
     insurance_enabled = models.BooleanField(default=False, verbose_name=_('حساب التأمينات الاجتماعية'))
     employee_insurance_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('11'),
                                                   verbose_name=_('حصة الموظف %'))
