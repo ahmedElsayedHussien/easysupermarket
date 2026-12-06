@@ -26,11 +26,8 @@ ZERO = Decimal('0')
 
 
 def money_box_accounts():
-    from apps.tenant.accounting.models import BankAccount, EWallet, Treasury
-    ids = set()
-    for model in (Treasury, BankAccount, EWallet):
-        ids |= set(model.objects.exclude(account=None).values_list('account_id', flat=True))
-    return ids
+    from apps.tenant.accounting.models import money_box_account_ids
+    return money_box_account_ids()
 
 
 def invoice_problems(limit=None):

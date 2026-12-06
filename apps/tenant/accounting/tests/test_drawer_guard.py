@@ -83,3 +83,33 @@ class DrawerGuardTests(TestCase):
         c.action_confirm_collection(destination=self.w.treasury, clearance_date=TODAY, user=self.w.cashier)
         self.assertEqual(Cheque.objects.get(pk=c.pk).status, ChequeStatus.COLLECTED)
 
+
+class ExpensePaymentAccountTests(TestCase):
+    """3) the expense is paid from a treasury, a bank or an e-wallet — never from stock (1140) or a customer."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.w = build_world()
+
+    def test_the_model_refuses_another_account(self):
+        for code in ('1140', self.w.customer.receivable_account.code):
+            e = Expense(branch=self.w.branch, expense_account=account('5310'), amount=D('100'),
+                        payment_account=account(code), description='x', created_by=self.w.admin)
+            with self.assertRaisesMessage(ValidationError, 'خزنة أو بنك أو محفظة'):
+                e.full_clean()
+            e.save()
+            with self.assertRaisesMessage(ValidationError, 'خزنة أو بنك أو محفظة'):
+                e.confirm_expense(user=self.w.admin)
+            self.assertEqual(Expense.objects.get(pk=e.pk).status, Expense.DRAFT)
+        e = Expense(branch=self.w.branch, expense_account=account('5310'), amount=D('100'),
+                    payment_account=self.w.treasury.ensure_account(), description='x', created_by=self.w.admin)
+        e.full_clean()                                                     # a treasury: fine
+
+    def test_the_form_offers_only_money_boxes(self):
+        from apps.tenant.accounting.forms import ExpenseForm
+        from apps.tenant.accounting.models import money_box_account_ids
+        form = ExpenseForm(user=self.w.admin)
+        ids = set(form.fields['payment_account'].queryset.values_list('pk', flat=True))
+        self.assertTrue(ids)
+        self.assertTrue(ids <= money_box_account_ids())
+        self.assertNotIn(account('1140').pk, ids)

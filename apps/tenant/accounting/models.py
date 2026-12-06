@@ -1030,6 +1030,14 @@ def _book_opening_balance_safely(instance):
 # Expenses
 # ---------------------------------------------------------------------------
 
+def money_box_account_ids():
+    """The ledger accounts of the treasuries, bank accounts and e-wallets."""
+    ids = set()
+    for model in (Treasury, BankAccount, EWallet):
+        ids |= set(model.objects.exclude(account=None).values_list('account_id', flat=True))
+    return ids
+
+
 class Expense(models.Model):
     DRAFT = 'DRAFT'
     POSTED = 'POSTED'
@@ -1072,6 +1080,13 @@ class Expense(models.Model):
     def __str__(self):
         return f"{self.expense_number} - {self.description[:30]}"
 
+    PAYMENT_ACCOUNT_MSG = 'حساب الدفع لازم يكون حساب خزنة أو بنك أو محفظة.'
+
+    def clean(self):
+        super().clean()
+        if self.payment_account_id and self.payment_account_id not in money_box_account_ids():
+            raise ValidationError({'payment_account': self.PAYMENT_ACCOUNT_MSG})
+
     def save(self, *args, **kwargs):
         # Calculate amounts
         self.vat_amount = money(self.amount * (self.vat_percent / Decimal('100.0')))
@@ -1100,6 +1115,8 @@ class Expense(models.Model):
                 raise ValidationError("لا يمكن ترحيل إلا مسودة المصروف.")
             if (self.amount or Decimal('0')) <= 0 or (self.total_amount or Decimal('0')) <= 0:
                 raise ValidationError("لا يمكن ترحيل مصروف بمبلغ صفر أو سالب.")
+            if self.payment_account_id not in money_box_account_ids():
+                raise ValidationError(self.PAYMENT_ACCOUNT_MSG)
             from apps.tenant.invoicing.shift_services import guard_other_shift_drawer
             guard_other_shift_drawer(account=self.payment_account_id, user=user or self.created_by)
 
