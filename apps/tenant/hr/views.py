@@ -951,6 +951,20 @@ def payroll_tax_settings(request):
             if uppers != sorted(uppers) or any(u is None for u in uppers):
                 raise ValueError('حدود الشرائح لازم تكون تصاعدية والأخيرة بس مفتوحة.')
             s.brackets = brackets
+            s.high_income_threshold = dec('high_income_threshold', s.high_income_threshold)
+            bands = []
+            for upper, dropped in zip(request.POST.getlist('hi_upper[]'), request.POST.getlist('hi_drop[]')):
+                if not (dropped or '').strip():
+                    continue
+                bands.append([float(Decimal(upper)) if (upper or '').strip() else None, int(dropped)])
+            if bands:
+                hi_uppers = [b[0] for b in bands[:-1]]
+                if hi_uppers != sorted(hi_uppers) or any(u is None for u in hi_uppers) or bands[-1][0] is not None:
+                    raise ValueError('نطاقات الدخل العالي لازم تكون تصاعدية والأخير بس مفتوح.')
+                if any(not 0 <= b[1] < len(brackets) for b in bands):
+                    raise ValueError('عدد الشرائح اللي بتتشال لازم يكون أقل من عدد الشرائح.')
+            if 'hi_drop[]' in request.POST:              # a page without the table keeps the saved bands
+                s.high_income_bands = bands
             if s.insurance_min_wage > s.insurance_max_wage:
                 raise ValueError('الحد الأدنى للأجر التأميني أكبر من الأقصى.')
             s.save()
@@ -974,4 +988,5 @@ def payroll_tax_settings(request):
     return render(request, 'hr/payroll_tax_settings.html', {
         'title': 'إعدادات ضرائب وتأمينات المرتبات', 's': s, 'sample': sample,
         'brackets': s.brackets, 'sample_value': request.GET.get('sample', ''),
+        'high_bands': s.high_income_bands,
     })

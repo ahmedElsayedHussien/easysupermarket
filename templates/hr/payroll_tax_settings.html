@@ -60,6 +60,21 @@
                 {% endfor %}
             </tbody>
         </table>
+        <h6 style="margin-top:1rem;">الدخل العالي — المادة 8 من قانون الضريبة على الدخل (بعد تعديلها بالقانون 7 لسنة 2024)</h6>
+        <div class="warn">⚠️ الأرقام دي متعبّية من نص المادة 8 بعد التعديل — راجعها مع محاسب الضرايب.</div>
+        <div class="grid" style="margin:.5rem 0;">
+            <label>لو صافي الدخل السنوي أكتر من<input type="number" name="high_income_threshold" step="0.01" min="0" value="{{ s.high_income_threshold|stringformat:'s' }}"></label>
+        </div>
+        <table class="tbl">
+            <thead><tr><th>صافي الدخل السنوي لحد</th><th>عدد الشرائح الأقل اللي بتتشال (من أول شريحة)</th></tr></thead>
+            <tbody>
+                {% for b in high_bands %}
+                <tr><td>{% if b.0 is None %}<input type="hidden" name="hi_upper[]" value="">— وما فوق —{% else %}<input type="number" name="hi_upper[]" step="0.01" min="0" value="{{ b.0|stringformat:'s' }}">{% endif %}</td>
+                    <td><input type="number" name="hi_drop[]" step="1" min="0" value="{{ b.1 }}"></td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        <p class="note">الشرائح اللي بتتشال: سعر الشريحة اللي بعدها بيبدأ من أول جنيه. مثال: دخل 750 ألف بتتشال شريحتين (0% و10%) فـ 15% من أول جنيه لحد 70 ألف.</p>
         <p class="note">الضريبة الشهرية = الضريبة على ((الإجمالي − تأمينات الموظف) × 12 − الإعفاء) بالشرائح ÷ 12. الموظف المعفى بيتعلّم عليه من شاشة المستخدم.</p>
         <div style="margin-top:.8rem;"><button type="submit" class="pt-btn primary">💾 حفظ</button></div>
     </form>

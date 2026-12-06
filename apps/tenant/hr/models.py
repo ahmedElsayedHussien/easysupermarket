@@ -251,8 +251,17 @@ class LeaveRequest(models.Model):
 
 
 def _default_brackets():
-    # Law 30/2023 (annual, after the personal exemption): upper limit, rate %. None = no limit.
+    # Income Tax Law 91/2005, Art. 8 as amended by Law 7/2024 (annual, after the personal exemption):
+    # upper limit, rate %. None = no limit.
     return [[40000, 0], [55000, 10], [70000, 15], [200000, 20], [400000, 22.5], [1200000, 25], [None, 27.5]]
+
+
+def _default_high_income_bands():
+    # Same Art. 8 (Law 7/2024): a net yearly income above 600,000 loses its lowest brackets —
+    # [band upper limit (None = no limit), how many of the lowest brackets are dropped]:
+    #   600,001–700,000 the 0% bracket · –800,000 also the 10% · –900,000 also the 15% ·
+    #   –1,200,000 also the 20% · above 1,200,000 also the 22.5% (25% up to 1,200,000, then 27.5%)
+    return [[700000, 1], [800000, 2], [900000, 3], [1200000, 4], [None, 5]]
 
 
 class PayrollTaxSettings(models.Model):
@@ -262,6 +271,11 @@ class PayrollTaxSettings(models.Model):
     personal_exemption = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal('20000'),
                                              verbose_name=_('الإعفاء الشخصي السنوي'))
     brackets = models.JSONField(default=_default_brackets, verbose_name=_('الشرائح السنوية'))
+    high_income_threshold = models.DecimalField(
+        max_digits=18, decimal_places=2, default=Decimal('600000'), verbose_name=_('حد الدخل العالي (سنوي)'),
+        help_text=_('المادة 8 من قانون الضريبة على الدخل بعد تعديلها بالقانون 7 لسنة 2024.'))
+    high_income_bands = models.JSONField(default=_default_high_income_bands,
+                                         verbose_name=_('الشرائح اللي بتتشال للدخل فوق الحد'))
     insurance_enabled = models.BooleanField(default=False, verbose_name=_('حساب التأمينات الاجتماعية'))
     employee_insurance_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('11'),
                                                   verbose_name=_('حصة الموظف %'))
