@@ -9,10 +9,12 @@ PERM = 'accounting.post_to_controlled_accounts'
 INVENTORY = 'المخزون: تسوية مخزون أو فواتير الشراء والبيع'
 CHEQUES = 'الشيكات: من شاشة الشيكات'
 REP_BOX = 'خزنة مندوب: من مبيعاته وتحصيلاته وتوريده'
+MAINTENANCE_WIP = 'صيانة تحت التنفيذ: من قطع تذاكر الصيانة المفتوحة'
 
 # default code -> what moves it (the account mapped for the operation counts too)
 CONTROLLED_CODES = {
     '1140': INVENTORY,          # المخزون
+    '1146': MAINTENANCE_WIP,    # صيانة تحت التنفيذ (its report must match the parts on open tickets)
     '1180': CHEQUES,            # أوراق قبض - حافظة الشيكات
     '1185': CHEQUES,            # شيكات برسم التحصيل
     '2170': CHEQUES,            # أوراق دفع (شيكات برسم السداد)

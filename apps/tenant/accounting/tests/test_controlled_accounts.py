@@ -67,6 +67,11 @@ class ControlledAccountsTests(TestCase):
             self.assertContains(r, why)
             self.assertFalse(JournalEntry.objects.filter(description=f'on {acc.code}').exists())
 
+    def test_the_maintenance_wip_account_is_controlled(self):
+        r = self.post(self.accountant, account('1146'), account('3100'), description='on wip')
+        self.assertContains(r, 'صيانة تحت التنفيذ')
+        self.assertFalse(JournalEntry.objects.filter(description='on wip').exists())
+
     def test_the_account_mapped_for_inventory_is_controlled_too(self):
         from apps.tenant.accounting.account_mapping import clear_cache
         from apps.tenant.accounting.models import AccountMapping
