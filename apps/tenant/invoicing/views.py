@@ -732,10 +732,6 @@ def purchase_invoice_view(request):
                                 wht_r = product.withholding_tax_rate or Decimal('0')
                             else:
                                 wht_r = Decimal('0')
-                        if vat_percentage is None:              # phase 2 parity (tests only)
-                            from apps.tenant.accounting.taxes import DEFAULT, compare_with_engine
-                            compare_with_engine('purchase', tax_r, wht_r, product, supplier, invoice_type,
-                                                deduct_tax=deduct_tax if deduct_mode else DEFAULT)
                         
                         uom_id_val = uom_id if uom_id and uom_id != '' else None
                         
@@ -797,7 +793,10 @@ def purchase_invoice_view(request):
                                 expiry_date=line_expiry,
                             )
 
-                invoice.recalculate_totals()
+                # the taxes are the engine's (the supplier's «الخصم والإضافة» unless one was chosen), then the totals
+                from apps.tenant.accounting.taxes import DEFAULT
+                from .line_taxes import apply_invoice_taxes
+                apply_invoice_taxes(invoice, deduct_tax=deduct_tax if deduct_mode else DEFAULT)
                 
                 # Sync paid breakdown fields
                 if invoice.payment_type == Invoice.CASH:
@@ -1731,15 +1730,10 @@ def complete_sale(request):
                                 'يتطلب ذلك صلاحية مدير.'
                             )
 
-                    # Taxes: client may only toggle them on/off; the rate comes from the product.
+                    # Taxes: the engine's (line_taxes below); the cashier's «ضريبة» switch may only take them off
                     client_tax = _to_decimal(item.get('tax_rate', 0), 'الضريبة')
-                    client_wht = _to_decimal(item.get('wht_rate', 0), 'الخصم والإضافة')
-                    tax_rate = (product.tax_rate or Decimal('0')) if client_tax > 0 else Decimal('0')
-                    wht_rate = (product.withholding_tax_rate or Decimal('0')) if client_wht > 0 else Decimal('0')
-                    from apps.tenant.accounting.taxes import compare_with_engine, first_active
-                    compare_with_engine('pos', tax_rate, wht_rate, product, partner, 'SALE',      # phase 2 parity
-                                        pos_vat_choice=client_tax > 0,
-                                        deduct_tax=first_active('DEDUCT') if client_wht > 0 else None)
+                    tax_rate = Decimal('1') if client_tax > 0 else Decimal('0')   # the switch, read by apply_invoice_taxes
+                    wht_rate = Decimal('0')                                        # no «تُخصم» at the POS
 
                     # --- Serial validation ---
                     serial_item = None
@@ -1777,8 +1771,9 @@ def complete_sale(request):
                 if line_count == 0:
                     raise _SaleAbort('السلة فارغة. يرجى إضافة منتجات أولاً.')
 
-                # --- Server-side totals and payment reconciliation ---
-                invoice.recalculate_totals()
+                # --- Server-side taxes (the engine) and totals ---
+                from .line_taxes import apply_invoice_taxes
+                apply_invoice_taxes(invoice, pos_choice=lambda line: (line.tax_rate or 0) > 0)
                 total = invoice.total_amount             # money: the sum of 2-place lines, nothing to round
 
                 if large_amount_threshold > 0 and total >= large_amount_threshold and _is_generic_cash_customer(partner):
@@ -2204,7 +2199,8 @@ def process_invoice_return(request, invoice_id):
                 add_required_bonus_returns(return_invoice, customer_has_bonus=not data.get('customer_lacks_bonus'))
 
             # Recalculate Totals
-            return_invoice.recalculate_totals()
+            from .line_taxes import apply_invoice_taxes     # each line copies its original line's taxes
+            apply_invoice_taxes(return_invoice)
             total_amount = return_invoice.total_amount
 
             # Set Paid Breakdown
@@ -2404,8 +2400,8 @@ def sales_return_no_invoice(request):
                     if price > ceiling + Decimal('0.005'):
                         raise ValueError(f'سعر "{prod.name}" ({price}) أعلى من سعر البيع الحالي ({ceiling}). '
                                          'المرتجع بدون فاتورة ميزيدش عن سعر البيع.')
-                    line_tax_rate = prod.tax_rate if apply_vat else Decimal('0')
-                    line_wht_rate = prod.withholding_tax_rate if apply_wht else Decimal('0')
+                    line_tax_rate = Decimal('1') if apply_vat else Decimal('0')    # the switch (line_taxes below)
+                    line_wht_rate = Decimal('0')
 
                     if prod.product_type == 'SERIALIZED':
                         imei_1_list = request.POST.getlist(f'imei_1_line_{idx}[]')
@@ -2452,7 +2448,12 @@ def sales_return_no_invoice(request):
                         lines += 1
                 if not lines:
                     raise ValueError('اكتب كمية لصنف واحد على الأقل.')
-                return_invoice.recalculate_totals()
+                # the engine: like the POS, the «ضريبة» switch may only take the added taxes off; «الخصم والإضافة»
+                # (the customer's default) only when its switch is on
+                from apps.tenant.accounting.taxes import DEFAULT
+                from .line_taxes import apply_invoice_taxes
+                apply_invoice_taxes(return_invoice, pos_choice=lambda line: (line.tax_rate or 0) > 0,
+                                    deduct_tax=partner.default_deduct_tax if apply_wht else None)
                 confirmed = confirm_invoice(return_invoice.id)
             messages.success(request, f'تم تسجيل مرتجع المبيعات بدون فاتورة رقم ({confirmed.invoice_number}).')
             return redirect('invoicing:invoice_detail', confirmed.id)
@@ -2507,6 +2508,21 @@ def quotation_list(request):
         'selected_status': status_filter,
     }
     return render(request, 'invoicing/quotation_list.html', context)
+
+
+def _quotation_deduct(request):
+    """The quotation's «الخصم والإضافة»: '' = the customer's default, 'none' = none, else an active «تُخصم» type."""
+    from django.core.exceptions import ValidationError
+    from apps.tenant.accounting.taxes import DEFAULT, deduct_tax_choice
+    value = request.POST.get('deduct_tax_choice', '')
+    if value == '':
+        return DEFAULT
+    if value == 'none':
+        return None
+    try:
+        return deduct_tax_choice(value)
+    except ValidationError:
+        return DEFAULT
 
 
 def _get_quotation_products():
@@ -2646,7 +2662,8 @@ def quotation_create(request):
             
             formset.instance = quotation
             formset.save()
-            quotation.recalculate_totals()
+            from .line_taxes import apply_quotation_taxes
+            apply_quotation_taxes(quotation, deduct_tax=_quotation_deduct(request))   # the engine, then the totals
             
             messages.success(request, f'تم إنشاء عرض السعر رقم ({quotation.quotation_number}) بنجاح.')
             return redirect('invoicing:quotation_detail', quotation_id=quotation.id)
@@ -2673,6 +2690,8 @@ def quotation_create(request):
         'title': 'إنشاء عرض سعر جديد',
         'is_edit': False,
         'products_data': _get_quotation_products(),
+        'taxable_customers': {str(pk): True for pk in Partner.objects.filter(is_taxable=True).values_list('pk', flat=True)},
+        'deduct_taxes': __import__('apps.tenant.accounting.taxes', fromlist=['active_types']).active_types('DEDUCT'),
     }
     return render(request, 'invoicing/quotation_form.html', context)
 
@@ -2703,7 +2722,8 @@ def quotation_edit(request, quotation_id):
                 quotation.restore_legacy_stock()
                 form.save()
                 formset.save()
-                quotation.recalculate_totals()
+                from .line_taxes import apply_quotation_taxes
+                apply_quotation_taxes(quotation, deduct_tax=_quotation_deduct(request))
             messages.success(request, f'تم تعديل عرض السعر ({quotation.quotation_number}) بنجاح.')
             return redirect('invoicing:quotation_detail', quotation_id=quotation.id)
         else:
@@ -2719,6 +2739,8 @@ def quotation_edit(request, quotation_id):
         'title': f'تعديل عرض السعر {quotation.quotation_number}',
         'is_edit': True,
         'products_data': _get_quotation_products(),
+        'taxable_customers': {str(pk): True for pk in Partner.objects.filter(is_taxable=True).values_list('pk', flat=True)},
+        'deduct_taxes': __import__('apps.tenant.accounting.taxes', fromlist=['active_types']).active_types('DEDUCT'),
     }
     return render(request, 'invoicing/quotation_form.html', context)
 

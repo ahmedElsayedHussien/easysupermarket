@@ -122,7 +122,8 @@ class MaintenanceDocumentTests(ServiceDocumentBase):
         self.assertEqual(inv.status, Invoice.POSTED)                         # the tax document of the VAT charged
         self.assertFalse(EInvoiceLog.objects.filter(invoice=inv).exists())
         TaxIntegrationSettings.objects.filter(id=1).update(enable_einvoicing=True)
-        SystemSetting.objects.filter(pk=1).update(services_vat_rate=D('0'))
+        type(self.w.customer).objects.filter(pk=self.w.customer.pk).update(is_taxable=False)   # not taxable: no VAT
+        self.w.customer.is_taxable = False
         t = self.ticket()
         t.deliver(self.w.admin, treasury=self.w.treasury)
         self.assertIsNone(MaintenanceTicket.objects.get(pk=t.pk).service_invoice_id)
@@ -192,7 +193,8 @@ class ServiceVatDeclarationTests(ServiceDocumentBase):
     def test_the_close_declares_the_service_document_less_its_credit_note(self):
         import datetime
         from apps.tenant.accounting.tax_settlement import close_vat
-        SystemSetting.objects.filter(pk=1).update(services_vat_rate=D('10'))
+        from apps.tenant.accounting.models import TaxType
+        TaxType.objects.filter(code='VAT').update(rate=D('10'))               # the tax types' rate
         r = self.rent()                                                        # 1000 + 100 VAT
         self.accept(r.service_invoice)
         r.return_equipment(refund_amount='300', refund_method='none', user=self.w.admin)   # credit note: 30 VAT

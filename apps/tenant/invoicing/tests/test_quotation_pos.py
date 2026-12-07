@@ -30,7 +30,8 @@ class QuotationTests(TestCase):
         self.assertFalse(Invoice.objects.exists())
 
     def test_convert_at_another_vat_than_the_product_is_refused(self):
-        # the quotation says 40 without VAT; the invoice would take the product's 14% (45.60): refused, nothing moves
+        # the quotation has no tax lines (40 without VAT); the invoice would take the product's 14% (45.60): refused,
+        # nothing moves
         self.q.confirm_quotation()
         r = self.client.post(reverse('invoicing:quotation_convert', args=[self.q.id]), follow=True)
         self.assertContains(r, 'العرض اتعمل بضريبة 0% والصنف')
@@ -41,7 +42,8 @@ class QuotationTests(TestCase):
         self.assertEqual(self.w.product.get_stock(self.w.warehouse), D('10'))
 
     def test_convert_deducts_stock_exactly_once(self):
-        self.q.lines.update(tax_rate=self.w.product.tax_rate)          # quoted at the product's VAT
+        from apps.tenant.invoicing.line_taxes import apply_quotation_taxes
+        apply_quotation_taxes(self.q)                                   # quoted with the engine's taxes
         self.q.confirm_quotation()
         url = reverse('invoicing:quotation_convert', args=[self.q.id])
         self.client.post(url)
@@ -90,7 +92,7 @@ class CompleteSaleTests(TestCase):
         self.assertEqual(self.w.product.get_stock(self.w.warehouse), D('48'))
 
     def test_tax_rate_comes_from_product(self):
-        data = self._sale([self._item(tax_rate=99)]).json()
+        data = self._sale([self._item(tax_rate=99)], partner_id=self.w.customer.id).json()   # a taxable customer
         self.assertTrue(data['success'], data)
         inv = Invoice.objects.get(pk=data['invoice_id'])
         self.assertEqual(inv.lines.get().tax_rate, D('14'))

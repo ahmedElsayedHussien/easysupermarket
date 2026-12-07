@@ -1,0 +1,88 @@
+"""The taxes of a document's lines — written from ONE place, by the engine (accounting.taxes.compute_line_taxes).
+
+Every screen builds its lines, then calls apply_invoice_taxes / apply_quotation_taxes before the totals: each line
+gets its InvoiceLineTax / QuotationLineTax rows (a return line copies its original line's taxes at their rates);
+until phase 5 the line's old figures (tax_rate / tax_amount / wht_rate / wht_amount / total_amount) are filled
+from those rows.
+"""
+from decimal import Decimal
+
+from apps.tenant.accounting.taxes import DEFAULT, TaxLine, compute_line_taxes
+from apps.tenant.core.money import money
+
+ZERO = Decimal('0')
+DOC_KIND = {'SALE': 'SALE', 'SERVICE': 'SALE', 'PURCHASE': 'PURCHASE', 'RETURN_SALE': 'RETURN_SALE',
+            'RETURN_SERVICE': 'RETURN_SALE', 'RETURN_PURCHASE': 'RETURN_PURCHASE'}
+
+
+def _copied(original_line, base):
+    """The original line's taxes at their own rates on the return's ``base``."""
+    return [TaxLine(tax_type=t.tax_type, kind=t.kind, rate=t.rate, base=money(base),
+                    amount=money(Decimal(str(base)) * t.rate / Decimal('100')), account_code=t.account_code,
+                    eta_type=t.eta_type, eta_subtype=t.eta_subtype) for t in original_line.taxes.all()]
+
+
+def _write(line, rows, tax_model):
+    line.taxes.all().delete()
+    tax_model.objects.bulk_create([tax_model(line=line, tax_type=r.tax_type, kind=r.kind, rate=r.rate, base=r.base,
+                                             amount=r.amount, account_code=r.account_code, eta_type=r.eta_type,
+                                             eta_subtype=r.eta_subtype) for r in rows])
+    add = [r for r in rows if r.kind == 'ADD']
+    ded = [r for r in rows if r.kind == 'DEDUCT']
+    figures = {'tax_rate': sum((r.rate for r in add), ZERO), 'tax_amount': sum((r.amount for r in add), ZERO),
+               'wht_rate': sum((r.rate for r in ded), ZERO), 'wht_amount': sum((r.amount for r in ded), ZERO)}
+    figures['total_amount'] = (line.subtotal or ZERO) + figures['tax_amount'] - figures['wht_amount']
+    type(line).objects.filter(pk=line.pk).update(**figures)
+    for k, v in figures.items():
+        setattr(line, k, v)
+    return rows
+
+
+def resolve_deduct(partner, deduct_tax, pos):
+    """The document's deducted tax: the one given (None = none); not given — none at the POS, else the partner's
+    default."""
+    if deduct_tax is not DEFAULT:
+        return deduct_tax
+    return None if pos else getattr(partner, 'default_deduct_tax', None)
+
+
+def apply_invoice_taxes(invoice, pos_choice=None, deduct_tax=DEFAULT):
+    """The taxes of every line of ``invoice`` (a draft being built), then its totals. ``pos_choice``: None (not the
+    POS) or a function line → the cashier's «ضريبة» switch for that line (it may take the added taxes off only)."""
+    partner = invoice.partner
+    doc_kind = DOC_KIND.get(invoice.invoice_type, 'SALE')
+    deduct = resolve_deduct(partner, deduct_tax, pos_choice is not None)
+    from .models import InvoiceLineTax
+    for line in invoice.lines.select_related('product', 'original_line').prefetch_related('original_line__taxes'):
+        if line.original_line_id:
+            rows = _copied(line.original_line, line.subtotal or ZERO)
+        else:
+            rows = compute_line_taxes(line.product, partner, doc_kind, line.subtotal or ZERO,
+                                      pos_vat_choice=pos_choice(line) if pos_choice else None, deduct_tax=deduct)
+        _write(line, rows, InvoiceLineTax)
+    invoice.deduct_tax = deduct
+    type(invoice).objects.filter(pk=invoice.pk).update(deduct_tax=deduct)
+    invoice.recalculate_totals()
+    return invoice
+
+
+def apply_quotation_taxes(quotation, deduct_tax=DEFAULT):
+    """The same for a quotation (its customer, his default «الخصم والإضافة» unless one is given)."""
+    from .models import QuotationLineTax
+    deduct = resolve_deduct(quotation.partner, deduct_tax, False)
+    for line in quotation.lines.select_related('product'):
+        rows = compute_line_taxes(line.product, quotation.partner, 'SALE', line.subtotal or ZERO, deduct_tax=deduct)
+        _write(line, rows, QuotationLineTax)
+    quotation.deduct_tax = deduct
+    type(quotation).objects.filter(pk=quotation.pk).update(deduct_tax=deduct)
+    quotation.recalculate_totals()
+    return quotation
+
+
+def engine_amounts(product, partner, doc_kind, net, pos_vat_choice=None, deduct_tax=DEFAULT):
+    """(add rate, add amount, deduct rate, deduct amount) of a line — what a screen shows before saving."""
+    rows = compute_line_taxes(product, partner, doc_kind, net, pos_vat_choice=pos_vat_choice, deduct_tax=deduct_tax)
+    add = [r for r in rows if r.kind == 'ADD']
+    ded = [r for r in rows if r.kind == 'DEDUCT']
+    return (sum((r.rate for r in add), ZERO), sum((r.amount for r in add), ZERO),
+            sum((r.rate for r in ded), ZERO), sum((r.amount for r in ded), ZERO))

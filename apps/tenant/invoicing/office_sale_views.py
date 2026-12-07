@@ -87,6 +87,7 @@ def _draft_state(invoice):
         'discount_pct': str(invoice.discount_percentage or 0), 'payment': invoice.payment_type,
         'treasury_id': invoice.treasury_id, 'paid_cash': str(invoice.paid_cash or 0),
         'due_date': invoice.due_date.isoformat() if invoice.due_date else '', 'notes': invoice.notes or '',
+        'deduct_tax_id': invoice.deduct_tax_id or '', 'deduct_set': True,      # the draft's own «الخصم والإضافة»
         'lines': rows,
     }
 
@@ -129,6 +130,7 @@ def _form(request, invoice=None, initial=None):
         'title': f'تعديل مسودة {invoice.invoice_number}' if invoice else 'فاتورة بيع جديدة',
         'invoice': invoice, 'error': error, 'state': state,
         'warehouses': warehouses, 'treasuries': list(scoped_treasuries(user).order_by('name')),
+        'deduct_taxes': __import__('apps.tenant.accounting.taxes', fromlist=['active_types']).active_types('DEDUCT'),
         'reps': [{'id': r.pk, 'name': r.employee.user.get_full_name() or r.employee.user.username}
                  for r in office_sale_reps(user)],
         'can_price': user.has_perm('invoicing.change_office_sale_price'),

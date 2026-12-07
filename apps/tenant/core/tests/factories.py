@@ -196,6 +196,7 @@ def make_invoice(w, invoice_type='SALE', lines=(), payment_type='CASH', partner=
         InvoiceLine.objects.create(
             invoice=inv, product=product, quantity=D(str(qty)), unit_price=D(str(price)), tax_rate=D(str(tax)),
         )
+    _line_taxes_as_given(inv)
     inv.recalculate_totals()
     total = inv.total_amount
     field = {'CASH': 'paid_cash', 'CARD': 'paid_card', 'EWALLET': 'paid_ewallet',
@@ -208,6 +209,20 @@ def make_invoice(w, invoice_type='SALE', lines=(), payment_type='CASH', partner=
             _fund_for(treasury, total)          # a cash purchase never takes the treasury below zero
         confirm_invoice(inv.id)
     return Invoice.objects.get(pk=inv.pk)
+
+
+def _line_taxes_as_given(inv):
+    """The test gives each line's VAT rate itself: its InvoiceLineTax row at that rate (the first «تُضاف» type),
+    so returns / postings that read the tax lines see the figures the test asked for."""
+    from apps.tenant.accounting.taxes import first_active
+    from apps.tenant.invoicing.models import InvoiceLineTax
+    vat = first_active('ADD')
+    purchase = inv.invoice_type in ('PURCHASE', 'RETURN_PURCHASE')
+    for line in inv.lines.all():
+        if (line.tax_rate or 0) > 0 and vat is not None:
+            InvoiceLineTax.objects.create(line=line, tax_type=vat, kind='ADD', rate=line.tax_rate, base=line.subtotal,
+                                          amount=line.tax_amount, eta_type=vat.eta_type, eta_subtype=vat.eta_subtype,
+                                          account_code=vat.purchase_account_code if purchase else vat.sales_account_code)
 
 
 def _fund_for(treasury, amount):

@@ -77,7 +77,7 @@ const POS = {
                 this.activeSessionId = parseInt(sessionStorage.getItem('pos_activeSessionId')) || this.sessions[0]?.id || 1;
                 this.nextSessionId = parseInt(sessionStorage.getItem('pos_nextSessionId')) || 2;
                 if (this.sessions.length === 0) {
-                    this.sessions = [{id: 1, name: 'فاتورة 1', cart: [], discountVal: 0, discountPct: 0, discountMode: 'pct', customerId: '', notes: '', applyTax: !!this.applyVatByDefault, applyWht: false}];
+                    this.sessions = [{id: 1, name: 'فاتورة 1', cart: [], discountVal: 0, discountPct: 0, discountMode: 'pct', customerId: '', notes: '', applyTax: false, applyWht: false}];
                     this.activeSessionId = 1;
                     this.nextSessionId = 2;
                 }
@@ -99,6 +99,7 @@ const POS = {
                     }
                     const taxEl = document.getElementById('posApplyTax');
                     if (taxEl && active.applyTax !== undefined) taxEl.checked = !!active.applyTax;
+                    this.syncTaxSwitch();
                     const whtEl = document.getElementById('posApplyWht');
                     if (whtEl && active.applyWht !== undefined) whtEl.checked = !!active.applyWht;
                 }
@@ -111,7 +112,7 @@ const POS = {
             sessionStorage.removeItem('pos_sessions');
             sessionStorage.removeItem('pos_activeSessionId');
             sessionStorage.removeItem('pos_nextSessionId');
-            this.sessions = [{id: 1, name: 'فاتورة 1', cart: [], discountVal: 0, discountPct: 0, discountMode: 'pct', customerId: '', notes: '', applyTax: !!this.applyVatByDefault, applyWht: false}];
+            this.sessions = [{id: 1, name: 'فاتورة 1', cart: [], discountVal: 0, discountPct: 0, discountMode: 'pct', customerId: '', notes: '', applyTax: false, applyWht: false}];
             this.activeSessionId = 1;
             this.nextSessionId = 2;
         } catch(e) { /* ignore */ }
@@ -144,6 +145,18 @@ const POS = {
 
     // One line's figures exactly as the server saves them (core.money.line_amounts): the discount % the
     // POS sends (4 places), then discount, subtotal, VAT, WHT each to 2 places once.
+    // the tax engine's rule on the screen: VAT only for a taxable customer (never the walk-in) — the switch is locked
+    // off for anyone else; no «الخصم والإضافة» at the POS
+    syncTaxSwitch() {
+        const sel = document.getElementById('posCustomer');
+        const opt = sel ? sel.options[sel.selectedIndex] : null;
+        const taxable = !!(opt && opt.value && opt.dataset.taxable === 'true');
+        const taxEl = document.getElementById('posApplyTax');
+        if (taxEl) { taxEl.disabled = !taxable; if (!taxable) taxEl.checked = false; }
+        const whtEl = document.getElementById('posApplyWht');
+        if (whtEl) { whtEl.checked = false; whtEl.disabled = true; }
+    },
+
     lineFigures(item, globalDiscountPct, applyTax, applyWht) {
         const gross = item.price * item.quantity;
         const itemDiscAmt = gross * ((item.discount || 0) / 100);
@@ -272,9 +285,19 @@ const POS = {
                 this.renderTabs();
                 const whtCheckbox = document.getElementById('posApplyWht');
                 const opt = posCustomerSelect.options[posCustomerSelect.selectedIndex];
-                if (whtCheckbox && opt) {
-                    whtCheckbox.checked = (opt.dataset.whtSubject === 'true');
-                    if (s) { s.applyWht = whtCheckbox.checked; this.saveSessions(); }
+                if (whtCheckbox) {                       // no «الخصم والإضافة» at the POS
+                    whtCheckbox.checked = false;
+                    whtCheckbox.disabled = true;
+                    if (s) { s.applyWht = false; this.saveSessions(); }
+                }
+                // the tax engine's rule: VAT only for a taxable customer (never the walk-in) — on by itself for him,
+                // the cashier may take it off; locked off for anyone else
+                const taxEl = document.getElementById('posApplyTax');
+                if (taxEl) {
+                    const taxable = !!(opt && opt.value && opt.dataset.taxable === 'true');
+                    taxEl.checked = taxable;
+                    taxEl.disabled = !taxable;
+                    if (s) { s.applyTax = taxable; this.saveSessions(); }
                 }
                 await this.applyCustomerPrices(custId);
                 this.updateCartDisplay();
@@ -318,6 +341,7 @@ const POS = {
         if (active) {
             if (applyTaxCheckbox && active.applyTax !== undefined) applyTaxCheckbox.checked = !!active.applyTax;
             if (applyWhtCheckbox && active.applyWht !== undefined) applyWhtCheckbox.checked = !!active.applyWht;
+            this.syncTaxSwitch();
             if (notesInput && active.notes !== undefined) notesInput.value = active.notes || '';
             if (posCustomerSelect && active.customerId !== undefined) {
                 posCustomerSelect.value = active.customerId || '';

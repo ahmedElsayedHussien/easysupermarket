@@ -25,6 +25,13 @@
                     <label style="color: #94a3b8; display: block; margin-bottom: 0.3rem;">العميل <span style="color:red;">*</span></label>
                     {{ form.partner }}
                     {% if form.partner.errors %}<div style="color:#f87171; font-size:0.85rem;">{{ form.partner.errors }}</div>{% endif %}
+                    <label class="d-block mt-2" style="font-size:0.85rem;">الخصم والإضافة
+                        <select name="deduct_tax_choice" class="form-select bg-dark-glass text-white">
+                            <option value="">افتراضي العميل</option>
+                            <option value="none" {% if quotation and not quotation.deduct_tax_id %}selected{% endif %}>— من غير —</option>
+                            {% for t in deduct_taxes %}<option value="{{ t.pk }}" {% if quotation.deduct_tax_id == t.pk %}selected{% endif %}>{{ t.name }}</option>{% endfor %}
+                        </select></label>
+                    <small class="text-muted d-block">الضرايب بتتحسب من الصنف والعميل — لو غيّرت العميل بتتحسب من جديد.</small>
                 </div>
                 <div>
                     <label style="color: #94a3b8; display: block; margin-bottom: 0.3rem;">الفرع <span style="color:red;">*</span></label>
@@ -188,10 +195,11 @@
 </template>
 
 {{ products_data|json_script:"quotation-products" }}
+{{ taxable_customers|json_script:"taxable-customers" }}
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     const productsData = JSON.parse(document.getElementById('quotation-products').textContent);
-    const CAN_EDIT_TAX = {% if perms.invoicing.change_office_sale_price %}true{% else %}false{% endif %};
+    const TAXABLE_CUSTOMERS = JSON.parse(document.getElementById('taxable-customers').textContent);
     const totalFormsInput = document.querySelector('#id_lines-TOTAL_FORMS') || document.querySelector('[name$="-TOTAL_FORMS"]');
     const template = document.getElementById('empty-row-template');
     const linesBody = document.getElementById('lines-body');
@@ -268,8 +276,9 @@ document.addEventListener('DOMContentLoaded', function () {
         // Taxes & Discount
         const taxInput = row.querySelector('.tax-input');
         // the product's VAT, like the office invoice (another rate needs the price permission — checked on save)
-        if (taxInput) { taxInput.value = Number(prod.tax_rate !== undefined && prod.tax_rate !== null ? prod.tax_rate : 0).toFixed(2);
-                        if (!CAN_EDIT_TAX) taxInput.readOnly = true; }
+        // the tax engine: the product's added taxes for a taxable customer, else none (the server writes them)
+        const taxableCustomer = !!TAXABLE_CUSTOMERS[(document.querySelector('select[name="partner"]') || {}).value];
+        if (taxInput) { taxInput.value = taxableCustomer ? Number(prod.tax_rate || 0).toFixed(2) : '0.00'; taxInput.readOnly = true; }
 
         const whtInput = row.querySelector('.wht-input');
         if (whtInput) whtInput.value = Number(prod.wht_rate !== undefined && prod.wht_rate !== null ? prod.wht_rate : 0).toFixed(2);

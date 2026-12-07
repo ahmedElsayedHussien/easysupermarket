@@ -167,7 +167,16 @@ def office_line_tax_rate(product):
     return product.tax_rate or ZERO
 
 
-def _lines(user, rows, partner, warehouse, header_pct, quoted=None, quoted_reason=None):
+def _deduct(data):
+    """The «الخصم والإضافة» the screen chose: absent → the customer's default (DEFAULT); '' → none; else an active
+    «تُخصم» type (ValidationError)."""
+    from apps.tenant.accounting.taxes import DEFAULT, deduct_tax_choice
+    if 'deduct_tax_id' not in data:
+        return DEFAULT
+    return deduct_tax_choice(data.get('deduct_tax_id'))
+
+
+def _lines(user, rows, partner, warehouse, header_pct, quoted=None, quoted_reason=None, deduct=None):
     """The priced lines (dicts ready for InvoiceLine), one per serial for a serialized product. Every price is
     checked against the engine, every discount against the user's cap, every net price against the minimum."""
     from apps.tenant.inventory.models import Product, ProductUoM, SerialItem
@@ -184,7 +193,6 @@ def _lines(user, rows, partner, warehouse, header_pct, quoted=None, quoted_reaso
     serials = SerialItem.objects.in_bulk(serial_ids)
     can_price = user.has_perm('invoicing.change_office_sale_price')
     below_min = user.has_perm('inventory.sell_below_min_price')
-    with_wht = bool(partner.subject_to_withholding_tax)
     branch = warehouse.branch
     used_serials, out, caps = set(), [], []
     for row_no, r in enumerate(rows):
@@ -218,10 +226,8 @@ def _lines(user, rows, partner, warehouse, header_pct, quoted=None, quoted_reaso
         own_pct = _dec(r.get('discount_pct'), f'خصم "{p.name}"', default=ZERO)
         if own_pct < 0 or own_pct > HUNDRED:
             raise ValidationError(f'"{p.name}": الخصم لازم يكون بين 0 و 100%.')
-        tax_rate = office_line_tax_rate(p)
-        wht_rate = (p.withholding_tax_rate or ZERO) if with_wht else ZERO
-        from apps.tenant.accounting.taxes import compare_with_engine
-        compare_with_engine('office', tax_rate, wht_rate, p, partner, 'SALE')     # phase 2 parity (tests only)
+        from apps.tenant.accounting.taxes import DEFAULT
+        from .line_taxes import engine_amounts
 
         if p.product_type == 'SERIALIZED':
             picked = [int(s) for s in (r.get('serial_ids') or []) if str(s).isdigit()]
@@ -249,7 +255,10 @@ def _lines(user, rows, partner, warehouse, header_pct, quoted=None, quoted_reaso
             disc = min(own + share, money(gross))
             eff = unit(disc * HUNDRED / gross) if gross else ZERO
             caps.append((p.name, eff))
-            a = line_amounts(q, price, discount_fixed=disc, tax_rate=tax_rate, wht_rate=wht_rate)
+            a = line_amounts(q, price, discount_fixed=disc)            # the net; the taxes are the engine's
+            tax_rate, a['tax'], wht_rate, a['wht'] = engine_amounts(p, partner, 'SALE', a['subtotal'],
+                                                                    deduct_tax=DEFAULT if deduct is None else deduct)
+            a['total'] = a['subtotal'] + a['tax'] - a['wht']
             if (min_price > 0 and not below_min and a['subtotal'] / q < min_price - PRICE_TOLERANCE):
                 raise ValidationError(f'"{p.name}": السعر بعد الخصم أقل من أدنى سعر بيع ({min_price:.2f}).')
             out.append({'product': p, 'uom': puom, 'quantity': q, 'unit_price': price, 'discount_pct': own_pct,
@@ -395,7 +404,7 @@ def save_office_sale(data, user, invoice=None):
     else:
         quotation = Quotation.objects.filter(converted_invoice=invoice).first()
     quoted, quoted_reason = quotation_prices(quotation, date, partner)
-    lines = _lines(user, data.get('lines'), partner, warehouse, header_pct, quoted, quoted_reason)
+    lines = _lines(user, data.get('lines'), partner, warehouse, header_pct, quoted, quoted_reason, _deduct(data))
     from .van_services import _check_bonus_seen
     kept = data.get('bonus_kept')
     bonus, _notes = _office_bonus(lines, warehouse, partner, date, data.get('bonus'), kept)
@@ -438,7 +447,8 @@ def save_office_sale(data, user, invoice=None):
                                                                               date, rep)
             inv.discount_percentage, inv.notes = header_pct, notes
             inv.save()
-            inv.recalculate_totals()
+            from .line_taxes import apply_invoice_taxes
+            apply_invoice_taxes(inv, deduct_tax=_deduct(data))      # the engine: every line's taxes, then the totals
             ptype, treasury, cash, credit = _payment(data, user, money(inv.total_amount))
             inv.payment_type, inv.treasury, inv.paid_cash, inv.paid_credit = ptype, treasury, cash, credit
             inv.paid_card = inv.paid_ewallet = inv.paid_bank = ZERO
@@ -506,7 +516,7 @@ def quote_office_sale(data, user):
     # display only (saving takes the quotation from the database): the quoted prices the screen may show
     quotation = office_sale_quotation(user, data.get('quotation_id')) if data.get('quotation_id') else None
     quoted, quoted_reason = quotation_prices(quotation, date, partner)
-    lines = _lines(user, data.get('lines'), partner, warehouse, header_pct, quoted, quoted_reason)
+    lines = _lines(user, data.get('lines'), partner, warehouse, header_pct, quoted, quoted_reason, _deduct(data))
     bonus, bonus_notes = _office_bonus(lines, warehouse, partner, date, data.get('bonus'), data.get('bonus_kept'))
     products = {l['product'].pk: l['product'] for l in lines}
     stock = _stock_map(list(products.values()), warehouse)
@@ -541,8 +551,14 @@ def quote_office_sale(data, user):
         bonus_rows.append({'promotion_id': b['promotion'].pk, 'name': b['promotion'].name, 'product_id': p.pk,
                            'product_name': p.name, 'qty': b['qty'], 'max': b['max'], 'earned': b['earned'],
                            'price': b['price'], 'stock': b['stock'], 'short': short})
+    from apps.tenant.accounting.taxes import DEFAULT
+    from .line_taxes import resolve_deduct
+    chosen = resolve_deduct(partner, _deduct(data), False)
     return {'rows': [rows[k] for k in sorted(rows)], **t, 'total': t['subtotal'] + t['tax'] - t['wht'],
-            'bonus': bonus_rows, 'bonus_notes': bonus_notes, 'quotation_note': quoted_reason or ''}
+            'bonus': bonus_rows, 'bonus_notes': bonus_notes, 'quotation_note': quoted_reason or '',
+            'deduct_tax_id': chosen.pk if chosen is not None else '',
+            'tax_note': (f'«{partner.name}» خاضع للضريبة — الضرايب حسب الصنف.' if partner.is_taxable else
+                         f'«{partner.name}» مش خاضع للضريبة — الفاتورة من غير ضرايب.')}
 
 
 def customer_panel(partner):
@@ -581,6 +597,7 @@ def convert_quotation(quotation, user):
                 'partner_id': q.partner_id, 'warehouse_id': q.warehouse_id, 'quotation_id': q.pk,
                 'payment': Invoice.CREDIT, 'discount_pct': q.discount_percentage,
                 'notes': f'من عرض السعر رقم {q.quotation_number}',
+                'deduct_tax_id': q.deduct_tax_id or '',             # the quotation's «الخصم والإضافة»
                 'lines': [{'product_id': l.product_id, 'uom_id': l.uom_id, 'qty': l.quantity, 'price': l.unit_price,
                            'discount_pct': l.discount_pct} for l in q.lines.order_by('id')],
             }
@@ -594,17 +611,24 @@ def convert_quotation(quotation, user):
 
 
 def _check_quotation_tax(quotation, data, user):
-    """The invoice takes each product's VAT (the office sale's rule): a quotation line made at another rate would
-    change what the customer was quoted — refused, with the product, both rates and both totals."""
-    lines = list(quotation.lines.select_related('product').order_by('id'))
-    off = [(l, office_line_tax_rate(l.product)) for l in lines
-           if (l.tax_rate or ZERO) != office_line_tax_rate(l.product)]
-    if not off:
+    """The quotation's tax lines against the engine's for the same customer now (a rate or a type changed since, a
+    customer no longer taxable): what the customer was quoted would change — refused, with the product, both rates
+    and both totals."""
+    from apps.tenant.accounting.taxes import compute_line_taxes
+    off = None
+    for l in quotation.lines.select_related('product').prefetch_related('taxes__tax_type').order_by('id'):
+        had = sorted((t.tax_type_id, t.rate) for t in l.taxes.all())
+        now = sorted((t.tax_type.pk, t.rate) for t in compute_line_taxes(
+            l.product, quotation.partner, 'SALE', l.subtotal or ZERO, deduct_tax=quotation.deduct_tax))
+        if had != now:
+            off = (l, sum((r for _t, r in had), ZERO), sum((r for _t, r in now), ZERO))
+            break
+    if off is None:
         return
     after = money(quote_office_sale(data, user)['total'])
     before = money(quotation.total_amount or ZERO)
-    line, rate = off[0]
+    line, was, rate = off
     raise ValidationError(
-        f'العرض اتعمل بضريبة {(line.tax_rate or ZERO).normalize():f}% والصنف «{line.product.name}» عليه '
+        f'العرض اتعمل بضريبة {was.normalize():f}% والصنف «{line.product.name}» عليه '
         f'{rate.normalize():f}% — الإجمالي هيبقى {after:,.2f} بدل {before:,.2f}. افتحه كفاتورة بيع وراجع السعر '
         f'مع العميل.', code='quotation_tax')

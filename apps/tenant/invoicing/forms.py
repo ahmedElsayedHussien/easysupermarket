@@ -83,7 +83,9 @@ class QuotationLineForm(BaseGlassForm):
         self.fields['quantity'].widget.attrs.update({'class': 'form-control bg-dark-glass text-white qty-input'})
         self.fields['unit_price'].widget.attrs.update({'class': 'form-control bg-dark-glass text-white price-input'})
         self.fields['discount_pct'].widget.attrs.update({'class': 'form-control bg-dark-glass text-white disc-input'})
-        self.fields['tax_rate'].widget.attrs.update({'class': 'form-control bg-dark-glass text-white tax-input'})
+        self.fields['tax_rate'].widget.attrs.update({'class': 'form-control bg-dark-glass text-white tax-input',
+                                                     'readonly': True, 'title': 'من أنواع الضرايب (الصنف والعميل)'})
+        self.fields['wht_rate'].widget.attrs['readonly'] = True
         self.fields['wht_rate'].widget.attrs.update({'class': 'form-control bg-dark-glass text-white wht-input'})
 
     def clean_discount_pct(self):
@@ -91,11 +93,10 @@ class QuotationLineForm(BaseGlassForm):
         return val if val is not None else Decimal('0')
 
     def clean_tax_rate(self):
-        return self.cleaned_data.get('tax_rate')          # empty: the product's rate (clean)
+        return Decimal('0')                               # the engine's (line_taxes.apply_quotation_taxes)
 
     def clean_wht_rate(self):
-        val = self.cleaned_data.get('wht_rate')
-        return val if val is not None else Decimal('0')
+        return Decimal('0')                               # the engine's (the quotation's «الخصم والإضافة»)
 
     def clean(self):
         cleaned_data = super().clean()
@@ -103,18 +104,6 @@ class QuotationLineForm(BaseGlassForm):
         uom = cleaned_data.get('uom')
         if uom and product and uom.product_id != product.id:
             cleaned_data['uom'] = None
-        if product is not None:
-            from .office_sale import office_line_tax_rate
-            own = office_line_tax_rate(product)                   # the very rate the office invoice will take
-            rate = cleaned_data.get('tax_rate')
-            if rate is None:
-                cleaned_data['tax_rate'] = rate = own
-            unchanged_old = (self.instance.pk and self.instance.product_id == product.pk
-                             and self.instance.tax_rate == rate)          # an old quotation keeps its rate
-            may_change = self.user is not None and self.user.has_perm(self.TAX_PERM)
-            if rate != own and not unchanged_old and not may_change:
-                self.add_error('tax_rate', f'ضريبة «{product.name}» {own.normalize():f}% — تغييرها محتاج صلاحية '
-                                           'تعديل السعر في فاتورة المكتب.')
         return cleaned_data
 
 

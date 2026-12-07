@@ -17,8 +17,9 @@ class RentalTests(TestCase):
     def setUpTestData(cls):
         cls.w = build_world()
         cls.clerk = make_user('rent_clerk', role='CASHIER', branch=cls.w.branch)
-        from apps.tenant.core.models import SystemSetting       # these tests are about the flow; VAT: test_vat
-        SystemSetting.objects.update_or_create(pk=1, defaults={'services_vat_rate': D('0')})
+        from apps.tenant.partners.models import Partner       # these tests are about the flow; VAT: test_vat
+        Partner.objects.filter(pk=cls.w.customer.pk).update(is_taxable=False)
+        cls.w.customer.is_taxable = False
 
     def setUp(self):
         self.eq = Equipment.objects.create(name='خلاطة', code=f'EQ-{Equipment.objects.count() + 1}',

@@ -101,7 +101,8 @@ def create_shortage_invoice(rep, source, rows, user=None, unloading_line_ids=())
         for product, qty, price in lines:
             InvoiceLine.objects.create(invoice=invoice, product=product, quantity=qty, unit_price=price,
                                        tax_rate=ZERO, wht_rate=ZERO)
-        invoice.recalculate_totals()
+        from .line_taxes import apply_invoice_taxes
+        apply_invoice_taxes(invoice)                     # the shortage customer is never taxable: none
         invoice.paid_cash = invoice.total_amount
         invoice.save(update_fields=['paid_cash', 'updated_at'])
         invoice = confirm_invoice(invoice.id)

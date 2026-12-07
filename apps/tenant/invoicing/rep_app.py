@@ -138,9 +138,10 @@ def _customer_info(p):
         'final_balance', ZERO)
     limit = p.credit_limit or ZERO
     return {'id': p.id, 'name': p.name, 'mobile': p.mobile or p.phone or '', 'address': p.address or '',
-            'tax_id': (p.tax_id or '').strip(), 'wht': bool(p.subject_to_withholding_tax),
-            'vat_rate': f'{p.vat_rate.normalize():f}' if p.subject_to_vat else '',
-            'wht_rate': f'{p.wht_rate.normalize():f}' if p.subject_to_withholding_tax else '',
+            'tax_id': (p.tax_id or '').strip(), 'wht': bool(p.is_taxable and p.default_deduct_tax_id),
+            # the engine's taxes (accounting.taxes): «خاضع» or not, the added types' rate, his default withholding
+            'vat_rate': f'{sum((t.rate for t in __import__("apps.tenant.accounting.taxes", fromlist=["active_types"]).active_types("ADD")), 0).normalize():f}' if p.is_taxable else '',
+            'wht_rate': f'{p.default_deduct_tax.rate.normalize():f}' if p.is_taxable and p.default_deduct_tax_id else '',
             'balance': str(bal), 'credit_limit': str(limit),
             'credit_left': str(max(limit - bal, ZERO)) if limit > 0 else ''}
 

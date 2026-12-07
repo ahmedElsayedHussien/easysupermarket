@@ -181,8 +181,10 @@ class InvoiceSourceTests(BonusBase):
         ret = van.rep_return(rep, user, [{'product_id': self.w.product.id, 'qty': 1}], customer)
         self.assertEqual((sale.source, ret.source), (Invoice.SOURCE_REP_APP, Invoice.SOURCE_REP_APP))
         q = Quotation.objects.create(partner=customer, branch=self.w.branch, warehouse=self.w.warehouse)
-        QuotationLine.objects.create(quotation=q, product=self.w.product, quantity=D('2'), unit_price=D('100'),
-                                     tax_rate=self.w.product.tax_rate)
+        QuotationLine.objects.create(quotation=q, product=self.w.product, quantity=D('2'), unit_price=D('100'))
+        from apps.tenant.invoicing.line_taxes import apply_quotation_taxes
+        apply_quotation_taxes(q)                         # its lines' taxes, as the quotation screen writes them
+        q.refresh_from_db()
         q.status = Quotation.POSTED                     # «تحويل» needs a confirmed quotation (the office sale's rule)
         q.save()
         converted = q.convert_to_invoice(user=self.w.admin)

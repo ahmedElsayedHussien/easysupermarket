@@ -335,6 +335,10 @@ class Invoice(models.Model):
         verbose_name='الإجمالي النهائي'
     )
 
+    # «الخصم والإضافة» of the document: ONE deducted tax (the partner's default, changeable) — line_taxes
+    deduct_tax = models.ForeignKey('accounting.TaxType', on_delete=models.PROTECT, null=True, blank=True,
+                                   related_name='+', verbose_name='الخصم والإضافة')
+
     # Accounting link
     journal_entry = models.ForeignKey(
         'accounting.JournalEntry',
@@ -821,6 +825,8 @@ class Quotation(models.Model):
         related_name='source_quotations',
         verbose_name='الفاتورة المحول إليها'
     )
+    deduct_tax = models.ForeignKey('accounting.TaxType', on_delete=models.PROTECT, null=True, blank=True,
+                                   related_name='+', verbose_name='الخصم والإضافة')
 
     # Financial and Tax Totals
     subtotal = MoneyField(
@@ -1517,3 +1523,38 @@ class ClosedShiftPaymentCorrection(models.Model):
         verbose_name_plural = 'تصحيحات طريقة السداد (ورديات مقفولة)'
         ordering = ['-created_at']
         permissions = [('correct_closed_shift_payment', 'تصحيح طريقة سداد فاتورة في وردية مقفولة')]
+
+
+class _LineTaxBase(models.Model):
+    """One tax of one document line, as the engine (accounting.taxes.compute_line_taxes) applied it — the rate is
+    kept, so a rate changed later never touches this document."""
+    tax_type = models.ForeignKey('accounting.TaxType', on_delete=models.PROTECT, related_name='+',
+                                 verbose_name='الضريبة')
+    kind = models.CharField(max_length=10, verbose_name='تُضاف / تُخصم')
+    rate = models.DecimalField(max_digits=5, decimal_places=2, verbose_name='النسبة %')
+    base = MoneyField(default=Decimal('0'), verbose_name='الأساس')
+    amount = MoneyField(default=Decimal('0'), verbose_name='المبلغ')
+    account_code = models.CharField(max_length=20, verbose_name='الحساب (كود)')
+    eta_type = models.CharField(max_length=10, blank=True, default='', verbose_name='نوع الضريبة (الفاتورة الإلكترونية)')
+    eta_subtype = models.CharField(max_length=10, blank=True, default='', verbose_name='الكود الفرعي')
+
+    class Meta:
+        abstract = True
+        ordering = ['id']
+
+
+class InvoiceLineTax(_LineTaxBase):
+    line = models.ForeignKey(InvoiceLine, on_delete=models.CASCADE, related_name='taxes', verbose_name='السطر')
+
+    class Meta(_LineTaxBase.Meta):
+        verbose_name = 'ضريبة سطر فاتورة'
+        verbose_name_plural = 'ضرايب سطور الفواتير'
+
+
+class QuotationLineTax(_LineTaxBase):
+    line = models.ForeignKey(QuotationLine, on_delete=models.CASCADE, related_name='taxes', verbose_name='السطر')
+
+    class Meta(_LineTaxBase.Meta):
+        verbose_name = 'ضريبة سطر عرض سعر'
+        verbose_name_plural = 'ضرايب سطور عروض الأسعار'
+

@@ -607,11 +607,8 @@ def price_cart(rep, user, rows, partner=None, invoice_disc=ZERO, invoice_disc_ty
     items = list((_product_rows(rows, allow_service=True) if rows else {}).values())
     branch = rep.van_warehouse.branch if rep.van_warehouse_id else None
     customer = partner or _cash_customer()
-    # Taxes come from the CUSTOMER card (partners): VAT at his rate unless the product itself is exempt
-    # (tax_rate 0), withholding at his rate when he is subject to it. Nothing from the phone changes them.
-    vat_rate = (customer.vat_rate or ZERO) if customer.subject_to_vat else ZERO
-    with_wht = bool(customer.subject_to_withholding_tax)
-    cust_wht_rate = (customer.wht_rate or ZERO) if with_wht else ZERO
+    # the taxes: the engine's (accounting.taxes) — the customer «خاضع» or not, his default «الخصم والإضافة»
+    with_wht = bool(customer.is_taxable and customer.default_deduct_tax_id)
 
     # 1) price & the line's own discount
     for i in items:
@@ -659,13 +656,12 @@ def price_cart(rep, user, rows, partner=None, invoice_disc=ZERO, invoice_disc_ty
         eff = unit(disc * HUNDRED / i['gross']) if i['gross'] else ZERO
         if cap is not None and eff > cap + Decimal('0.01'):
             raise ValidationError(f'"{p.name}": الخصم ({eff:.2f}%) أكبر من المسموح لك ({cap.normalize():f}%).')
-        rate = vat_rate if (p.tax_rate or ZERO) > 0 else ZERO
-        wht_rate = cust_wht_rate
-        from apps.tenant.accounting.taxes import compare_with_engine
-        compare_with_engine('rep_app', rate, wht_rate, p, customer, 'RETURN_SALE' if returning else 'SALE')
-        # the very computation InvoiceLine.save() does with discount_fixed=disc: the rep sees the saved figures
-        a = line_amounts(i['qty'], i['price'], discount_fixed=disc, tax_rate=rate, wht_rate=wht_rate)
-        disc, sub, tax, wht = a['discount'], a['subtotal'], a['tax'], a['wht']
+        # the net as InvoiceLine.save() makes it (discount_fixed=disc); the taxes are the engine's — the rep sees the
+        # figures the invoice is saved with (line_taxes.apply_invoice_taxes)
+        a = line_amounts(i['qty'], i['price'], discount_fixed=disc)
+        disc, sub = a['discount'], a['subtotal']
+        from .line_taxes import engine_amounts
+        rate, tax, wht_rate, wht = engine_amounts(p, customer, 'RETURN_SALE' if returning else 'SALE', sub)
         if (i['min_price'] > 0 and i['qty'] and sub / i['qty'] < i['min_price'] - Decimal('0.005')
                 and not user.has_perm('inventory.sell_below_min_price')):
             raise ValidationError(f'"{p.name}": السعر بعد الخصم أقل من أدنى سعر بيع ({i["min_price"]:.2f}).')
@@ -761,7 +757,8 @@ def _new_invoice(rep, user, kind, partner, cart, notes, **extra):
                                    uom=l['uom'], tax_rate=l['tax_rate'], wht_rate=l['wht_rate'],
                                    return_condition=(l.get('condition') or InvoiceLine.SOUND)
                                    if kind == Invoice.RETURN_SALE else InvoiceLine.SOUND)
-    invoice.recalculate_totals()
+    from .line_taxes import apply_invoice_taxes
+    apply_invoice_taxes(invoice)                     # the engine: the customer's taxes and «الخصم والإضافة»
     return invoice, confirm_invoice
 
 
@@ -870,6 +867,9 @@ def rep_sale(rep, user, rows, partner=None, payment='CASH', paid_amount=None, di
             for b in cart['bonus']:                               # check_bonus_lines (confirm) has the last word
                 if b['qty'] > 0:
                     make_bonus_line(invoice, b['promotion'], b['qty'])
+            if cart['bonus']:
+                from .line_taxes import apply_invoice_taxes
+                apply_invoice_taxes(invoice)                 # the bonus lines' taxes too (0: their net is 0)
             return confirm(invoice.id)
 
     obj, _ = run_idempotent(Invoice, parsed_key, _create_sale)
@@ -935,6 +935,8 @@ def rep_return(rep, user, rows, partner, refund='CREDIT', discount_pct=ZERO, not
                                             idempotency_key=idem_key)
             from .bonus import add_required_bonus_returns       # the bonus that must come back with it
             add_required_bonus_returns(invoice, customer_has_bonus=customer_has_bonus)
+            from .line_taxes import apply_invoice_taxes
+            apply_invoice_taxes(invoice)
             return confirm(invoice.id)
 
     obj, _ = run_idempotent(Invoice, parsed_key, _create_return)

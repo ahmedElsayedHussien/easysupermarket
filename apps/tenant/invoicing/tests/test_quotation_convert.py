@@ -28,9 +28,13 @@ class ConvertTests(TestCase):
     def quotation(self, partner=None, status=Quotation.POSTED, valid_until=None, tax=None):
         q = Quotation.objects.create(partner=partner or self.w.customer, branch=self.w.branch,
                                      warehouse=self.w.warehouse, status=status, valid_until=valid_until)
-        QuotationLine.objects.create(quotation=q, product=self.w.product, quantity=D('3'), unit_price=D('10'),
-                                     tax_rate=self.w.product.tax_rate if tax is None else tax)
-        q.recalculate_totals()
+        QuotationLine.objects.create(quotation=q, product=self.w.product, quantity=D('3'), unit_price=D('10'))
+        from apps.tenant.invoicing.line_taxes import apply_quotation_taxes
+        apply_quotation_taxes(q)                         # the engine's taxes, as the quotation screen writes them
+        if tax is not None:                              # quoted at another rate than the engine's now
+            from apps.tenant.accounting.models import TaxType
+            TaxType.objects.filter(code='VAT').update(rate=tax)
+        q.refresh_from_db()
         return q
 
     def convert(self, q):
@@ -72,43 +76,10 @@ class ConvertTests(TestCase):
 
 
     def test_a_quotation_at_another_vat_is_refused_with_both_totals(self):
-        r = self.convert(self.quotation(tax=D('0')))
-        self.assertContains(r, 'العرض اتعمل بضريبة 0% والصنف')
-        self.assertContains(r, 'عليه 14% — الإجمالي هيبقى 34.20 بدل 30.00')
+        r = self.convert(self.quotation(tax=D('10')))                 # quoted at 14%, the VAT is 10% now
+        self.assertContains(r, 'العرض اتعمل بضريبة 14% والصنف')
+        self.assertContains(r, 'عليه 10% — الإجمالي هيبقى 33.00 بدل 34.20')
         self.assertFalse(self.sales().exists())
-
-
-class QuotationLineTaxTests(TestCase):
-    """The quotation line's VAT is the product's; another rate needs the office sale's price permission; an old
-    quotation keeps its rate."""
-
-    @classmethod
-    def setUpTestData(cls):
-        cls.w = build_world()
-
-    def form(self, user, tax, instance=None):
-        from apps.tenant.invoicing.forms import QuotationLineForm
-        data = {'product': self.w.product.pk, 'quantity': '1', 'unit_price': '10', 'tax_rate': tax}
-        return QuotationLineForm(data=data, user=user, instance=instance)
-
-    def test_empty_takes_the_products_and_another_needs_the_permission(self):
-        clerk = make_user(role='CASHIER', branch=self.w.branch)
-        f = self.form(clerk, '')
-        self.assertTrue(f.is_valid(), f.errors)
-        self.assertEqual(f.cleaned_data['tax_rate'], self.w.product.tax_rate)
-        f = self.form(clerk, '0')
-        self.assertFalse(f.is_valid())
-        self.assertIn('صلاحية', f.errors['tax_rate'][0])
-        boss = make_user(role='CASHIER', branch=self.w.branch, perms=('invoicing.change_office_sale_price',))
-        boss = type(boss).objects.get(pk=boss.pk)
-        self.assertTrue(self.form(boss, '0').is_valid())
-
-    def test_an_old_line_keeps_its_rate(self):
-        q = Quotation.objects.create(partner=self.w.customer, branch=self.w.branch, warehouse=self.w.warehouse)
-        old = QuotationLine.objects.create(quotation=q, product=self.w.product, quantity=D('1'), unit_price=D('10'),
-                                           tax_rate=D('0'))
-        clerk = make_user(role='CASHIER', branch=self.w.branch)
-        self.assertTrue(self.form(clerk, '0', instance=old).is_valid())
 
 
 class QuotationFormVanTests(TestCase):
@@ -126,43 +97,3 @@ class QuotationFormVanTests(TestCase):
         self.assertNotIn(van, list(form.fields['warehouse'].queryset))
         self.assertFalse(form.is_valid())
         self.assertIn('warehouse', form.errors)
-
-
-class ApplyVatSettingTests(TestCase):
-    """«تطبيق الضريبة الافتراضي» off or on: the quotation line and the office invoice take the same rate (one
-    function, office_line_tax_rate), so the quotation converts either way."""
-
-    @classmethod
-    def setUpTestData(cls):
-        cls.w = build_world()
-        cls.user = make_user(role='ACCOUNTANT', branch=cls.w.branch,
-                             perms=('invoicing.add_office_sale', 'invoicing.change_quotation',
-                                    'invoicing.view_quotation', 'invoicing.view_invoice'))
-
-    def setUp(self):
-        from apps.tenant.core.tests.factories import make_invoice
-        make_invoice(self.w, invoice_type='PURCHASE', lines=[(self.w.product, 50, 4)], payment_type='CREDIT')
-
-    def run_with(self, apply_vat):
-        from apps.tenant.core.tests.factories import system_settings
-        from apps.tenant.invoicing.forms import QuotationLineForm
-        from apps.tenant.invoicing.office_sale import convert_quotation, office_line_tax_rate
-        system_settings(apply_vat_by_default=apply_vat)
-        q = Quotation.objects.create(partner=self.w.customer, branch=self.w.branch, warehouse=self.w.warehouse,
-                                     status=Quotation.POSTED)
-        f = QuotationLineForm(data={'product': self.w.product.pk, 'quantity': '3', 'unit_price': '10',
-                                    'tax_rate': ''}, user=self.user)
-        self.assertTrue(f.is_valid(), f.errors)
-        line = f.save(commit=False)
-        line.quotation = q
-        line.save()
-        q.recalculate_totals()
-        self.assertEqual(line.tax_rate, office_line_tax_rate(self.w.product))
-        inv = convert_quotation(q, self.user)
-        self.assertEqual(inv.lines.get().tax_rate, line.tax_rate)               # the same rate both sides
-        self.assertEqual(inv.total_amount, Quotation.objects.get(pk=q.pk).total_amount)
-        return line.tax_rate
-
-    def test_off_and_on_both_sides_agree(self):
-        self.assertEqual(self.run_with(False), D('14'))
-        self.assertEqual(self.run_with(True), D('14'))

@@ -73,7 +73,7 @@
                 <select id="posCustomer" class="pos-subbar-select" hidden tabindex="-1" aria-hidden="true">
                     <option value="">{% trans 'عميل نقدي' %}</option>
                     {% for customer in customers %}
-                    <option value="{{ customer.id }}" data-wht-subject="{{ customer.subject_to_withholding_tax|yesno:'true,false' }}"{% if customer.phone %} data-phone="{{ customer.phone }}"{% endif %}{% if customer.mobile %} data-mobile="{{ customer.mobile }}"{% endif %}>{{ customer.name }}</option>
+                    <option value="{{ customer.id }}" data-taxable="{{ customer.is_taxable|yesno:'true,false' }}" data-wht-subject="false"{% if customer.phone %} data-phone="{{ customer.phone }}"{% endif %}{% if customer.mobile %} data-mobile="{{ customer.mobile }}"{% endif %}>{{ customer.name }}</option>
                     {% endfor %}
                 </select>
             </div>
@@ -131,7 +131,7 @@
 
         <div class="pos-subbar-group">
             <label class="pos-tax-pill" title="{% trans 'تطبيق ضريبة القيمة المضافة (14%)' %}">
-                <input type="checkbox" id="posApplyTax" onchange="POS.updateCartDisplay()" {% if settings.apply_vat_by_default %}checked{% endif %}>
+                <input type="checkbox" id="posApplyTax" onchange="POS.updateCartDisplay()" disabled title="الضريبة للعميل الخاضع بس">
                 <span>{% trans 'ضريبة' %}</span>
             </label>
             <label class="pos-tax-pill" title="{% trans 'تطبيق ضريبة الخصم والإضافة' %}">

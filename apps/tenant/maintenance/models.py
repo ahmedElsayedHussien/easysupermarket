@@ -26,26 +26,30 @@ User = settings.AUTH_USER_MODEL
 # ---------------------------------------------------------------------------
 # MaintenanceTicket
 # ---------------------------------------------------------------------------
-def ticket_lines(ticket, rate):
-    """[(product, quantity, unit_price, rate)] of the ticket's tax document: the labor, then each part."""
+def ticket_lines(ticket, rate=None):
+    """[(product, quantity, unit_price, rate)] of the ticket's tax document: the labor, then each part (the rate is
+    the engine's — line_taxes)."""
     from apps.tenant.einvoicing.service_documents import service_product
     lines = []
     if ticket.labor_cost > 0:
-        lines.append((service_product('MAINT_LABOR'), Decimal('1'), ticket.labor_cost, rate))
+        lines.append((service_product('MAINT_LABOR'), Decimal('1'), ticket.labor_cost, None))
     for p in ticket.parts.select_related('product').order_by('id'):
-        lines.append((p.product, p.quantity, p.selling_price, rate))
+        lines.append((p.product, p.quantity, p.selling_price, None))
     return lines
 
 
-def ticket_vat(ticket, rate):
-    """The ticket's VAT: per line (money once each) — the same figure as its tax document."""
+def ticket_vat(ticket, rate=None):
+    """(the added taxes' rate, the ticket's VAT): the tax engine's on each line (the labor and each part, money once
+    each) for its customer — nothing unless he is «خاضع» — the same figures as its tax document."""
     from apps.tenant.core.money import line_amounts
-    if not rate:
-        return Decimal('0')
-    total = line_amounts(1, ticket.labor_cost, tax_rate=rate)['tax'] if ticket.labor_cost > 0 else Decimal('0')
-    for p in ticket.parts.all():
-        total += line_amounts(p.quantity, p.selling_price, tax_rate=rate)['tax']
-    return total
+    from apps.tenant.invoicing.line_taxes import engine_amounts
+    total, rates = Decimal('0'), Decimal('0')
+    for product, qty, price, _r in ticket_lines(ticket):
+        net = line_amounts(qty, price)['subtotal']
+        r, tax, _dr, _d = engine_amounts(product, ticket.customer, 'SALE', net, deduct_tax=None)
+        total += tax
+        rates = max(rates, r)
+    return rates, total
 
 
 def issue_ticket_document(ticket):
@@ -61,10 +65,12 @@ def issue_ticket_document(ticket):
                  warehouse=first_part.warehouse if first_part else None)
 
 
-def services_vat_rate():
-    """The VAT % on services (maintenance and rentals) from the settings."""
-    from apps.tenant.core.models import SystemSetting
-    return Decimal(str(getattr(SystemSetting.get_settings(), 'services_vat_rate', 0) or 0))
+def services_vat_rate(partner=None):
+    """The added taxes' rate on a service for ``partner`` (the tax engine: 0 unless he is «خاضع»)."""
+    from apps.tenant.accounting.taxes import active_types
+    if partner is None or not getattr(partner, 'is_taxable', False):
+        return Decimal('0')
+    return sum((t.rate for t in active_types('ADD')), Decimal('0'))
 
 
 class MaintenanceTicket(models.Model):
@@ -239,17 +245,17 @@ class MaintenanceTicket(models.Model):
         return self.labor_cost + (self.parts_selling_total - self.parts_cost_total)
 
     def current_vat_rate(self):
-        """The rate of this ticket: its own once delivered, else the setting's."""
+        """The rate of this ticket: its own once delivered, else the tax engine's for its customer."""
         if self.status == self.STATUS_DELIVERED:
             return self.vat_rate or Decimal('0')
-        return services_vat_rate()
+        return ticket_vat(self)[0]
 
     @property
     def vat_due(self):
         from apps.tenant.core.money import money
         if self.status == self.STATUS_DELIVERED:
             return self.vat_amount or Decimal('0')
-        return ticket_vat(self, self.current_vat_rate())
+        return ticket_vat(self)[1]
 
     @property
     def grand_total(self):
@@ -315,8 +321,9 @@ class MaintenanceTicket(models.Model):
             self.pos_session = pos_session
 
             from apps.tenant.core.money import money
-            self.vat_rate = services_vat_rate()                       # the setting's, fixed on the ticket
-            self.vat_amount = ticket_vat(self, self.vat_rate)              # per line, as on its tax document
+            # the tax engine's, fixed on the ticket (per line, as on its tax document; none unless the customer is
+            # «خاضع»)
+            self.vat_rate, self.vat_amount = ticket_vat(self)
             total = self.total_revenue + self.vat_amount             # the customer pays the VAT on top
             if payment_method == self.PAYMENT_SPLIT:
                 p_amt = Decimal(str(paid_amount or '0'))

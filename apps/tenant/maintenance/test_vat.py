@@ -87,8 +87,9 @@ class MaintenanceVatTests(Base):
         self.assertEqual(bal('2130'), before)
         assertInventoryMatchesLedger(self)
 
-    def test_a_zero_rate_books_no_vat_line(self):
-        SystemSetting.objects.filter(pk=1).update(services_vat_rate=D('0'))
+    def test_a_customer_not_taxable_books_no_vat_line(self):
+        type(self.w.customer).objects.filter(pk=self.w.customer.pk).update(is_taxable=False)
+        self.w.customer.is_taxable = False
         t = self.ticket()
         t.deliver(self.w.admin, treasury=self.w.treasury)
         t = MaintenanceTicket.objects.get(pk=t.pk)

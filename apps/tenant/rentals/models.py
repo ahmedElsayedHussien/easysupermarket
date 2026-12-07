@@ -285,10 +285,11 @@ class Rental(models.Model):
                     raise ValidationError('يجب تحديد خزينة أو محفظة للدفع الكاش.')
                 payment_account = _money_account(self.treasury, self.ewallet)
 
-            from apps.tenant.core.money import money
-            from apps.tenant.maintenance.models import services_vat_rate
-            self.vat_rate = services_vat_rate()
-            self.vat_amount = money(total * self.vat_rate / Decimal('100'))
+            # the tax engine on the rent (the «إيجار معدات» service product): none unless the customer is «خاضع»
+            from apps.tenant.einvoicing.service_documents import service_product
+            from apps.tenant.invoicing.line_taxes import engine_amounts
+            self.vat_rate, self.vat_amount, _dr, _d = engine_amounts(service_product('RENT'), self.customer, 'SALE',
+                                                                     total, deduct_tax=None)
             gross = total + self.vat_amount                   # the customer pays the VAT on top of the (net) rent
             desc = f'إثبات إيراد تأجير المعدة ({equipment.name}) للعميل {self.customer.name}'
             lines = [(customer_account, gross, ZERO, desc), (revenue_account, ZERO, total, desc)]
@@ -390,7 +391,8 @@ class Rental(models.Model):
                 fields['refund_invoice'] = issue(
                     invoice_type=Invoice.RETURN_SERVICE, partner=self.customer, branch=self._branch(), date=today,
                     lines=[(service_product('RENT'), 1, refund_amount, rate)], parent=locked.service_invoice,
-                    notes=f'مرتجع عقد إيجار #{self.pk}')
+                    notes=f'مرتجع عقد إيجار #{self.pk}',
+                    original_lines=list(locked.service_invoice.lines.all()[:1]))    # its taxes at the contract's rates
             if penalty_amount > 0:
                 fields['penalty_invoice'] = issue(
                     invoice_type=Invoice.SERVICE, partner=self.customer, branch=self._branch(), date=today,

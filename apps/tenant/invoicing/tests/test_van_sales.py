@@ -52,7 +52,8 @@ class VanSalesServiceTests(TestCase):
 
     def test_cash_sale_from_van_lands_in_rep_cash_box(self):
         self.load(20)
-        inv = van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 5}])
+        inv = van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 5}],
+                           partner=self.w.customer)                            # taxable (the walk-in never is)
         self.assertEqual((inv.status, inv.warehouse_id, inv.sales_rep_id), (Invoice.POSTED, self.rep.van_warehouse_id,
                                                                             self.rep.id))
         self.assertEqual(inv.total_amount, D('57.00'))                        # 5 × 10 + 14% VAT
@@ -99,7 +100,8 @@ class VanSalesServiceTests(TestCase):
     def test_handover_with_shortage_charged_to_rep(self):
         from apps.tenant.hr.models import EmployeeLoan
         self.load(20)
-        van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 10}])   # 114 in his box
+        van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 10}],
+                     partner=self.w.customer)                                                  # 114 in his box
         main = make_treasury(self.w.branch, 'الخزنة الرئيسية')
         with self.assertRaises(ValidationError):
             van.post_handover(self.rep, '200', self.w.admin, treasury=main)
@@ -158,9 +160,10 @@ class VanSalesScreenTests(TestCase):
         sell = reverse('invoicing:rep_app_sell')
         self.assertEqual(self.client.get(sell).context['products_json'][0]['name'], self.w.product.name)
         cart = [{'product_id': self.w.product.id, 'uom_id': '', 'qty': '4'}]
-        q = self.post_json(sell, {'cart': cart, 'quote': True}).json()
+        vat = {'partner_id': self.w.customer.id}                       # taxable (the walk-in never is)
+        q = self.post_json(sell, {'cart': cart, 'quote': True, **vat}).json()
         self.assertEqual(q['total'], '45.60')
-        r = self.post_json(sell, {'cart': cart, 'payment': 'CASH'}).json()
+        r = self.post_json(sell, {'cart': cart, 'payment': 'CASH', **vat}).json()
         self.assertTrue(r['success'], r)
         self.assertContains(self.client.get(r['url']), 'wa.me')
         r = self.post_json(sell, {'cart': [{'product_id': self.w.product.id, 'qty': '999'}]})
@@ -378,10 +381,10 @@ class RepSellScreenTests(TestCase):
 
     def test_quote_equals_saved_invoice_with_line_and_invoice_discounts(self):
         cart = [{'product_id': self.w.product.id, 'uom_id': '', 'qty': '10', 'disc': '10'}]
-        q = self.post(cart=cart, discount_pct='5', quote=True).json()
+        q = self.post(cart=cart, discount_pct='5', quote=True, partner_id=self.w.customer.id).json()
         self.assertEqual(q['lines'][0]['disc_pct'], '14.5')                     # 1-(0.9×0.95)
         self.assertEqual((q['gross'], q['discount'], q['total']), ('100.00', '14.50', '97.47'))
-        r = self.post(cart=cart, discount_pct='5', payment='CASH').json()
+        r = self.post(cart=cart, discount_pct='5', payment='CASH', partner_id=self.w.customer.id).json()
         inv = Invoice.objects.get(pk=r['invoice_id'])
         self.assertEqual(inv.total_amount.quantize(D('0.01')), D('97.47'))    # what he saw is what was saved
         self.assertEqual(inv.discount_amount.quantize(D('0.01')), D('14.50'))
@@ -434,10 +437,11 @@ class RepSellScreenTests(TestCase):
         cart = [{'product_id': self.w.product.id, 'qty': '10', 'disc': '7', 'disc_type': 'amt'},      # 100 − 7
                 {'product_id': self.w.product2.id, 'qty': '1', 'disc': '', 'disc_type': 'pct'}]      # 50
         stock_in(self.w.product2, self.rep.van_warehouse, 5, D('30'))
-        q = self.post(cart=cart, discount_pct='50', discount_type='amt', quote=True).json()
+        q = self.post(cart=cart, discount_pct='50', discount_type='amt', quote=True, partner_id=self.w.customer.id).json()
         self.assertEqual((q['gross'], q['discount']), ('150.00', '57.00'))                 # 7 + 50 exactly
         self.assertEqual(q['taxes'], [{'rate': '14', 'amount': q['tax']}])
-        r = self.post(cart=cart, discount_pct='50', discount_type='amt', payment='CASH').json()
+        r = self.post(cart=cart, discount_pct='50', discount_type='amt', payment='CASH',
+                      partner_id=self.w.customer.id).json()
         inv = Invoice.objects.get(pk=r['invoice_id'])
         self.assertEqual(inv.discount_amount.quantize(D('0.01')), D('57.00'))
         self.assertEqual(str(inv.total_amount.quantize(D('0.01'))), q['total'])
@@ -449,9 +453,10 @@ class RepSellScreenTests(TestCase):
 
     def test_withholding_for_subject_customer_and_credit_note_reference(self):
         cust = self.w.customer
+        from apps.tenant.accounting.models import TaxType
         cust.subject_to_withholding_tax, cust.tax_id = True, '123456789'
+        cust.default_deduct_tax = TaxType.objects.get(kind=TaxType.DEDUCT, rate=D('1'))   # his «الخصم والإضافة»
         cust.save()
-        # the product is taxable: withholding at the «الخصم والإضافة» type's rate (1%)
         q = self.post(cart=[{'product_id': self.w.product.id, 'qty': '10'}], partner_id=cust.id, quote=True).json()
         self.assertEqual((q['tax'], q['wht'], q['total']), ('14.00', '1.00', '113.00'))
         sale = self.post(cart=[{'product_id': self.w.product.id, 'qty': '10'}], partner_id=cust.id,
@@ -463,19 +468,19 @@ class RepSellScreenTests(TestCase):
 
     def test_taxes_follow_the_customer_card_only(self):
         from apps.tenant.core.tests.factories import make_partner
-        exempt = make_partner('جمعية معفاة', 'CUSTOMER')
-        exempt.subject_to_vat = False
-        exempt.save()
-        b2b = make_partner('شركة خاضعة', 'CUSTOMER')
-        b2b.vat_rate, b2b.subject_to_withholding_tax, b2b.wht_rate = D('10'), True, D('3')
-        b2b.save()
+        from apps.tenant.accounting.models import TaxType
+        exempt = make_partner('جمعية معفاة', 'CUSTOMER', is_taxable=False)
+        three = TaxType.objects.get(kind=TaxType.DEDUCT, rate=D('3'))
+        TaxType.objects.filter(pk=three.pk).update(is_active=True)
+        b2b = make_partner('شركة خاضعة', 'CUSTOMER', default_deduct_tax=three)
         cart = [{'product_id': self.w.product.id, 'qty': '10', 'tax_rate': '0', 'wht_rate': '0'}]   # phone tries to drop tax
         q = self.post(cart=cart, partner_id=exempt.id, quote=True).json()
         self.assertEqual((q['tax'], q['total']), ('0.00', '100.00'))
         q = self.post(cart=cart, partner_id=b2b.id, quote=True).json()
-        self.assertEqual((q['tax'], q['wht'], q['total']), ('10.00', '3.00', '107.00'))
-        q = self.post(cart=cart, quote=True).json()                          # walk-in: default 14%
-        self.assertEqual(q['tax'], '14.00')
+        # the tax types' rates (14%) and his default «الخصم والإضافة» (3%) — never his card's old rates
+        self.assertEqual((q['tax'], q['wht'], q['total']), ('14.00', '3.00', '111.00'))
+        q = self.post(cart=cart, quote=True).json()                          # the walk-in: never taxable
+        self.assertEqual(q['tax'], '0.00')
         self.w.product.is_taxable = False                                     # an exempt product stays exempt
         self.w.product.save()
         self.assertEqual(self.post(cart=cart, partner_id=b2b.id, quote=True).json()['tax'], '0.00')
@@ -542,7 +547,7 @@ class RepSellScreenTests(TestCase):
     def test_day_screen_figures_and_badges(self):
         from django.urls import reverse
         cust = self.w.customer
-        self.post(cart=[{'product_id': self.w.product.id, 'qty': '10'}], payment='CASH')                          # +114
+        self.post(cart=[{'product_id': self.w.product.id, 'qty': '10'}], partner_id=cust.id, payment='CASH')      # +114
         self.post(cart=[{'product_id': self.w.product.id, 'qty': '5'}], partner_id=cust.id, payment='CREDIT')      # 57 credit
         self.post(mode='return', cart=[{'product_id': self.w.product.id, 'qty': '1'}], partner_id=cust.id,
                   refund='CASH')                                                                                 # −11.40
