@@ -334,6 +334,7 @@ class SystemSetting(models.Model):
             ("view_purchases_reports", "Can view purchases reports"),
             ("view_inventory_reports", "Can view inventory reports"),
             ("view_accounting_reports", "Can view accounting reports"),
+            ("view_cost_figures", "Can view cost, profit and margin figures"),
         ]
         
     def save(self, *args, **kwargs):

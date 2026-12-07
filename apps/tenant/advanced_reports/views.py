@@ -1,0 +1,339 @@
+"""The section's page (ready-made reports as cards, «تقاريري», a new report per source) and THE report screen of a
+source: the user builds it from the source's own choices — «اعرض حسب» (one dimension, a second for a pivot), the
+figures, a multi-select filter per dimension, the period, the comparison, the sort and top N, the view (table /
+pivot / chart / heatmap). Every choice is in the URL. Drilling down, Excel, print and «احفظ كتقرير مفضل»."""
+import io
+from decimal import Decimal
+from urllib.parse import parse_qs, urlencode
+
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.core.paginator import Paginator
+from django.http import Http404, HttpResponse, JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils.datastructures import MultiValueDict
+from django.views.decorators.http import require_POST
+
+from .engine import periods
+from .engine.definition import VIEWS, Selection
+from .engine.query import TOO_HEAVY, ReportTooHeavy, run
+from .engine.registry import DATASETS, PRESETS
+from .models import SavedReport
+
+EXPORT_MAX_ROWS = 50000
+PAGE_SIZE = 50
+CHART_POINTS = 30
+CHART_SERIES = 8
+SHARE_PERMISSION = 'advanced_reports.share_savedreport'
+
+
+def fmt(value, kind):
+    if value is None:
+        return '—'
+    if kind == 'count':
+        return f'{int(value):,}'
+    if kind == 'pct':
+        return f'{Decimal(value):,.1f}%'
+    if kind == 'qty':
+        text = f'{Decimal(value):,.3f}'.rstrip('0').rstrip('.')
+        return text if text not in ('', '-0') else '0'
+    return f'{Decimal(value):,.2f}'
+
+
+def _cmp(cell, kind):
+    if not cell:
+        return None
+    return {'prev': fmt(cell['prev'], kind), 'diff': fmt(cell['diff'], kind),
+            'pct': fmt(cell['pct'], 'pct') if cell['pct'] is not None else '—', 'up': cell['diff'] >= 0}
+
+
+def screen_url(selection, **extra):
+    query = selection.query()
+    if extra:
+        query += '&' + urlencode(extra)
+    return reverse('advanced_reports:source', args=[selection.dataset]) + '?' + query
+
+
+def _dataset(request, key):
+    ds = DATASETS.get(key)
+    if ds is None:
+        raise Http404
+    return ds
+
+
+def _is_admin(user):
+    from apps.tenant.core.access import is_tenant_admin
+    return is_tenant_admin(user)
+
+
+# --- the section's page ------------------------------------------------------------------------------------------
+
+@login_required
+def index(request):
+    user = request.user
+    groups = {}
+    for p in PRESETS.values():
+        if DATASETS[p.selection.dataset].allowed(user):
+            groups.setdefault(p.group or 'تقارير', []).append({'title': p.title, 'description': p.description,
+                                                               'url': screen_url(p.selection, preset=p.key)})
+    sources = [{'label': ds.label, 'url': reverse('advanced_reports:source', args=[ds.key])}
+               for ds in DATASETS.values() if ds.allowed(user)]
+    if not sources:
+        messages.error(request, 'مالكش صلاحية على أي تقرير متقدم.')
+        return redirect('core:main_screen')
+    saved = [s for s in SavedReport.visible_to(user).select_related('owner')
+             if s.dataset in DATASETS and DATASETS[s.dataset].allowed(user)]
+    return render(request, 'advanced_reports/index.html', {
+        'title': 'تقارير متقدمة', 'groups': groups, 'sources': sources, 'saved': saved})
+
+
+@login_required
+def preset(request, key):
+    p = PRESETS.get(key)
+    if p is None:
+        raise Http404
+    return redirect(screen_url(p.selection, preset=p.key))
+
+
+# --- the report screen ------------------------------------------------------------------------------------------
+
+def _filter_boxes(request, ds, sel, filters):
+    """Every dimension with options: its multi-select (a fixed list / a small table), or a search box (a big table)
+    with its chosen values as chips. A dimension without options keeps its values as hidden inputs (a drill)."""
+    boxes, hidden, chips = [], [], []
+    for key, dim in ds.dimensions.items():
+        chosen = filters.get(key, [])
+        labels = {}
+        if chosen:
+            real = [v for v in chosen if v != '__none__']
+            labels = {k: lbl for k, lbl in dim.options(request, ids=real)} if dim.filter_ui else {}
+            for v in chosen:
+                shown = dim.empty_label if v == '__none__' else labels.get(v, dim.label_of(v, None))
+                rest = [r for r in sel.filters.get(key, []) if dim.parse(r) != v]
+                chips.append({'label': dim.label, 'value': shown,
+                              'remove_url': screen_url(sel.replace(filters={**sel.filters, key: rest}))})
+        ui = dim.filter_ui
+        if ui in ('choices', 'list'):
+            boxes.append({'key': key, 'label': dim.label, 'ui': 'list',
+                          'options': [(dim.url_value(v), lbl, v in chosen) for v, lbl in dim.options(request)]})
+        elif ui == 'search':
+            boxes.append({'key': key, 'label': dim.label, 'ui': 'search',
+                          'url': reverse('advanced_reports:options', args=[ds.key, key]),
+                          'chosen': [(dim.url_value(v), dim.empty_label if v == '__none__'
+                                      else labels.get(v, dim.label_of(v, None))) for v in chosen]})
+        else:
+            hidden += [(f'f_{key}', dim.url_value(v)) for v in chosen]
+    return boxes, hidden, chips
+
+
+def _pivot(result, measure):
+    """d1 rows × d2 columns of one figure, with the row and column subtotals (their own queries)."""
+    sel_dims = result.dims
+    heads = [(r['keys'][0][1], r['keys'][0][2]) for r in result.col_totals]
+    cells = {(r['keys'][0][1], r['keys'][1][1]): r['values'].get(measure.key) for r in result.rows}
+    numbers = [abs(float(v)) for v in cells.values() if v is not None]
+    top = max(numbers) if numbers else 0
+    lines = []
+    for r in result.row_totals:
+        v1 = r['keys'][0][1]
+        line = []
+        for v2, _ in heads:
+            v = cells.get((v1, v2))
+            line.append({'text': fmt(v, measure.format) if v is not None else '',
+                         'heat': round(abs(float(v)) / top, 2) if v is not None and top else 0})
+        lines.append({'label': r['keys'][0][2], 'cells': line, 'total': fmt(r['values'].get(measure.key),
+                                                                              measure.format)})
+    return {'measure': measure, 'corner': sel_dims, 'heads': [lbl for _, lbl in heads], 'lines': lines,
+            'col_totals': [fmt(r['values'].get(measure.key), measure.format) for r in result.col_totals],
+            'total': fmt(result.totals.get(measure.key), measure.format)}
+
+
+def _chart(result, measure, kind):
+    if kind not in ('bar', 'line', 'pie') or measure is None:
+        return None
+    if result.dims[1:] and kind != 'pie':
+        series = result.col_totals[:CHART_SERIES]
+        cells = {(r['keys'][0][1], r['keys'][1][1]): r['values'].get(measure.key) for r in result.rows}
+        base = result.row_totals[:CHART_POINTS]
+        return {'type': kind, 'labels': [r['keys'][0][2] for r in base],
+                'datasets': [{'label': s['keys'][0][2],
+                              'data': [float(cells.get((r['keys'][0][1], s['keys'][0][1])) or 0) for r in base]}
+                             for s in series]}
+    rows = result.row_totals if result.dims[1:] else result.rows
+    rows = rows if kind == 'line' else rows[:CHART_POINTS]
+    return {'type': kind, 'labels': [r['keys'][0][2] for r in rows],
+            'datasets': [{'label': measure.label, 'data': [float(r['values'].get(measure.key) or 0) for r in rows]}]}
+
+
+@login_required
+def source(request, dataset):
+    ds = _dataset(request, dataset)
+    if not ds.allowed(request.user):
+        messages.error(request, 'مالكش صلاحية على التقرير ده.')
+        return redirect('advanced_reports:index')
+    sel, warnings = Selection.from_params(ds, request.GET, request.user)
+    for w in warnings:
+        messages.warning(request, w)
+    title, saved = ds.label, None
+    if request.GET.get('preset') in PRESETS:
+        title = PRESETS[request.GET['preset']].title
+    if request.GET.get('saved', '').isdigit():
+        saved = SavedReport.visible_to(request.user).filter(pk=int(request.GET['saved'])).first()
+        title = saved.name if saved else title
+    try:
+        if request.GET.get('export') == 'excel':
+            return _excel(run(sel, request, limit=EXPORT_MAX_ROWS), title)
+        result = run(sel, request)
+    except ReportTooHeavy:
+        messages.error(request, TOO_HEAVY)
+        result = None
+
+    ctx = {'title': title, 'ds': ds, 'sel': sel, 'result': result, 'saved_report': saved,
+           'periods': periods.PERIODS, 'compares': periods.COMPARES,
+           'views': [(k, lbl) for k, lbl in VIEWS if sel.d2 or k not in ('pivot', 'heatmap')],
+           'dimensions': [(k, d.label) for k, d in ds.dimensions.items()],
+           'measures': [(k, (ds.measures.get(k) or ds.ratios.get(k)).label, k in sel.measures)
+                        for k in ds.visible(request.user, [*ds.measures, *ds.ratios])],
+           'can_share': request.user.has_perm(SHARE_PERMISSION),
+           'query': sel.query(), 'export_url': screen_url(sel, export='excel')}
+    boxes, hidden, chips = _filter_boxes(request, ds, sel, result.filters if result else {})
+    ctx.update(filter_boxes=boxes, hidden=hidden, chips=chips)
+    if result is None:
+        return render(request, 'advanced_reports/report.html', ctx)
+
+    cols = result.columns
+    measure = next((c for c in cols if c.key == sel.pivot_measure), cols[0] if cols else None)
+
+    def row_view(r):
+        labels = []
+        for dim_key, value, label in r['keys']:
+            dim = ds.dimensions[dim_key]
+            labels.append({'label': label, 'link': dim.link(value) if dim.link else ''})
+        drill = ''
+        if result.next_dim:
+            dim = ds.dimensions[sel.d1]
+            down = sel.replace(d1=result.next_dim, drill=sel.drill[1:] if sel.drill else [], top=0, view='table',
+                               pivot_measure='', sort=sel.sort,
+                               filters={**sel.filters, sel.d1: [dim.url_value(r['keys'][0][1])]})
+            drill = screen_url(down)
+        return {'labels': labels, 'drill_url': drill,
+                'cells': [{'text': fmt(r['values'].get(c.key), c.format), 'cmp': _cmp(r['compare'].get(c.key), c.format)}
+                          for c in cols]}
+
+    page = Paginator(result.rows, PAGE_SIZE).get_page(request.GET.get('page'))
+    ctx.update({
+        'columns': cols, 'dim_labels': [ds.dimensions[k].label for k in result.dims],
+        'rows': [row_view(r) for r in page.object_list], 'page_obj': page,
+        'totals': [{'text': fmt(result.totals.get(c.key), c.format),
+                    'cmp': _cmp(result.compare_totals.get(c.key), c.format)} for c in cols],
+        'pivot': _pivot(result, measure) if sel.d2 and measure else None,
+        'chart': _chart(result, measure, sel.view),
+        'next_label': ds.dimensions[result.next_dim].label if result.next_dim else '',
+        'pivot_measure': measure,
+    })
+    return render(request, 'advanced_reports/report.html', ctx)
+
+
+@login_required
+def options(request, dataset, dim):
+    """A big table's options for a filter's search box (at most OPTIONS_LIMIT)."""
+    ds = _dataset(request, dataset)
+    d = ds.dimensions.get(dim)
+    if not ds.allowed(request.user) or d is None:
+        raise Http404
+    return JsonResponse({'results': [{'v': d.url_value(v), 'l': lbl}
+                                     for v, lbl in d.options(request, q=request.GET.get('q', '').strip())]})
+
+
+# --- saved reports ------------------------------------------------------------------------------------------------
+
+@login_required
+@require_POST
+def save(request):
+    ds = _dataset(request, request.POST.get('dataset', ''))
+    if not ds.allowed(request.user):
+        raise Http404
+    name = request.POST.get('name', '').strip()[:150]
+    if not name:
+        messages.error(request, 'اكتب اسم للتقرير.')
+        return redirect(reverse('advanced_reports:source', args=[ds.key]) + '?' + request.POST.get('query', ''))
+    params = MultiValueDict(parse_qs(request.POST.get('query', ''), keep_blank_values=True))
+    sel, _ = Selection.from_params(ds, params, request.user)
+    shared = request.POST.get('shared') == '1'
+    if shared and not request.user.has_perm(SHARE_PERMISSION):
+        messages.warning(request, 'مالكش صلاحية تشارك تقرير للشركة — اتحفظ ليك لوحدك.')
+        shared = False
+    report = SavedReport.objects.create(name=name, dataset=ds.key, selection=sel.to_dict(), owner=request.user,
+                                        shared=shared)
+    messages.success(request, f'اتحفظ «{report.name}» في تقاريري.')
+    return redirect(screen_url(sel, saved=report.pk))
+
+
+@login_required
+def saved(request, pk):
+    report = get_object_or_404(SavedReport.visible_to(request.user), pk=pk)
+    ds = DATASETS.get(report.dataset)
+    if ds is None or not ds.allowed(request.user):
+        messages.error(request, 'مالكش صلاحية على التقرير ده.')
+        return redirect('advanced_reports:index')
+    return redirect(screen_url(Selection.from_json(report.selection), saved=report.pk))
+
+
+@login_required
+@require_POST
+def saved_delete(request, pk):
+    report = get_object_or_404(SavedReport, pk=pk)
+    if report.owner_id != request.user.pk and not _is_admin(request.user):
+        raise Http404
+    report.delete()
+    messages.success(request, 'اتمسح التقرير المحفوظ.')
+    return redirect('advanced_reports:index')
+
+
+# --- Excel --------------------------------------------------------------------------------------------------------
+
+def _excel(result, title):
+    """The same result as the screen (the same visible columns — no cost for whom may not see it), every row up to
+    EXPORT_MAX_ROWS."""
+    import openpyxl
+    from openpyxl.styles import Font
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = 'تقرير'
+    ws.sheet_view.rightToLeft = True
+    ds = result.dataset
+    compare = result.compare_mode != 'none'
+    head = [ds.dimensions[k].label for k in result.dims]
+    for c in result.columns:
+        head.append(c.label)
+        if compare:
+            head += [f'{c.label} (المقارنة)', f'{c.label} (الفرق)']
+    ws.append([title, f'{result.date_from} → {result.date_to}'])
+    ws.append(head)
+    for cell in ws[2]:
+        cell.font = Font(bold=True)
+
+    def number(v):
+        return float(v) if v is not None else None
+    for r in result.rows:
+        line = [label for _, _, label in r['keys']]
+        for c in result.columns:
+            line.append(number(r['values'].get(c.key)))
+            if compare:
+                cmp = r['compare'].get(c.key) or {}
+                line += [number(cmp.get('prev')), number(cmp.get('diff'))]
+        ws.append(line)
+    total = ['الإجمالي'] + [''] * (len(result.dims) - 1)
+    for c in result.columns:
+        total.append(number(result.totals.get(c.key)))
+        if compare:
+            cmp = result.compare_totals.get(c.key) or {}
+            total += [number(cmp.get('prev')), number(cmp.get('diff'))]
+    ws.append(total)
+    out = io.BytesIO()
+    wb.save(out)
+    response = HttpResponse(out.getvalue(),
+                            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    response['Content-Disposition'] = f'attachment; filename="{ds.key}.xlsx"'
+    return response

@@ -1,0 +1,117 @@
+"""sales_lines: the lines of POSTED sales and sales returns. A return counts negative — ONE sign expression every
+quantity and money measure is multiplied by."""
+from decimal import Decimal
+
+from django.db.models import Case, Count, DecimalField, ExpressionWrapper, F, Q, Sum, Value, When
+from django.db.models.functions import Coalesce
+from django.utils.functional import cached_property
+from django.urls import reverse
+
+from ..engine import dimensions as dims
+from ..engine.datasets import Dataset, Dimension, Lookup, Measure, Ratio, safe_div
+from ..engine.expressions import base_qty
+
+DEC = DecimalField(max_digits=24, decimal_places=8)
+ZERO = Decimal('0')
+HUNDRED = Decimal('100')
+COST_PERMISSION = 'core.view_cost_figures'
+SALE, RETURN = 'SALE', 'RETURN_SALE'
+
+
+def sign():
+    """+1 a sale, −1 a return."""
+    return Case(When(invoice__invoice_type=RETURN, then=Value(Decimal('-1'))), default=Value(Decimal('1')),
+                output_field=DEC)
+
+
+def signed_sum(expr, flt=None):
+    return Coalesce(Sum(ExpressionWrapper(sign() * expr, output_field=DEC), filter=flt), Value(ZERO), output_field=DEC)
+
+
+NOT_BONUS = Q(is_bonus=False)
+
+
+def _invoice_link(value):
+    return reverse('invoicing:invoice_detail', args=[value]) if value else ''
+
+
+class SalesLines(Dataset):
+    key = 'sales_lines'
+    label = 'المبيعات (سطور الفواتير)'
+    permission = 'core.view_sales_reports'
+    date_field = 'invoice__date'
+    search_fields = ('product__name', 'product__barcode', 'invoice__invoice_number', 'invoice__partner__name')
+
+    def base_queryset(self, request):
+        from apps.tenant.core.access import filter_by_branch
+        from apps.tenant.invoicing.models import Invoice, InvoiceLine
+        qs = InvoiceLine.objects.filter(invoice__status=Invoice.POSTED, invoice__invoice_type__in=(SALE, RETURN))
+        qs = filter_by_branch(qs, request, 'invoice__branch')            # the user's branch scope, always
+        return qs if self.allowed(request.user) else qs.none()
+
+    default_dims = ('product',)
+    default_measures = ('qty', 'net_sales', 'cost', 'profit', 'margin_pct', 'invoices')
+    drill_end = 'invoice'
+
+    @cached_property
+    def dimensions(self):
+        from apps.tenant.invoicing.models import Invoice
+        return {
+            **dims.dates('invoice__date'),
+            **dims.time_of_day('invoice__created_at'),                       # Cairo time
+            'product': dims.product(),
+            'category': dims.category(),
+            'parent_category': dims.parent_category(),
+            'customer': dims.customer(),
+            'cashier': dims.user('invoice__cashier', 'الكاشير'),
+            'sales_rep': Dimension('المندوب', 'invoice__sales_rep_id', 'invoice__sales_rep__employee__user__username',
+                                   drill_filter='invoice__sales_rep_id', label_fn=dims._username,
+                                   empty_label='بدون مندوب',
+                                   lookup=Lookup('invoicing.SalesRep', 'employee__user__username',
+                                                 ('employee__user__username',), small=True)),
+            'branch': dims.branch(),
+            'warehouse': dims.warehouse(),
+            'payment_type': Dimension('طريقة الدفع', 'invoice__payment_type', drill_filter='invoice__payment_type',
+                                      kind='text', choices=dict(Invoice.PAYMENT_TYPE_CHOICES)),
+            'source': Dimension('مصدر البيع', 'invoice__source', drill_filter='invoice__source', kind='text',
+                                choices=dict(Invoice.SOURCE_CHOICES)),
+            'invoice_type': Dimension('النوع', 'invoice__invoice_type', drill_filter='invoice__invoice_type',
+                                      kind='text', choices={SALE: 'بيع', RETURN: 'مرتجع'}),
+            'invoice': Dimension('الفاتورة', 'invoice_id', 'invoice__invoice_number', drill_filter='invoice_id',
+                                 link=_invoice_link,
+                                 lookup=Lookup('invoicing.Invoice', 'invoice_number', ('invoice_number',),
+                                               branch_field='branch_id',
+                                               extra={'invoice_type__in': (SALE, RETURN), 'status': 'POSTED'})),
+        }
+
+    measures = {
+        # the quantity in the product's base unit (a carton of 12 is 12); bonus lines are given, not sold
+        'qty': Measure('الكمية', lambda: signed_sum(base_qty(), NOT_BONUS), 'qty'),
+        # a bonus line is free goods (its cost is the promotions expense), never a sale before discount or a discount
+        'gross_sales': Measure('المبيعات قبل الخصم', lambda: signed_sum(F('subtotal') + F('discount_amount'),
+                                                                         NOT_BONUS)),
+        'discount': Measure('الخصم', lambda: signed_sum(F('discount_amount'), NOT_BONUS)),
+        'net_sales': Measure('صافي المبيعات', lambda: signed_sum(F('subtotal'))),
+        'cost': Measure('التكلفة', lambda: signed_sum(F('cogs_amount'), NOT_BONUS), permission=COST_PERMISSION),
+        'bonus_cost': Measure('تكلفة البونص', lambda: signed_sum(F('cogs_amount'), Q(is_bonus=True)),
+                              permission=COST_PERMISSION),
+        'tax': Measure('الضريبة', lambda: signed_sum(F('tax_amount'))),
+        'invoices': Measure('عدد الفواتير', lambda: Count('invoice_id', distinct=True), 'count'),
+        'lines': Measure('عدد السطور', lambda: Count('id', filter=NOT_BONUS), 'count'),
+        'returns_value': Measure('قيمة المرتجعات', lambda: Coalesce(
+            Sum('subtotal', filter=Q(invoice__invoice_type=RETURN)), Value(ZERO), output_field=DEC)),
+        'discounted_invoices': Measure('فواتير فيها خصم', lambda: Count(
+            'invoice_id', distinct=True, filter=Q(discount_amount__gt=0, invoice__invoice_type=SALE, is_bonus=False)),
+            'count'),
+    }
+
+    ratios = {
+        'profit': Ratio('الربح', lambda v: v['net_sales'] - v['cost'], ('net_sales', 'cost'),
+                        permission=COST_PERMISSION),
+        'margin_pct': Ratio('الهامش %', lambda v: safe_div(v['net_sales'] - v['cost'], v['net_sales'], HUNDRED),
+                            ('net_sales', 'cost'), 'pct', permission=COST_PERMISSION),
+        'avg_invoice': Ratio('متوسط الفاتورة', lambda v: safe_div(v['net_sales'], v['invoices']),
+                             ('net_sales', 'invoices')),
+        'discount_pct': Ratio('نسبة الخصم %', lambda v: safe_div(v['discount'], v['gross_sales'], HUNDRED),
+                              ('discount', 'gross_sales'), 'pct'),
+    }

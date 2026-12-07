@@ -1,0 +1,222 @@
+"""run(selection, request): filter ← values(dimensions) ← annotate(measures) ← ratios ← sort ← top.
+The totals are aggregated by the database over the WHOLE result (never a page); a pivot's row / column subtotals
+are their own grouped queries (a distinct count never sums); a comparison runs the same queries on the other
+period. A fixed number of queries whatever the number of rows, every one under the reports' statement timeout."""
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from decimal import Decimal
+
+from django.conf import settings
+from django.db import OperationalError, connection, transaction
+from django.db.models import Q
+
+from . import periods
+from .datasets import safe_div
+from .registry import dataset_of
+
+HUNDRED = Decimal('100')
+SCREEN_MAX_ROWS = 5000
+TOO_HEAVY = 'التقرير تقيل — ضيّق الفترة أو قلّل الاختيارات.'
+
+
+class ReportTooHeavy(Exception):
+    pass
+
+
+@dataclass
+class Column:
+    key: str
+    label: str
+    format: str
+    is_ratio: bool = False
+
+
+@dataclass
+class Result:
+    selection: object
+    dataset: object
+    dims: list                            # [d1] or [d1, d2]
+    columns: list                         # Column of every visible measure / ratio
+    rows: list                            # [{'keys': [(dim key, value, label)], 'values': {k: v}, 'compare': {}}]
+    totals: dict
+    date_from: object
+    date_to: object
+    compare_mode: str = 'none'
+    compare_from: object = None
+    compare_to: object = None
+    compare_totals: dict = field(default_factory=dict)
+    next_dim: str = ''                    # the dimension a row leads down to ('' = none)
+    filters: dict = field(default_factory=dict)        # {dim key: [parsed values]} applied
+    truncated: bool = False               # more rows than the limit: only the first are here
+    row_totals: list = field(default_factory=list)     # a pivot: the rows grouped by d1 alone
+    col_totals: list = field(default_factory=list)     # a pivot: the rows grouped by d2 alone
+
+
+@contextmanager
+def statement_timeout():
+    """Every report query under ADVANCED_REPORTS_STATEMENT_TIMEOUT seconds (PostgreSQL); a cancelled one is
+    ReportTooHeavy, shown as a message."""
+    if connection.vendor != 'postgresql':
+        yield
+        return
+    ms = int(float(getattr(settings, 'ADVANCED_REPORTS_STATEMENT_TIMEOUT', 15)) * 1000)
+    try:
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute(f'SET LOCAL statement_timeout = {ms}')
+            yield
+    except OperationalError as exc:
+        cause = exc.__cause__
+        if getattr(cause, 'pgcode', None) == '57014' or 'statement timeout' in str(exc):
+            raise ReportTooHeavy(TOO_HEAVY) from exc
+        raise
+
+
+def _parsed_filters(ds, selection):
+    out = {}
+    for key, raw in selection.filters.items():
+        dim = ds.dimensions.get(key)
+        if dim is None:
+            continue
+        values = [v for v in (dim.parse(r) for r in raw) if v is not None]
+        if values:
+            out[key] = values
+    return out
+
+
+def _apply_filters(qs, ds, filters):
+    for key, values in filters.items():
+        dim = ds.dimensions[key]
+        if dim.drill_filter:
+            lookup = dim.drill_filter
+        else:
+            lookup = f'_f_{key}'
+            qs = qs.annotate(**{lookup: dim.group_expr()})
+        real = [v for v in values if v != '__none__']
+        cond = Q(**{f'{lookup}__in': real}) if real else Q(pk__in=[])
+        if '__none__' in values:
+            cond |= Q(**{f'{lookup}__isnull': True})
+        qs = qs.filter(cond)
+    return qs
+
+
+def _search(qs, ds, text):
+    text = (text or '').strip()
+    if not text or not ds.search_fields:
+        return qs
+    q = Q()
+    for f in ds.search_fields:
+        q |= Q(**{f'{f}__icontains': text})
+    return qs.filter(q)
+
+
+def _ratios(ds, keys, values):
+    for k in keys:
+        if k in ds.ratios:
+            values[k] = ds.ratios[k].fn(values)
+    return values
+
+
+def _query(ds, qs, dims, needed, ratio_keys, sort='', desc=True, top=0, limit=SCREEN_MAX_ROWS):
+    """The grouped rows, at most ``limit`` + 1 (the extra one tells the result was cut)."""
+    annots = {}
+    for k in dims:
+        d = ds.dimensions[k]
+        annots[f'g_{k}'] = d.group_expr()
+        if d.display_expr() is not None:
+            annots[f'l_{k}'] = d.display_expr()
+    grouped = qs.annotate(**annots).values(*annots).annotate(**{f'm_{k}': ds.measures[k].expr() for k in needed})
+    db_sorted = sort in needed
+    if db_sorted:
+        grouped = grouped.order_by(('-' if desc else '') + f'm_{sort}', *[f'g_{k}' for k in dims])
+    else:
+        grouped = grouped.order_by(*[f'g_{k}' for k in dims])
+    cut = min(top, limit + 1) if top and (db_sorted or not sort) else limit + 1
+    rows = []
+    for r in grouped[:cut]:
+        values = {k: r[f'm_{k}'] if r[f'm_{k}'] is not None else Decimal('0') for k in needed}
+        _ratios(ds, ratio_keys, values)
+        keys = [(k, r[f'g_{k}'], ds.dimensions[k].label_of(r[f'g_{k}'], r.get(f'l_{k}'))) for k in dims]
+        rows.append({'keys': keys, 'values': values, 'compare': {}})
+    if sort and sort in ratio_keys:              # a ratio is known only after aggregation: sorted here
+        none_last = Decimal('-1e30') if desc else Decimal('1e30')
+        rows.sort(key=lambda x: x['values'].get(sort) if x['values'].get(sort) is not None else none_last,
+                  reverse=desc)
+        if top:
+            rows = rows[:top]
+    return rows
+
+
+def _totals(ds, qs, needed, ratio_keys):
+    agg = qs.aggregate(**{f'm_{k}': ds.measures[k].expr() for k in needed})
+    values = {k: agg[f'm_{k}'] if agg[f'm_{k}'] is not None else Decimal('0') for k in needed}
+    return _ratios(ds, ratio_keys, values)
+
+
+def _compare_cell(cur, prev):
+    if cur is None and prev is None:
+        return None
+    cur, prev = cur or Decimal('0'), prev or Decimal('0')
+    return {'prev': prev, 'diff': cur - prev, 'pct': safe_div(cur - prev, abs(prev), HUNDRED)}
+
+
+def next_dim(ds, selection):
+    """Where a row of a one-dimension view leads: the drill chain's next, else the source's document."""
+    if selection.d2:
+        return ''
+    if selection.drill:
+        return selection.drill[0]
+    return ds.drill_end if ds.drill_end and selection.d1 != ds.drill_end else ''
+
+
+def run(selection, request, limit=SCREEN_MAX_ROWS):
+    with statement_timeout():
+        return _run(selection, request, limit)
+
+
+def _run(selection, request, limit):
+    ds = dataset_of(selection)
+    user = request.user
+    dims = [selection.d1] + ([selection.d2] if selection.d2 else [])
+    shown = ds.visible(user, selection.measures)
+    ratio_keys = [k for k in shown if k in ds.ratios]
+    needed = []
+    for k in shown:
+        for n in (ds.ratios[k].needs if k in ds.ratios else (k,)):
+            if n not in needed:
+                needed.append(n)
+    columns = [Column(k, (ds.ratios.get(k) or ds.measures[k]).label, (ds.ratios.get(k) or ds.measures[k]).format,
+                      k in ds.ratios) for k in shown]
+
+    date_from, date_to = periods.resolve(selection.period, selection.date_from, selection.date_to)
+    filters = _parsed_filters(ds, selection)
+    sort = selection.sort if selection.sort in shown else ''
+    desc = selection.direction != 'asc'
+
+    def scoped(start, end):
+        qs = ds.base_queryset(request).filter(**{f'{ds.date_field}__gte': start, f'{ds.date_field}__lte': end})
+        return _search(_apply_filters(qs, ds, filters), ds, selection.q)
+
+    qs = scoped(date_from, date_to)
+    rows = _query(ds, qs, dims, needed, ratio_keys, sort, desc, selection.top, limit)
+    truncated = len(rows) > limit
+    rows = rows[:limit]
+    result = Result(selection, ds, dims, columns, rows, _totals(ds, qs, needed, ratio_keys), date_from, date_to,
+                    next_dim=next_dim(ds, selection), filters=filters, truncated=truncated)
+    if selection.d2:
+        result.row_totals = _query(ds, qs, [selection.d1], needed, ratio_keys, sort, desc, 0, limit)[:limit]
+        result.col_totals = _query(ds, qs, [selection.d2], needed, ratio_keys, '', desc, 0, limit)[:limit]
+
+    other = periods.compare_period(date_from, date_to, selection.compare) \
+        if selection.compare in ('previous', 'last_year') else None
+    if other:
+        cqs = scoped(*other)
+        prev_rows = {tuple(v for _, v, _ in r['keys']): r['values']
+                     for r in _query(ds, cqs, dims, needed, ratio_keys, limit=limit)}
+        prev_totals = _totals(ds, cqs, needed, ratio_keys)
+        for r in rows:
+            prev = prev_rows.get(tuple(v for _, v, _ in r['keys']), {})
+            r['compare'] = {k: _compare_cell(r['values'].get(k), prev.get(k)) for k in shown}
+        result.compare_mode, (result.compare_from, result.compare_to) = selection.compare, other
+        result.compare_totals = {k: _compare_cell(result.totals.get(k), prev_totals.get(k)) for k in shown}
+    return result

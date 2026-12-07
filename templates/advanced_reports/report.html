@@ -1,0 +1,258 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<div class="content-header">
+    <div class="content-title">
+        <h1>📈 {{ title }}</h1>
+        {% if result %}<p>{{ result.date_from|date:"Y-m-d" }} ← {{ result.date_to|date:"Y-m-d" }}{% if result.compare_from %} — مقارنة بـ {{ result.compare_from|date:"Y-m-d" }} ← {{ result.compare_to|date:"Y-m-d" }}{% endif %}</p>{% endif %}
+    </div>
+    <div class="content-actions">
+        <a href="{% url 'advanced_reports:index' %}" class="btn btn-orange">⬅️ تقارير متقدمة</a>
+        {% if result %}<a href="{{ export_url }}" class="btn btn-success">📊 Excel</a>{% endif %}
+        <button onclick="window.print()" class="btn btn-primary">🖨️ طباعة</button>
+    </div>
+</div>
+
+<form method="get" class="card builder-card" style="margin-bottom: 1rem;" id="builder">
+    {% for k, v in hidden %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+    {% if sel.drill %}<input type="hidden" name="drill" value="{{ sel.drill|join:',' }}">{% endif %}
+    {% if saved_report %}<input type="hidden" name="saved" value="{{ saved_report.pk }}">{% endif %}
+    <div style="display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: flex-end;">
+        <div class="form-group" style="min-width: 160px;">
+            <label class="form-label">اعرض حسب</label>
+            <select name="d1" class="form-control">
+                {% for k, lbl in dimensions %}<option value="{{ k }}" {% if k == sel.d1 %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
+            </select>
+        </div>
+        <div class="form-group" style="min-width: 160px;">
+            <label class="form-label">وكمان حسب (أعمدة)</label>
+            <select name="d2" class="form-control">
+                <option value="">—</option>
+                {% for k, lbl in dimensions %}<option value="{{ k }}" {% if k == sel.d2 %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
+            </select>
+        </div>
+        <div class="form-group" style="min-width: 140px;">
+            <label class="form-label">الفترة</label>
+            <select name="period" class="form-control">
+                {% for k, lbl in periods %}<option value="{{ k }}" {% if k == sel.period %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
+            </select>
+        </div>
+        <div class="form-group"><label class="form-label">من</label><input type="date" name="date_from" class="form-control" value="{% if result %}{{ result.date_from|date:'Y-m-d' }}{% else %}{{ sel.date_from }}{% endif %}"></div>
+        <div class="form-group"><label class="form-label">إلى</label><input type="date" name="date_to" class="form-control" value="{% if result %}{{ result.date_to|date:'Y-m-d' }}{% else %}{{ sel.date_to }}{% endif %}"></div>
+        <div class="form-group" style="min-width: 170px;">
+            <label class="form-label">المقارنة</label>
+            <select name="compare" class="form-control">
+                {% for k, lbl in compares %}<option value="{{ k }}" {% if k == sel.compare %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
+            </select>
+        </div>
+        <div class="form-group" style="min-width: 150px;">
+            <label class="form-label">الترتيب</label>
+            <select name="sort" class="form-control">
+                <option value="">حسب البُعد</option>
+                {% for k, lbl, on in measures %}{% if on %}<option value="{{ k }}" {% if k == sel.sort %}selected{% endif %}>{{ lbl }}</option>{% endif %}{% endfor %}
+            </select>
+        </div>
+        <div class="form-group" style="min-width: 110px;">
+            <label class="form-label">الاتجاه</label>
+            <select name="dir" class="form-control">
+                <option value="desc" {% if sel.direction == 'desc' %}selected{% endif %}>الأعلى الأول</option>
+                <option value="asc" {% if sel.direction == 'asc' %}selected{% endif %}>الأقل الأول</option>
+            </select>
+        </div>
+        <div class="form-group" style="width: 90px;">
+            <label class="form-label">أول N</label>
+            <input type="number" min="0" max="5000" name="top" class="form-control" value="{% if sel.top %}{{ sel.top }}{% endif %}" placeholder="الكل">
+        </div>
+        <div class="form-group" style="min-width: 130px;">
+            <label class="form-label">العرض</label>
+            <select name="view" class="form-control">
+                {% for k, lbl in views %}<option value="{{ k }}" {% if k == sel.view %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
+            </select>
+        </div>
+        {% if sel.d2 or sel.view != 'table' %}
+        <div class="form-group" style="min-width: 140px;">
+            <label class="form-label">رقم المحوري / الرسم</label>
+            <select name="pm" class="form-control">
+                {% for k, lbl, on in measures %}{% if on %}<option value="{{ k }}" {% if pivot_measure and k == pivot_measure.key %}selected{% endif %}>{{ lbl }}</option>{% endif %}{% endfor %}
+            </select>
+        </div>
+        {% endif %}
+        <div class="form-group" style="flex: 1; min-width: 160px;">
+            <label class="form-label">بحث</label>
+            <input type="text" name="q" class="form-control" value="{{ sel.q }}" placeholder="صنف، باركود، فاتورة، عميل...">
+        </div>
+    </div>
+
+    <div style="margin-top: 0.75rem;">
+        <label class="form-label">الأرقام</label>
+        <div style="display: flex; gap: 0.25rem 1rem; flex-wrap: wrap;">
+            {% for k, lbl, on in measures %}
+            <label style="display: inline-flex; gap: 0.3rem; align-items: center;"><input type="checkbox" name="m" value="{{ k }}" {% if on %}checked{% endif %}> {{ lbl }}</label>
+            {% endfor %}
+        </div>
+    </div>
+
+    <details style="margin-top: 0.75rem;" {% if chips %}open{% endif %}>
+        <summary style="cursor: pointer; font-weight: bold;">الفلاتر</summary>
+        <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0.75rem; margin-top: 0.5rem;">
+            {% for b in filter_boxes %}
+            <div class="form-group">
+                <label class="form-label">{{ b.label }}</label>
+                {% if b.ui == 'list' %}
+                <select name="f_{{ b.key }}" class="form-control" multiple size="4">
+                    {% for v, lbl, on in b.options %}<option value="{{ v }}" {% if on %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
+                </select>
+                {% else %}
+                <div class="adv-search" data-url="{{ b.url }}" data-name="f_{{ b.key }}">
+                    <div class="adv-chosen">{% for v, lbl in b.chosen %}<span class="badge badge-primary adv-chip">{{ lbl }} <input type="hidden" name="f_{{ b.key }}" value="{{ v }}"><a href="#" class="adv-x" style="color: inherit;">✕</a></span> {% endfor %}</div>
+                    <input type="text" class="form-control adv-q" placeholder="ابحث واختار..." autocomplete="off">
+                    <div class="adv-results" style="position: relative;"></div>
+                </div>
+                {% endif %}
+            </div>
+            {% endfor %}
+        </div>
+    </details>
+
+    <div style="margin-top: 0.75rem; display: flex; gap: 0.5rem; flex-wrap: wrap;">
+        <button type="submit" class="btn btn-primary">عرض</button>
+        <a href="{% url 'advanced_reports:source' ds.key %}" class="btn btn-secondary">ابدأ من جديد</a>
+    </div>
+</form>
+
+{% if chips %}
+<div style="margin-bottom: 1rem; display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center;">
+    {% for f in chips %}<span class="badge badge-primary" style="font-size: 0.9rem;">{{ f.label }}: {{ f.value }} <a href="{{ f.remove_url }}" style="color: inherit; text-decoration: none;">✕</a></span>{% endfor %}
+</div>
+{% endif %}
+
+{% if result %}
+{% if result.truncated %}<div class="alert alert-warning">النتيجة أكتر من 5,000 صف — ظاهر أول 5,000 بس (الإجمالي على كل النتيجة). ضيّق الفترة أو الفلاتر، أو نزّل Excel.</div>{% endif %}
+
+{% if chart and chart.labels %}
+<div class="card" style="margin-bottom: 1rem;"><div style="height: 300px;"><canvas id="advChart"></canvas></div></div>
+{{ chart|json_script:"adv-chart" }}
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var c = JSON.parse(document.getElementById('adv-chart').textContent);
+    if (typeof Chart === 'undefined') return;
+    var palette = ['#2a78d6', '#e07b39', '#2e9d6e', '#c4445a', '#7b5cc4', '#c9a227', '#3fa7b5', '#8a8f98'];
+    c.datasets.forEach(function (d, i) {
+        if (c.type === 'pie') { d.backgroundColor = c.labels.map(function (_, j) { return palette[j % palette.length]; }); }
+        else { d.backgroundColor = palette[i % palette.length]; d.borderColor = palette[i % palette.length]; d.borderWidth = 2; }
+    });
+    new Chart(document.getElementById('advChart'), {
+        type: c.type, data: {labels: c.labels, datasets: c.datasets},
+        options: {responsive: true, maintainAspectRatio: false,
+                  plugins: {legend: {display: c.type === 'pie' || c.datasets.length > 1}}}
+    });
+});
+</script>
+{% endif %}
+
+<div class="card">
+<div class="table-container">
+{% if pivot %}
+<table class="data-table" id="pivot-table">
+    <thead><tr><th>{{ dim_labels.0 }} \ {{ dim_labels.1 }} ({{ pivot.measure.label }})</th>{% for h in pivot.heads %}<th class="en" style="text-align: left;">{{ h }}</th>{% endfor %}<th style="text-align: left;">الإجمالي</th></tr></thead>
+    <tbody>
+    {% for line in pivot.lines %}
+    <tr><td>{{ line.label }}</td>{% for c in line.cells %}<td class="en" style="text-align: left;{% if sel.view == 'heatmap' and c.heat %} background: rgba(42, 120, 214, {{ c.heat }});{% endif %}">{{ c.text }}</td>{% endfor %}<td class="en" style="text-align: left; font-weight: bold;">{{ line.total }}</td></tr>
+    {% empty %}
+    <tr><td colspan="3" style="text-align: center; padding: 2rem;">مفيش بيانات في الفترة دي</td></tr>
+    {% endfor %}
+    </tbody>
+    <tfoot><tr style="font-weight: bold;"><td>الإجمالي (كل النتيجة)</td>{% for t in pivot.col_totals %}<td class="en" style="text-align: left;">{{ t }}</td>{% endfor %}<td class="en" style="text-align: left;">{{ pivot.total }}</td></tr></tfoot>
+</table>
+{% else %}
+<table class="data-table">
+    <thead>
+        <tr>
+            {% for l in dim_labels %}<th>{{ l }}</th>{% endfor %}
+            {% for c in columns %}<th style="text-align: left;" data-measure="{{ c.key }}">{{ c.label }}</th>{% endfor %}
+        </tr>
+    </thead>
+    <tbody>
+    {% for r in rows %}
+        <tr>
+            {% for l in r.labels %}
+            <td>{% if l.link %}<a href="{{ l.link }}">{{ l.label }}</a>{% elif forloop.first and r.drill_url %}<a href="{{ r.drill_url }}" title="انزل لـ {{ next_label }}">{{ l.label }}</a>{% else %}{{ l.label }}{% endif %}</td>
+            {% endfor %}
+            {% for cell in r.cells %}
+            <td class="en" style="text-align: left;">{{ cell.text }}{% if cell.cmp %}<div style="font-size: 0.75rem; color: {% if cell.cmp.up %}var(--neon-green){% else %}var(--neon-red){% endif %};">{{ cell.cmp.prev }} | {{ cell.cmp.diff }} ({{ cell.cmp.pct }})</div>{% endif %}</td>
+            {% endfor %}
+        </tr>
+    {% empty %}
+        <tr><td colspan="20" style="text-align: center; padding: 2rem;">مفيش بيانات في الفترة دي</td></tr>
+    {% endfor %}
+    </tbody>
+    <tfoot>
+        <tr style="font-weight: bold;">
+            <td colspan="{{ dim_labels|length }}">الإجمالي (كل النتيجة)</td>
+            {% for t in totals %}
+            <td class="en" style="text-align: left;">{{ t.text }}{% if t.cmp %}<div style="font-size: 0.75rem;">{{ t.cmp.prev }} | {{ t.cmp.diff }} ({{ t.cmp.pct }})</div>{% endif %}</td>
+            {% endfor %}
+        </tr>
+    </tfoot>
+</table>
+{% endif %}
+</div>
+{% if not pivot and page_obj.has_other_pages %}
+<div class="pagination" style="margin-top: 1rem; display: flex; gap: 0.5rem; justify-content: center;">
+    {% if page_obj.has_previous %}<a href="?{{ query }}&page={{ page_obj.previous_page_number }}" class="btn btn-sm btn-secondary">السابق</a>{% endif %}
+    <span class="btn btn-sm">صفحة {{ page_obj.number }} من {{ page_obj.paginator.num_pages }}</span>
+    {% if page_obj.has_next %}<a href="?{{ query }}&page={{ page_obj.next_page_number }}" class="btn btn-sm btn-secondary">التالي</a>{% endif %}
+</div>
+{% endif %}
+</div>
+{% endif %}
+
+<form method="post" action="{% url 'advanced_reports:save' %}" class="card builder-card" style="margin-top: 1rem; display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap;">
+    {% csrf_token %}
+    <input type="hidden" name="dataset" value="{{ ds.key }}">
+    <input type="hidden" name="query" value="{{ query }}">
+    <div class="form-group" style="min-width: 240px;"><label class="form-label">احفظ كتقرير مفضل</label><input type="text" name="name" class="form-control" maxlength="150" placeholder="اسم التقرير" required></div>
+    {% if can_share %}<label style="display: inline-flex; gap: 0.3rem; align-items: center;"><input type="checkbox" name="shared" value="1"> للشركة كلها</label>{% endif %}
+    <button type="submit" class="btn btn-success">💾 احفظ</button>
+</form>
+
+<script>
+document.querySelectorAll('.adv-search').forEach(function (box) {
+    var input = box.querySelector('.adv-q'), results = box.querySelector('.adv-results'), chosen = box.querySelector('.adv-chosen');
+    var timer = null;
+    function chip(v, l) {
+        var span = document.createElement('span');
+        span.className = 'badge badge-primary adv-chip';
+        span.textContent = l + ' ';
+        var hidden = document.createElement('input');
+        hidden.type = 'hidden'; hidden.name = box.dataset.name; hidden.value = v;
+        var x = document.createElement('a');
+        x.href = '#'; x.className = 'adv-x'; x.textContent = '✕'; x.style.color = 'inherit';
+        span.appendChild(hidden); span.appendChild(x);
+        chosen.appendChild(span); chosen.appendChild(document.createTextNode(' '));
+    }
+    chosen.addEventListener('click', function (e) {
+        if (e.target.classList.contains('adv-x')) { e.preventDefault(); e.target.parentNode.remove(); }
+    });
+    input.addEventListener('input', function () {
+        clearTimeout(timer);
+        timer = setTimeout(function () {
+            fetch(box.dataset.url + '?q=' + encodeURIComponent(input.value)).then(function (r) { return r.json(); }).then(function (data) {
+                results.innerHTML = '';
+                var list = document.createElement('div');
+                list.className = 'card';
+                list.style.cssText = 'position: absolute; z-index: 20; width: 100%; max-height: 220px; overflow: auto; padding: 0.25rem;';
+                data.results.forEach(function (o) {
+                    var a = document.createElement('a');
+                    a.href = '#'; a.textContent = o.l; a.style.cssText = 'display: block; padding: 0.25rem;';
+                    a.addEventListener('click', function (e) { e.preventDefault(); chip(o.v, o.l); results.innerHTML = ''; input.value = ''; });
+                    list.appendChild(a);
+                });
+                if (data.results.length) results.appendChild(list);
+            });
+        }, 250);
+    });
+});
+</script>
+<style>@media print { .builder-card, .content-actions, .pagination, .messages { display: none !important; } }</style>
+{% endblock %}

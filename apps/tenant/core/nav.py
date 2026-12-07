@@ -67,6 +67,8 @@ NAV_ITEMS = {
     'users': ('show_nav_users', None),
     'audit_log': ('show_nav_audit_log', 'core.view_auditlog'),
     'reports': ('show_nav_reports', None),
+    # Advanced reports (the engine) — the sales source opens with the sales reports permission
+    'advanced_reports': (None, 'core.view_sales_reports'),
 
     # Tax & E-Invoicing (admin-only)
     'einvoice_approval': ('show_nav_einvoice_approval', None),
@@ -98,6 +100,7 @@ NAV_SECTIONS = {
         'bank_reconciliation', 'custody', 'eservices',
     ),
     'admin': ('admin_dashboard', 'branches', 'users', 'audit_log', 'reports'),
+    'advanced_reports': ('advanced_reports',),
     'tax': ('einvoice_approval', 'einvoice_history', 'egs_codes', 'received_documents', 'tax_settings'),
 }
 

@@ -26,6 +26,9 @@ urlpatterns = [
     # Partners (suppliers & customers)
     path('partners/', include('apps.tenant.partners.urls')),
 
+    # Advanced reports (the reports engine: datasets, dimensions, measures)
+    path('advanced-reports/', include('apps.tenant.advanced_reports.urls')),
+
     # Pricing (price lists & customer sectors)
     path('pricing/', include('apps.tenant.pricing.urls')),
 

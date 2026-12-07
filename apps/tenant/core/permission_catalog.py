@@ -190,6 +190,8 @@ SECTIONS = [
         ('core.view_sales_reports', 'تقارير المبيعات والورديات'),
         ('core.view_purchases_reports', 'تقارير المشتريات'),
         ('core.view_inventory_reports', 'تقارير المخزون'),
+        ('core.view_cost_figures', 'أرقام التكلفة والربح والهامش في التقارير المتقدمة'),
+        ('advanced_reports.share_savedreport', 'مشاركة تقرير متقدم محفوظ مع الشركة كلها'),
         ('core.view_accounting_reports', 'التقارير المالية والضريبية'),
     ]),
     ('🛠️', 'الصيانة والعمولات', [
@@ -268,6 +270,7 @@ _ACCOUNTANT = ([p for p in ALL_PERMS if p.startswith('accounting.') and '.delete
                + ['invoicing.view_invoice', 'invoicing.change_invoice', 'invoicing.add_office_sale', 'partners.view_partner',
                   'partners.change_partner', 'einvoicing.view_einvoicelog', 'einvoicing.change_einvoicelog',
                   'core.view_sales_reports', 'core.view_purchases_reports', 'core.view_accounting_reports',
+                  'core.view_cost_figures',
                   'hr.view_payroll', 'hr.view_attendance', 'hr.view_employeeloan', 'hr.add_employeeloan',
                   'invoicing.view_salesrep', 'invoicing.view_repcashhandover', 'invoicing.add_repcashhandover',
                   'invoicing.add_rep_shortage_invoice', 'invoicing.view_rep_shortage_report',

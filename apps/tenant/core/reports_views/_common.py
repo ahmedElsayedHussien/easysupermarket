@@ -9,16 +9,8 @@ from django.contrib import messages
 from apps.tenant.core.access import is_branch_restricted
 
 
-def base_qty(prefix=''):
-    """An invoice line's quantity in the product's BASE unit: quantity × the factor saved on the line, else its
-    unit's (an old line), else 1 — the same rule as returns and cancellations (InvoiceLine.factor). ``prefix``
-    reaches the line through a relation (e.g. 'lines__')."""
-    from decimal import Decimal
-    from django.db.models import DecimalField, F, Value
-    from django.db.models.functions import Coalesce
-    qty = DecimalField(max_digits=24, decimal_places=8)
-    return F(f'{prefix}quantity') * Coalesce(F(f'{prefix}conversion_factor'), F(f'{prefix}uom__conversion_factor'),
-                                             Value(Decimal('1')), output_field=qty)
+# the base-unit quantity lives in the advanced reports engine (one definition for both)
+from apps.tenant.advanced_reports.engine.expressions import base_qty  # noqa: E402,F401
 
 
 def base_price(prefix=''):

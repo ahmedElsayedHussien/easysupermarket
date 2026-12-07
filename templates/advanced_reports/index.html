@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<div class="content-header">
+    <div class="content-title">
+        <h1>📈 {{ title }}</h1>
+        <p>ركّب تقريرك من أبعاد وأرقام متعرّفة مرة واحدة — الأرقام نفسها في كل مكان.</p>
+    </div>
+    <div class="content-actions">
+        {% for s in sources %}<a href="{{ s.url }}" class="btn btn-primary">➕ تقرير جديد: {{ s.label }}</a>{% endfor %}
+    </div>
+</div>
+
+<h3 style="margin: 1.5rem 0 0.75rem;">⭐ تقاريري</h3>
+{% if saved %}
+<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 1rem;">
+    {% for s in saved %}
+    <div class="card">
+        <a href="{% url 'advanced_reports:saved' s.pk %}" style="font-weight: bold; font-size: 1.05rem; text-decoration: none;">{{ s.name }}</a>
+        <div style="color: var(--text-muted); font-size: 0.85rem; margin-top: 0.3rem;">
+            {% if s.shared %}🏢 للشركة{% else %}🔒 ليك بس{% endif %}{% if s.owner_id != request.user.pk %} — من {{ s.owner.username }}{% endif %}
+        </div>
+        {% if s.owner_id == request.user.pk %}
+        <form method="post" action="{% url 'advanced_reports:saved_delete' s.pk %}" style="margin-top: 0.5rem;" onsubmit="return confirm('تمسح التقرير ده؟');">
+            {% csrf_token %}<button type="submit" class="btn btn-sm btn-secondary">🗑️ امسح</button>
+        </form>
+        {% endif %}
+    </div>
+    {% endfor %}
+</div>
+{% else %}
+<p style="color: var(--text-muted);">مفيش تقارير محفوظة لسه — افتح أي تقرير وظبّط اختياراته واضغط «احفظ».</p>
+{% endif %}
+
+{% for group, reports in groups.items %}
+<h3 style="margin: 1.5rem 0 0.75rem;">{{ group }}</h3>
+<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 1rem;">
+    {% for r in reports %}
+    <a href="{{ r.url }}" class="card" style="display: block; text-decoration: none; color: inherit;">
+        <div style="font-weight: bold; font-size: 1.05rem; margin-bottom: 0.4rem;">{{ r.title }}</div>
+        <div style="color: var(--text-muted); font-size: 0.85rem;">{{ r.description|default:"" }}</div>
+    </a>
+    {% endfor %}
+</div>
+{% endfor %}
+{% endblock %}

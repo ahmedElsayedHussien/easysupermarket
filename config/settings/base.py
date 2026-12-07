@@ -52,6 +52,7 @@ TENANT_APPS = [
     'apps.tenant.maintenance',
     'apps.tenant.hr',
     'apps.tenant.pricing',
+    'apps.tenant.advanced_reports',
 ]
 
 # INSTALLED_APPS must be SHARED_APPS + unique TENANT_APPS
@@ -326,3 +327,7 @@ LOGGING = {
 
 EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
 DEFAULT_FROM_EMAIL = 'noreply@easysupermarket.local'
+
+# Advanced reports: the most seconds one report query may run (PostgreSQL statement_timeout) before the screen says
+# «التقرير تقيل — ضيّق الفترة أو قلّل الاختيارات».
+ADVANCED_REPORTS_STATEMENT_TIMEOUT = 15

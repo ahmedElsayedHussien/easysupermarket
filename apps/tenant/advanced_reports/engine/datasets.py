@@ -1,0 +1,176 @@
+"""Dataset: a source of rows with its fixed rules (base_queryset — no report can step around them), and its
+dimensions (what to group by), measures (aggregates, defined once) and ratios (computed AFTER aggregation from
+other measures — never an average of ratios)."""
+import datetime
+from dataclasses import dataclass, field
+from decimal import Decimal
+from typing import Callable
+
+from django.apps import apps
+from django.db.models import F, Q
+
+OPTIONS_LIMIT = 30
+
+
+@dataclass(frozen=True)
+class Lookup:
+    """Where a dimension's values come from for its multi-select filter: a model, the field shown, the fields
+    searched. ``small``: every option is listed in the form; else they are searched (OPTIONS_LIMIT at a time)."""
+    model: str                            # 'app_label.Model'
+    label: str = 'name'
+    search: tuple = ('name',)
+    small: bool = False
+    branch_field: str = ''                # limits a branch user's options to their branch
+    extra: dict = field(default_factory=dict)          # a fixed filter (e.g. customers only)
+
+    def queryset(self, request):
+        qs = apps.get_model(self.model).objects.filter(**self.extra)
+        if self.branch_field and request is not None:
+            from apps.tenant.core.access import get_branch_scope, is_tenant_admin
+            if not is_tenant_admin(request.user):
+                branch = get_branch_scope(request)
+                qs = qs.filter(**{self.branch_field: branch.pk}) if branch else qs.none()
+        return qs
+
+    def options(self, request, q='', ids=None):
+        qs = self.queryset(request)
+        if ids is not None:
+            qs = qs.filter(pk__in=ids)
+        elif q:
+            cond = Q()
+            for f in self.search:
+                cond |= Q(**{f'{f}__icontains': q})
+            qs = qs.filter(cond)
+        qs = qs.order_by(self.label).values_list('pk', self.label)
+        return list(qs if (self.small or ids is not None) else qs[:OPTIONS_LIMIT])
+
+
+@dataclass(frozen=True)
+class Dimension:
+    label: str
+    group: object                         # a field path or an expression the rows are grouped by
+    display: object = None                # a field path / expression shown for the group (None: the group itself)
+    drill_filter: str = ''                # a plain lookup to filter one value by (else the group expression)
+    kind: str = 'id'                      # id / int / date / text — how a filter value is read from the URL
+    choices: dict = field(default_factory=dict)        # raw value -> label (payment type, weekday…)
+    label_fn: Callable = None             # formats a display value (e.g. a username)
+    empty_label: str = '—'
+    link: Callable = None                 # value -> URL of the record (the last drill level)
+    lookup: Lookup = None                 # the multi-select filter's options (None + no choices: no filter box)
+
+    @property
+    def filter_ui(self):
+        """'choices' (a fixed list), 'list' (every option of a small table), 'search' (a big table), ''."""
+        if self.choices:
+            return 'choices'
+        if self.lookup is not None:
+            return 'list' if self.lookup.small else 'search'
+        return ''
+
+    def options(self, request, q='', ids=None):
+        if self.choices:
+            return [(k, v) for k, v in self.choices.items() if ids is None or k in ids]
+        if self.lookup is None:
+            return []
+        return [(pk, self.label_fn(lbl) if self.label_fn else lbl) for pk, lbl in self.lookup.options(request, q, ids)]
+
+    def group_expr(self):
+        return F(self.group) if isinstance(self.group, str) else self.group
+
+    def display_expr(self):
+        if self.display is None:
+            return None
+        return F(self.display) if isinstance(self.display, str) else self.display
+
+    def parse(self, raw):
+        """A filter value from the URL, or None when it does not read (never reaches a query)."""
+        if raw in (None, ''):
+            return None
+        if raw == '__none__':
+            return '__none__'
+        try:
+            if self.kind in ('id', 'int'):
+                return int(raw)
+            if self.kind == 'date':
+                return datetime.date.fromisoformat(str(raw)[:10])
+        except (TypeError, ValueError):
+            return None
+        return str(raw)
+
+    def label_of(self, value, shown):
+        if value is None:
+            return self.empty_label
+        if self.choices:
+            return self.choices.get(value, str(value))
+        shown = value if shown is None else shown
+        if self.label_fn is not None:
+            return self.label_fn(shown)
+        if isinstance(shown, datetime.date):
+            return shown.isoformat()
+        return str(shown)
+
+    def url_value(self, value):
+        if value is None:
+            return '__none__'
+        if isinstance(value, datetime.datetime):
+            return value.date().isoformat()
+        if isinstance(value, datetime.date):
+            return value.isoformat()
+        return str(value)
+
+
+@dataclass(frozen=True)
+class Measure:
+    label: str
+    expr: Callable                        # () -> an aggregate expression
+    format: str = 'money'                 # money / qty / pct / count
+    permission: str = ''                  # '' = anyone who may open the dataset
+
+
+@dataclass(frozen=True)
+class Ratio:
+    label: str
+    fn: Callable                          # (row of measure values) -> value, computed after aggregation
+    needs: tuple                          # the measures it is computed from
+    format: str = 'money'
+    permission: str = ''
+
+
+def safe_div(a, b, scale=Decimal('1')):
+    a, b = a or Decimal('0'), b or Decimal('0')
+    return (Decimal(a) * scale / Decimal(b)) if b else None
+
+
+class Dataset:
+    key = ''
+    label = ''
+    default_dims = ()                     # the screen's «اعرض حسب» when nothing is chosen
+    default_measures = ()
+    drill_end = ''                        # the last level a row leads down to (the document)
+    permission = ''                       # opening the dataset at all
+    date_field = ''                       # the period filters this field
+    search_fields = ()
+    dimensions = {}
+    measures = {}
+    ratios = {}
+
+    def allowed(self, user):
+        return not self.permission or user.has_perm(self.permission)
+
+    def base_queryset(self, request):
+        """Every fixed rule of the source (posted documents only, the user's branch scope, the permission). Every
+        report starts here."""
+        raise NotImplementedError
+
+    def visible(self, user, keys):
+        """The measure / ratio keys of ``keys`` the user may see (a ratio needs its measures too)."""
+        out = []
+        for k in keys:
+            m = self.measures.get(k) or self.ratios.get(k)
+            if m is None or (m.permission and not user.has_perm(m.permission)):
+                continue
+            if k in self.ratios and any(self.measures[n].permission and not user.has_perm(self.measures[n].permission)
+                                        for n in self.ratios[k].needs):
+                continue
+            out.append(k)
+        return out
