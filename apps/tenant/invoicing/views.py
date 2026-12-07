@@ -600,10 +600,6 @@ def purchase_invoice_view(request):
 
             discount_percentage = Decimal(request.POST.get('discount_percentage') or 0)
             
-            vat_str = request.POST.get('vat_percentage', '')
-            wht_str = request.POST.get('wht_percentage', '')
-            vat_percentage = Decimal(vat_str) if vat_str != '' else None
-            wht_percentage = Decimal(wht_str) if wht_str != '' else None
             # «الخصم والإضافة»: ONE deducted tax for the invoice (the supplier's default, changeable) — on its
             # taxable lines; it must be an active «تُخصم» type
             deduct_mode = 'deduct_tax_id' in request.POST
@@ -694,8 +690,6 @@ def purchase_invoice_view(request):
                     status=Invoice.DRAFT,
                     cashier=request.user,
                     discount_percentage=discount_percentage,
-                    vat_percentage=vat_percentage if vat_percentage is not None else Decimal('0'),
-                    wht_percentage=wht_percentage if wht_percentage is not None else Decimal('0'),
                     e_invoice_number=e_invoice_number if e_invoice_number else None,
                 )
                 
@@ -715,23 +709,6 @@ def purchase_invoice_view(request):
                                 line_expiry = None
                             if line_expiry is None:
                                 raise ValueError(f'تاريخ الصلاحية غير صالح للصنف {product.name}.')
-                        
-                        # Apply taxes: if explicitly provided on invoice use it, else fallback to product defaults
-                        if vat_percentage is not None:
-                            tax_r = vat_percentage
-                        else:
-                            tax_r = product.tax_rate or Decimal('0')
-
-                        if deduct_mode:
-                            wht_r = deduct_tax.rate if deduct_tax is not None and product.is_taxable \
-                                and supplier.is_taxable else Decimal('0')
-                        elif wht_percentage is not None:
-                            wht_r = wht_percentage
-                        else:
-                            if getattr(supplier, 'is_withholding_tax_subject', False):
-                                wht_r = product.withholding_tax_rate or Decimal('0')
-                            else:
-                                wht_r = Decimal('0')
                         
                         uom_id_val = uom_id if uom_id and uom_id != '' else None
                         
@@ -775,8 +752,6 @@ def purchase_invoice_view(request):
                                     serial_item=serial_item,
                                     quantity=Decimal('1'),
                                     unit_price=Decimal(price),
-                                    tax_rate=tax_r,
-                                    wht_rate=wht_r,
                                     discount_pct=invoice.discount_percentage,
                                     uom_id=uom_id_val,
                                 )
@@ -786,8 +761,6 @@ def purchase_invoice_view(request):
                                 product=product,
                                 quantity=Decimal(qty),
                                 unit_price=Decimal(price),
-                                tax_rate=tax_r,
-                                wht_rate=wht_r,
                                 discount_pct=invoice.discount_percentage,
                                 uom_id=uom_id_val,
                                 expiry_date=line_expiry,
@@ -1303,7 +1276,7 @@ def get_product_by_barcode(request):
                 'pricing_tier_display': pricing_info['tier_display'],
                 'pricing_badge_text': pricing_info['badge_text'],
                 'pricing_badge_color': pricing_info['badge_color'],
-                'tax_rate': str(product.tax_rate),
+                'tax_rate': str(product.add_rate),                 # display; the invoice's are the engine's
                 'available_stock': str(product.get_stock(warehouse=current_warehouse) if current_warehouse else Decimal('0')),
                 'allow_negative_stock': product.allow_negative_stock,
                 'uoms': uoms,
@@ -1646,6 +1619,7 @@ def complete_sale(request):
 
                 used_serial_ids = set()
                 line_count = 0
+                vat_switch = {}                          # line pk → the cashier's «ضريبة» switch
                 # every product of the cart in ONE query (was one query per cart line)
                 cart_products = Product.objects.in_bulk(
                     [int(i.get('product_id')) for i in cart
@@ -1731,9 +1705,8 @@ def complete_sale(request):
                             )
 
                     # Taxes: the engine's (line_taxes below); the cashier's «ضريبة» switch may only take them off
-                    client_tax = _to_decimal(item.get('tax_rate', 0), 'الضريبة')
-                    tax_rate = Decimal('1') if client_tax > 0 else Decimal('0')   # the switch, read by apply_invoice_taxes
-                    wht_rate = Decimal('0')                                        # no «تُخصم» at the POS
+                    # the cashier's «ضريبة» switch for this line (read by apply_invoice_taxes); no «تُخصم» at the POS
+                    vat_on = _to_decimal(item.get('tax_rate', 0), 'الضريبة') > 0
 
                     # --- Serial validation ---
                     serial_item = None
@@ -1755,7 +1728,7 @@ def complete_sale(request):
                             raise _SaleAbort(f'السيريال نفسه مكرر في السلة للصنف "{product.name}".')
                         used_serial_ids.add(serial_item.id)
 
-                    InvoiceLine.objects.create(
+                    created = InvoiceLine.objects.create(
                         invoice=invoice,
                         product=product,
                         serial_item=serial_item,
@@ -1763,9 +1736,8 @@ def complete_sale(request):
                         unit_price=unit_price,
                         discount_pct=discount_pct,
                         uom=puom,
-                        tax_rate=tax_rate,
-                        wht_rate=wht_rate,
                     )
+                    vat_switch[created.pk] = vat_on
                     line_count += 1
 
                 if line_count == 0:
@@ -1773,7 +1745,7 @@ def complete_sale(request):
 
                 # --- Server-side taxes (the engine) and totals ---
                 from .line_taxes import apply_invoice_taxes
-                apply_invoice_taxes(invoice, pos_choice=lambda line: (line.tax_rate or 0) > 0)
+                apply_invoice_taxes(invoice, pos_choice=lambda line: vat_switch.get(line.pk, False))
                 total = invoice.total_amount             # money: the sum of 2-place lines, nothing to round
 
                 if large_amount_threshold > 0 and total >= large_amount_threshold and _is_generic_cash_customer(partner):
@@ -2186,8 +2158,6 @@ def process_invoice_return(request, invoice_id):
                     unit_price=original_line.unit_price,
                     discount_pct=original_line.discount_pct,
                     uom=original_line.uom,
-                    tax_rate=original_line.tax_rate,
-                    wht_rate=original_line.wht_rate,
                     # SOUND goes back to be sold; DAMAGED to the damaged-goods warehouse (invoice_service)
                     return_condition=(InvoiceLine.DAMAGED if item.get('condition') == 'DAMAGED'
                                       and return_type == Invoice.RETURN_SALE else InvoiceLine.SOUND),
@@ -2400,8 +2370,6 @@ def sales_return_no_invoice(request):
                     if price > ceiling + Decimal('0.005'):
                         raise ValueError(f'سعر "{prod.name}" ({price}) أعلى من سعر البيع الحالي ({ceiling}). '
                                          'المرتجع بدون فاتورة ميزيدش عن سعر البيع.')
-                    line_tax_rate = Decimal('1') if apply_vat else Decimal('0')    # the switch (line_taxes below)
-                    line_wht_rate = Decimal('0')
 
                     if prod.product_type == 'SERIALIZED':
                         imei_1_list = request.POST.getlist(f'imei_1_line_{idx}[]')
@@ -2437,13 +2405,12 @@ def sales_return_no_invoice(request):
                                 )
                             InvoiceLine.objects.create(
                                 invoice=return_invoice, product=prod, quantity=Decimal('1'), unit_price=price,
-                                uom=uom_obj, serial_item=serial_item, tax_rate=line_tax_rate, wht_rate=line_wht_rate,
+                                uom=uom_obj, serial_item=serial_item,
                             )
                             lines += 1
                     else:
                         InvoiceLine.objects.create(
                             invoice=return_invoice, product=prod, quantity=qty, unit_price=price, uom=uom_obj,
-                            tax_rate=line_tax_rate, wht_rate=line_wht_rate,
                         )
                         lines += 1
                 if not lines:
@@ -2452,7 +2419,7 @@ def sales_return_no_invoice(request):
                 # (the customer's default) only when its switch is on
                 from apps.tenant.accounting.taxes import DEFAULT
                 from .line_taxes import apply_invoice_taxes
-                apply_invoice_taxes(return_invoice, pos_choice=lambda line: (line.tax_rate or 0) > 0,
+                apply_invoice_taxes(return_invoice, pos_choice=lambda line: bool(apply_vat),
                                     deduct_tax=partner.default_deduct_tax if apply_wht else None)
                 confirmed = confirm_invoice(return_invoice.id)
             messages.success(request, f'تم تسجيل مرتجع المبيعات بدون فاتورة رقم ({confirmed.invoice_number}).')
@@ -2469,7 +2436,8 @@ def sales_return_no_invoice(request):
     from apps.tenant.core.models import SystemSetting
     context = {
         'title': 'مرتجع مبيعات بدون فاتورة (رصيد أول المدة)',
-        'customers': Partner.objects.filter(partner_type__in=['CUSTOMER', 'BOTH'], is_active=True),
+        'customers': Partner.objects.filter(partner_type__in=['CUSTOMER', 'BOTH'], is_active=True)
+                     .select_related('default_deduct_tax'),
         'warehouses': warehouses,
         'treasuries': scoped_treasuries(request.user),
         'bank_accounts': BankAccount.objects.all(),
@@ -2525,11 +2493,17 @@ def _quotation_deduct(request):
         return DEFAULT
 
 
+def _taxable_customers():
+    """{customer id: his default «الخصم والإضافة» % ('0' = none)} of the «خاضع» customers — the quotation form's
+    preview of the engine (the saved quotation's taxes are the engine's)."""
+    return {str(pk): f'{rate or 0}' for pk, rate in
+            Partner.objects.filter(is_taxable=True).values_list('pk', 'default_deduct_tax__rate')}
+
+
 def _get_quotation_products():
     """Products for the quotation form, rendered with |json_script (never |safe)."""
     products = Product.objects.filter(is_active=True).prefetch_related('uoms__uom')
     products_dict = {}
-    from .office_sale import office_line_tax_rate
     for p in products:
         base_unit_name = p.get_unit_display()
         p_uoms = [{'id': '', 'name': f"{base_unit_name} (أساسية)", 'factor': 1.0}]
@@ -2542,8 +2516,7 @@ def _get_quotation_products():
         products_dict[str(p.id)] = {
             'name': p.name,
             'sale_price': float(p.sale_price or 0),
-            'tax_rate': float(office_line_tax_rate(p)),            # the office invoice's rate (one function)
-            'wht_rate': float(p.withholding_tax_rate or 0),
+            'tax_rate': float(p.add_rate),                         # display; the quotation's are the engine's
             'base_unit': base_unit_name,
             'uoms': p_uoms
         }
@@ -2562,8 +2535,6 @@ def _format_quotation_form_errors(form, formset):
         'quantity': 'الكمية',
         'unit_price': 'سعر الوحدة',
         'discount_pct': 'نسبة الخصم %',
-        'tax_rate': 'ضريبة القيمة المضافة (VAT) %',
-        'wht_rate': 'ضريبة الخصم والإضافة (WHT) %',
     }
     msgs = []
     for field, err_list in form.errors.items():
@@ -2690,7 +2661,7 @@ def quotation_create(request):
         'title': 'إنشاء عرض سعر جديد',
         'is_edit': False,
         'products_data': _get_quotation_products(),
-        'taxable_customers': {str(pk): True for pk in Partner.objects.filter(is_taxable=True).values_list('pk', flat=True)},
+        'taxable_customers': _taxable_customers(),
         'deduct_taxes': __import__('apps.tenant.accounting.taxes', fromlist=['active_types']).active_types('DEDUCT'),
     }
     return render(request, 'invoicing/quotation_form.html', context)
@@ -2739,7 +2710,7 @@ def quotation_edit(request, quotation_id):
         'title': f'تعديل عرض السعر {quotation.quotation_number}',
         'is_edit': True,
         'products_data': _get_quotation_products(),
-        'taxable_customers': {str(pk): True for pk in Partner.objects.filter(is_taxable=True).values_list('pk', flat=True)},
+        'taxable_customers': _taxable_customers(),
         'deduct_taxes': __import__('apps.tenant.accounting.taxes', fromlist=['active_types']).active_types('DEDUCT'),
     }
     return render(request, 'invoicing/quotation_form.html', context)

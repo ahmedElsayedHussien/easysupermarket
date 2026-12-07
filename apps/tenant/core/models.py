@@ -179,11 +179,6 @@ class SystemSetting(models.Model):
         verbose_name=_('الحد الأقصى لنسبة الخصم في نقطة البيع (%)'),
         help_text=_('أقصى نسبة خصم إجمالية مسموحة لكل صنف وللفاتورة لغير المديرين (0 - 100). المديرون مستثنون.'),
     )
-    apply_vat_by_default = models.BooleanField(default=True, verbose_name=_('تطبيق الضريبة الافتراضي'))
-    services_vat_rate = models.DecimalField(
-        max_digits=5, decimal_places=2, default=Decimal('14'),
-        verbose_name=_('ضريبة القيمة المضافة على الخدمات % (الصيانة والإيجار)'),
-        help_text=_('بتتحسب فوق سعر المصنعية والقطع والإيجار (الأسعار من غير ضريبة) وتتقيد على ضريبة المخرجات. 0 = من غير ضريبة.'))
     large_amount_requires_customer = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal('0'), help_text=_('0 تعني غير مفعل'), verbose_name=_('إلزام اختيار عميل للمبالغ الأكبر من'))
     
     # POS Payment Accounts Defaults & Security

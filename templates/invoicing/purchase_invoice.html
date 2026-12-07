@@ -45,7 +45,7 @@
                     <select name="supplier_id" id="supplierSelect" class="form-select" required onchange="applySupplierDeduct(); calculateTotals()">
                         <option value="">اختر المورد...</option>
                         {% for sup in suppliers %}
-                        <option value="{{ sup.id }}" data-wht-subject="true" data-default-deduct="{{ sup.default_deduct_tax_id|default:'' }}" {% if posted_data.supplier_id == sup.id|stringformat:"s" %}selected{% endif %}>{{ sup.name }}</option>
+                        <option value="{{ sup.id }}" data-taxable="{{ sup.is_taxable|yesno:'true,false' }}" data-default-deduct="{{ sup.default_deduct_tax_id|default:'' }}" {% if posted_data.supplier_id == sup.id|stringformat:"s" %}selected{% endif %}>{{ sup.name }}</option>
                         {% endfor %}
                     </select>
                 </div>
@@ -138,7 +138,7 @@
                                 <select name="product_id[]" class="form-select product-select" onchange="updateUoMs(this)">
                                     <option value="">اختر الصنف...</option>
                                     {% for p in products %}
-                                    <option value="{{ p.id }}" data-last-price="{{ p.last_purchase_price|default:0 }}" data-tax-rate="{{ p.tax_rate }}" data-wht-rate="{{ p.withholding_tax_rate }}" data-has-imei="{{ p.has_imei|yesno:'true,false' }}" data-has-serial="{{ p.has_serial|yesno:'true,false' }}">{% if p.barcode %}{{ p.barcode }} - {% endif %}{{ p.name }}</option>
+                                    <option value="{{ p.id }}" data-last-price="{{ p.last_purchase_price|default:0 }}" data-tax-rate="{{ p.add_rate }}" data-has-imei="{{ p.has_imei|yesno:'true,false' }}" data-has-serial="{{ p.has_serial|yesno:'true,false' }}">{% if p.barcode %}{{ p.barcode }} - {% endif %}{{ p.name }}</option>
                                     {% endfor %}
                                 </select>
                                 <div class="serial-btn-container mt-2"></div>
@@ -182,10 +182,6 @@
                         <div class="d-flex justify-between mb-2 align-center">
                             <span>نسبة الخصم الإجمالي (%):</span>
                             <input type="number" name="discount_percentage" id="discountInput" class="form-control bg-dark text-white border-secondary w-50" value="{{ posted_data.discount_percentage|default:'0' }}" step="0.01" min="0" max="100" onchange="calculateTotals()" onkeyup="calculateTotals()">
-                        </div>
-                        <div class="d-flex justify-between mb-2 align-center">
-                            <span>نسبة ضريبة القيمة المضافة (%):</span>
-                            <input type="number" name="vat_percentage" id="vatPctInput" class="form-control bg-dark text-white border-secondary w-50" value="{{ posted_data.vat_percentage|default:'' }}" step="0.01" min="0" max="100" placeholder="افتراضي الصنف" onchange="calculateTotals()" onkeyup="calculateTotals()">
                         </div>
                         <div class="d-flex justify-between mb-2">
                             <span>إجمالي ضريبة القيمة المضافة:</span>
@@ -590,7 +586,7 @@ function addLine() {
             <select name="product_id[]" class="form-select product-select" onchange="updateUoMs(this)">
                 <option value="">اختر الصنف...</option>
                 {% for p in products %}
-                <option value="{{ p.id }}" data-last-price="{{ p.last_purchase_price|default:0 }}" data-tax-rate="{{ p.tax_rate }}" data-wht-rate="{{ p.withholding_tax_rate }}" data-has-imei="{{ p.has_imei|yesno:'true,false' }}" data-has-serial="{{ p.has_serial|yesno:'true,false' }}">{% if p.barcode %}{{ p.barcode }} - {% endif %}{{ p.name }}</option>
+                <option value="{{ p.id }}" data-last-price="{{ p.last_purchase_price|default:0 }}" data-tax-rate="{{ p.add_rate }}" data-has-imei="{{ p.has_imei|yesno:'true,false' }}" data-has-serial="{{ p.has_serial|yesno:'true,false' }}">{% if p.barcode %}{{ p.barcode }} - {% endif %}{{ p.name }}</option>
                 {% endfor %}
             </select>
             <div class="serial-btn-container mt-2"></div>
@@ -629,7 +625,7 @@ function addLineWithData(productId, qty, price, uomId = null, expiryDate = '') {
             <select name="product_id[]" class="form-select product-select" onchange="updateUoMs(this)">
                 <option value="">اختر الصنف...</option>
                 {% for p in products %}
-                <option value="{{ p.id }}" data-last-price="{{ p.last_purchase_price|default:0 }}" data-tax-rate="{{ p.tax_rate }}" data-wht-rate="{{ p.withholding_tax_rate }}" data-has-imei="{{ p.has_imei|yesno:'true,false' }}" data-has-serial="{{ p.has_serial|yesno:'true,false' }}">{% if p.barcode %}{{ p.barcode }} - {% endif %}{{ p.name }}</option>
+                <option value="{{ p.id }}" data-last-price="{{ p.last_purchase_price|default:0 }}" data-tax-rate="{{ p.add_rate }}" data-has-imei="{{ p.has_imei|yesno:'true,false' }}" data-has-serial="{{ p.has_serial|yesno:'true,false' }}">{% if p.barcode %}{{ p.barcode }} - {% endif %}{{ p.name }}</option>
                 {% endfor %}
             </select>
             <div class="serial-btn-container mt-2"></div>
@@ -697,7 +693,9 @@ function calculateTotals() {
     
     const supplierSelect = document.getElementById('supplierSelect');
     const supplierOption = supplierSelect ? supplierSelect.options[supplierSelect.selectedIndex] : null;
-    const subjectToWht = supplierOption && supplierOption.dataset.whtSubject === 'true';
+    // a preview of the engine's rule: taxes only when the supplier AND the product are «خاضع» (the saved invoice's
+    // taxes are the engine's)
+    const taxableSupplier = supplierOption && supplierOption.dataset.taxable === 'true';
 
     const globalDiscountInput = document.getElementById('discountInput');
     const globalDiscountPct = globalDiscountInput ? Math.max(0, Math.min(100, parseFloat(globalDiscountInput.value) || 0)) : 0;
@@ -714,22 +712,10 @@ function calculateTotals() {
         const productSelect = row.querySelector('select[name="product_id[]"]');
         const productOption = productSelect ? productSelect.options[productSelect.selectedIndex] : null;
         
-        const vatInputStr = document.getElementById('vatPctInput')?.value;
-        const whtInputStr = document.getElementById('whtPctInput')?.value;
-
-        let taxRate = 0;
-        if (vatInputStr !== '' && vatInputStr !== null && !isNaN(parseFloat(vatInputStr))) {
-            taxRate = parseFloat(vatInputStr);
-        } else {
-            taxRate = parseFloat(productOption?.dataset.taxRate) || 0;
-        }
-
-        let whtRate = 0;
-        if (whtInputStr !== '' && whtInputStr !== null && !isNaN(parseFloat(whtInputStr))) {
-            whtRate = parseFloat(whtInputStr);
-        } else if (subjectToWht) {
-            whtRate = parseFloat(productOption?.dataset.whtRate) || 0;
-        }
+        const productRate = parseFloat(productOption?.dataset.taxRate) || 0;      // 0 = a product not «خاضع»
+        const taxed = taxableSupplier && productRate > 0;
+        const taxRate = taxed ? productRate : 0;
+        const whtRate = taxed ? (parseFloat(document.getElementById('whtPctInput')?.value) || 0) : 0;
         
         const lineTax = lineNet * (taxRate / 100);
         const lineWht = lineNet * (whtRate / 100);

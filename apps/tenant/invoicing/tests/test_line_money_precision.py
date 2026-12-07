@@ -28,7 +28,8 @@ class LineMoneyTests(TestCase):
         line = inv.lines.get()
         line.discount_pct = D('10')
         line.save()
-        line.taxes.update(base=line.subtotal, amount=line.tax_amount)     # the tax line follows the changed line
+        from apps.tenant.accounting.taxes import tax_at_rate
+        line.taxes.update(base=line.subtotal, amount=tax_at_rate(line.subtotal, 14))   # follows the changed line
         inv.recalculate_totals()
         from apps.tenant.services.invoice_service import confirm_invoice
         confirm_invoice(inv.id)
@@ -67,18 +68,20 @@ class LineMoneyTests(TestCase):
     def test_quotation_line_same_rule(self):
         from apps.tenant.invoicing.models import Quotation, QuotationLine
         q = Quotation.objects.create(partner=self.w.customer, branch=self.w.branch, warehouse=self.w.warehouse)
+        from apps.tenant.invoicing.line_taxes import apply_quotation_taxes
         ql = QuotationLine.objects.create(quotation=q, product=self.w.product, quantity=D('3'),
-                                          unit_price=D('33.3333'), discount_pct=D('10'), tax_rate=D('14'))
-        self.assertEqual((ql.subtotal, ql.tax_amount, ql.total_amount), (D('90.00'), D('12.60'), D('102.60')))
-        q.recalculate_totals()
+                                          unit_price=D('33.3333'), discount_pct=D('10'))
+        apply_quotation_taxes(q, deduct_tax=None)                          # the engine: VAT 14% (no withholding)
+        ql.refresh_from_db()
         q.refresh_from_db()
+        self.assertEqual((ql.subtotal, ql.tax_amount, ql.total_amount), (D('90.00'), D('12.60'), D('102.60')))
         self.assertEqual(q.total_amount, D('102.60'))
 
     def test_line_amounts_rounds_once_from_exact_inputs(self):
-        a = line_amounts(D('1'), D('0.125'), tax_rate=D('0'))
+        a = line_amounts(D('1'), D('0.125'))
         self.assertEqual(a['subtotal'], D('0.13'))                           # half away from zero
         a = line_amounts(D('2'), D('10'), discount_fixed=D('50'))             # a fixed discount never above gross
-        self.assertEqual((a['discount'], a['subtotal'], a['total']), (D('20.00'), D('0.00'), D('0.00')))
+        self.assertEqual((a['discount'], a['subtotal']), (D('20.00'), D('0.00')))
 
 
 class VanCartMatchesTheInvoiceTests(TestCase):

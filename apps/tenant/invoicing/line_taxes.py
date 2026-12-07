@@ -1,13 +1,14 @@
 """The taxes of a document's lines — written from ONE place, by the engine (accounting.taxes.compute_line_taxes).
 
 Every screen builds its lines, then calls apply_invoice_taxes / apply_quotation_taxes before the totals: each line
-gets its InvoiceLineTax / QuotationLineTax rows (a return line copies its original line's taxes at their rates);
-until phase 5 the line's old figures (tax_rate / tax_amount / wht_rate / wht_amount / total_amount) are filled
-from those rows.
+gets its InvoiceLineTax / QuotationLineTax rows (a return line copies its original line's taxes at their rates).
+
+The summary (each line's and the header's tax_amount / wht_amount / total_amount) is written HERE only —
+write_summary, from the tax lines; nothing else in apps/ writes those fields (a test greps for it).
 """
 from decimal import Decimal
 
-from apps.tenant.accounting.taxes import DEFAULT, TaxLine, compute_line_taxes
+from apps.tenant.accounting.taxes import DEFAULT, TaxLine, compute_line_taxes, tax_at_rate
 from apps.tenant.core.money import money
 
 ZERO = Decimal('0')
@@ -18,7 +19,7 @@ DOC_KIND = {'SALE': 'SALE', 'SERVICE': 'SALE', 'PURCHASE': 'PURCHASE', 'RETURN_S
 def _copied(original_line, base):
     """The original line's taxes at their own rates on the return's ``base``."""
     return [TaxLine(tax_type=t.tax_type, kind=t.kind, rate=t.rate, base=money(base),
-                    amount=money(Decimal(str(base)) * t.rate / Decimal('100')), account_code=t.account_code,
+                    amount=tax_at_rate(base, t.rate), account_code=t.account_code,
                     eta_type=t.eta_type, eta_subtype=t.eta_subtype) for t in original_line.taxes.all()]
 
 
@@ -27,15 +28,29 @@ def _write(line, rows, tax_model):
     tax_model.objects.bulk_create([tax_model(line=line, tax_type=r.tax_type, kind=r.kind, rate=r.rate, base=r.base,
                                              amount=r.amount, account_code=r.account_code, eta_type=r.eta_type,
                                              eta_subtype=r.eta_subtype) for r in rows])
-    add = [r for r in rows if r.kind == 'ADD']
-    ded = [r for r in rows if r.kind == 'DEDUCT']
-    figures = {'tax_rate': sum((r.rate for r in add), ZERO), 'tax_amount': sum((r.amount for r in add), ZERO),
-               'wht_rate': sum((r.rate for r in ded), ZERO), 'wht_amount': sum((r.amount for r in ded), ZERO)}
-    figures['total_amount'] = (line.subtotal or ZERO) + figures['tax_amount'] - figures['wht_amount']
-    type(line).objects.filter(pk=line.pk).update(**figures)
-    for k, v in figures.items():
-        setattr(line, k, v)
     return rows
+
+
+def write_summary(document):
+    """THE writer of the summary: each line's tax_amount (Σ «تُضاف») / wht_amount (Σ «تُخصم») / total_amount
+    (subtotal + tax − wht) from its tax lines, then the header's subtotal / discount / tax / wht / total as the sum
+    of its lines (each already 2 places: exact). An Invoice or a Quotation."""
+    lines = list(document.lines.prefetch_related('taxes'))
+    for line in lines:
+        rows = list(line.taxes.all())
+        line.tax_amount = sum((t.amount for t in rows if t.kind == 'ADD'), ZERO)
+        line.wht_amount = sum((t.amount for t in rows if t.kind == 'DEDUCT'), ZERO)
+        line.total_amount = (line.subtotal or ZERO) + line.tax_amount - line.wht_amount
+    if lines:
+        type(lines[0]).objects.bulk_update(lines, ['tax_amount', 'wht_amount', 'total_amount'])
+    document.subtotal = sum((l.subtotal or ZERO for l in lines), ZERO)
+    document.discount_amount = sum((l.discount_amount or ZERO for l in lines), ZERO)
+    document.tax_amount = sum((l.tax_amount for l in lines), ZERO)
+    document.wht_amount = sum((l.wht_amount for l in lines), ZERO)
+    document.total_amount = document.subtotal + document.tax_amount - document.wht_amount
+    document.save(update_fields=['subtotal', 'discount_amount', 'tax_amount', 'wht_amount', 'total_amount',
+                                 'updated_at'])
+    return document
 
 
 def resolve_deduct(partner, deduct_tax, pos):

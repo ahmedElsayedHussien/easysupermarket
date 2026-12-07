@@ -58,7 +58,7 @@ class PartnerCardTests(TestCase):
         login(self.client, self.w.admin)
         data = {'name': self.w.customer.name, 'partner_type': 'CUSTOMER', 'opening_balance': '0',
                 'opening_balance_type': 'DEBIT', 'phone': '', 'mobile': '', 'email': '', 'national_id': '',
-                'tax_id': '', 'vat_rate': '14', 'wht_rate': '1'}
+                'tax_id': ''}
         data.update(extra)
         return self.client.post(reverse('partners:partner_edit', args=[self.w.customer.id]), data)
 

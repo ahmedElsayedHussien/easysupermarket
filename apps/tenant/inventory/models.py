@@ -249,25 +249,11 @@ class Product(models.Model):
         help_text=_('فاتورة الشراء بتطلب تاريخ الصلاحية، والصرف بيطلّع الأقرب انتهاءً الأول (FEFO).'))
     description = models.TextField(blank=True, verbose_name=_('وصف'))
 
-    # ---- the old per-product tax fields, read-only until every document asks the tax engine (phase 3) ----
     @property
-    def tax_rate(self):
-        """VAT %: the «القيمة المضافة» type's rate for a taxable product, else 0."""
-        from apps.tenant.accounting.taxes import ZERO, active_rate
-        return active_rate('ADD') if self.is_taxable else ZERO
-
-    @property
-    def withholding_tax_rate(self):
-        """Withholding %: the «الخصم والإضافة» type's rate for a taxable product, else 0 (the partner side is still
-        checked by each screen)."""
-        from apps.tenant.accounting.taxes import ZERO, active_rate
-        return active_rate('DEDUCT') if self.is_taxable else ZERO
-
-    @property
-    def eta_tax_subtype(self):
-        """The ETA VAT sub-type: the VAT type's for a taxable product, else V003."""
-        from apps.tenant.accounting.taxes import product_vat_subtype
-        return product_vat_subtype(self)
+    def add_rate(self):
+        """Display only: the added taxes' % on this product (accounting.taxes.product_add_rate)."""
+        from apps.tenant.accounting.taxes import product_add_rate
+        return product_add_rate(self)
 
     image = models.ImageField(
         upload_to='products/', null=True, blank=True, verbose_name=_('صورة')

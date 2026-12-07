@@ -47,7 +47,7 @@ class SaveAndPostTests(OfficeSaleBase):
         inv = self.save()
         self.assertEqual((inv.status, inv.source, inv.invoice_type), (Invoice.DRAFT, Invoice.SOURCE_OFFICE, Invoice.SALE))
         line = inv.lines.get()
-        self.assertEqual((line.unit_price, line.quantity, line.tax_rate), (D('8'), D('5'), D('14')))
+        self.assertEqual((line.unit_price, line.quantity, line.add_rate), (D('8'), D('5'), D('14')))
         self.assertEqual((inv.subtotal, inv.tax_amount, inv.total_amount), (D('40'), D('5.60'), D('45.60')))
         self.assertEqual((inv.payment_type, inv.paid_credit, inv.paid_cash), ('CREDIT', D('45.60'), D('0')))
         self.assertEqual(inv.date, timezone.localdate())

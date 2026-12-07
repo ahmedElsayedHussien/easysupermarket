@@ -340,10 +340,10 @@ class Rental(models.Model):
             total_amount = Decimal(str(locked.total_amount or 0))
             if refund_amount > total_amount:
                 raise ValidationError(f'مبلغ المرتجع ({refund_amount}) لا يمكن أن يتجاوز إجمالي العقد ({total_amount}).')
-            from apps.tenant.core.money import money
-            rate = Decimal(str(locked.vat_rate or 0))
-            refund_vat = money(refund_amount * rate / Decimal('100'))       # a credit note carries the contract's VAT
-            penalty_vat = money(penalty_amount * rate / Decimal('100'))
+            from apps.tenant.accounting.taxes import tax_at_rate
+            rate = Decimal(str(locked.vat_rate or 0))                        # the contract's (the engine's when made)
+            refund_vat = tax_at_rate(refund_amount, rate)                    # a credit note carries the contract's VAT
+            penalty_vat = tax_at_rate(penalty_amount, rate)
             net_amount = (refund_amount + refund_vat) - (penalty_amount + penalty_vat)
             payment_account = None
             if refund_method == 'cash' and net_amount != 0:

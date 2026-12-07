@@ -21,7 +21,7 @@ class QuotationForm(BaseGlassForm):
         model = Quotation
         fields = [
             'partner', 'branch', 'warehouse', 'date', 'valid_until',
-            'discount_percentage', 'vat_percentage', 'wht_percentage', 'notes'
+            'discount_percentage', 'notes'
         ]
         widgets = {
             'date': forms.DateInput(attrs={'type': 'date'}),
@@ -32,8 +32,6 @@ class QuotationForm(BaseGlassForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['discount_percentage'].required = False
-        self.fields['vat_percentage'].required = False
-        self.fields['wht_percentage'].required = False
         self.fields['notes'].required = False
         self.fields['valid_until'].required = False
         from apps.tenant.inventory.models import Warehouse
@@ -45,27 +43,18 @@ class QuotationForm(BaseGlassForm):
         val = self.cleaned_data.get('discount_percentage')
         return val if val is not None else Decimal('0')
 
-    def clean_vat_percentage(self):
-        val = self.cleaned_data.get('vat_percentage')
-        return val if val is not None else Decimal('0')
-
-    def clean_wht_percentage(self):
-        val = self.cleaned_data.get('wht_percentage')
-        return val if val is not None else Decimal('0')
 
 
 class QuotationLineForm(BaseGlassForm):
     class Meta:
         model = QuotationLine
         fields = [
-            'product', 'uom', 'quantity', 'unit_price', 'discount_pct', 'tax_rate', 'wht_rate'
+            'product', 'uom', 'quantity', 'unit_price', 'discount_pct'
         ]
         widgets = {
             'quantity': forms.NumberInput(attrs={'step': '0.01', 'min': '0.01'}),
             'unit_price': forms.NumberInput(attrs={'step': '0.01', 'min': '0'}),
             'discount_pct': forms.NumberInput(attrs={'step': '0.01', 'min': '0', 'max': '100'}),
-            'tax_rate': forms.NumberInput(attrs={'step': '0.01', 'min': '0'}),
-            'wht_rate': forms.NumberInput(attrs={'step': '0.01', 'min': '0'}),
         }
 
     TAX_PERM = 'invoicing.change_office_sale_price'
@@ -76,27 +65,16 @@ class QuotationLineForm(BaseGlassForm):
         self.fields['uom'].required = False
         self.fields['uom'].empty_label = 'الوحدة الأساسية (افتراضية)'
         self.fields['discount_pct'].required = False
-        self.fields['tax_rate'].required = False
-        self.fields['wht_rate'].required = False
         self.fields['product'].widget.attrs.update({'class': 'form-select bg-dark-glass text-white product-select'})
         self.fields['uom'].widget.attrs.update({'class': 'form-select bg-dark-glass text-white uom-select'})
         self.fields['quantity'].widget.attrs.update({'class': 'form-control bg-dark-glass text-white qty-input'})
         self.fields['unit_price'].widget.attrs.update({'class': 'form-control bg-dark-glass text-white price-input'})
         self.fields['discount_pct'].widget.attrs.update({'class': 'form-control bg-dark-glass text-white disc-input'})
-        self.fields['tax_rate'].widget.attrs.update({'class': 'form-control bg-dark-glass text-white tax-input',
-                                                     'readonly': True, 'title': 'من أنواع الضرايب (الصنف والعميل)'})
-        self.fields['wht_rate'].widget.attrs['readonly'] = True
-        self.fields['wht_rate'].widget.attrs.update({'class': 'form-control bg-dark-glass text-white wht-input'})
 
     def clean_discount_pct(self):
         val = self.cleaned_data.get('discount_pct')
         return val if val is not None else Decimal('0')
 
-    def clean_tax_rate(self):
-        return Decimal('0')                               # the engine's (line_taxes.apply_quotation_taxes)
-
-    def clean_wht_rate(self):
-        return Decimal('0')                               # the engine's (the quotation's «الخصم والإضافة»)
 
     def clean(self):
         cleaned_data = super().clean()

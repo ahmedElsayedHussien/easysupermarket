@@ -193,10 +193,10 @@ def make_invoice(w, invoice_type='SALE', lines=(), payment_type='CASH', partner=
     for line in lines:
         product, qty, price = line[0], line[1], line[2]
         tax = line[3] if len(line) > 3 else D('0')
-        InvoiceLine.objects.create(
-            invoice=inv, product=product, quantity=D(str(qty)), unit_price=D(str(price)), tax_rate=D(str(tax)),
+        created = InvoiceLine.objects.create(
+            invoice=inv, product=product, quantity=D(str(qty)), unit_price=D(str(price)),
         )
-    _line_taxes_as_given(inv)
+        _line_tax_as_given(created, D(str(tax)))
     inv.recalculate_totals()
     total = inv.total_amount
     field = {'CASH': 'paid_cash', 'CARD': 'paid_card', 'EWALLET': 'paid_ewallet',
@@ -211,18 +211,20 @@ def make_invoice(w, invoice_type='SALE', lines=(), payment_type='CASH', partner=
     return Invoice.objects.get(pk=inv.pk)
 
 
-def _line_taxes_as_given(inv):
-    """The test gives each line's VAT rate itself: its InvoiceLineTax row at that rate (the first «تُضاف» type),
-    so returns / postings that read the tax lines see the figures the test asked for."""
-    from apps.tenant.accounting.taxes import first_active
+def _line_tax_as_given(line, rate, kind='ADD'):
+    """The test gives a line's tax rate itself: its InvoiceLineTax row at that rate (the first active type of
+    ``kind``), the amount by the engine's own rounding (taxes.tax_at_rate) — so returns / postings / prints that
+    read the tax lines see the figures the test asked for. The summary follows with recalculate_totals."""
+    from apps.tenant.accounting.taxes import first_active, tax_at_rate
     from apps.tenant.invoicing.models import InvoiceLineTax
-    vat = first_active('ADD')
-    purchase = inv.invoice_type in ('PURCHASE', 'RETURN_PURCHASE')
-    for line in inv.lines.all():
-        if (line.tax_rate or 0) > 0 and vat is not None:
-            InvoiceLineTax.objects.create(line=line, tax_type=vat, kind='ADD', rate=line.tax_rate, base=line.subtotal,
-                                          amount=line.tax_amount, eta_type=vat.eta_type, eta_subtype=vat.eta_subtype,
-                                          account_code=vat.purchase_account_code if purchase else vat.sales_account_code)
+    t = first_active(kind)
+    if not rate or t is None:
+        return None
+    purchase = line.invoice.invoice_type in ('PURCHASE', 'RETURN_PURCHASE')
+    return InvoiceLineTax.objects.create(
+        line=line, tax_type=t, kind=kind, rate=rate, base=line.subtotal, amount=tax_at_rate(line.subtotal, rate),
+        eta_type=t.eta_type, eta_subtype=t.eta_subtype,
+        account_code=t.purchase_account_code if purchase else t.sales_account_code)
 
 
 def _fund_for(treasury, amount):

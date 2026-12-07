@@ -7,7 +7,7 @@
     {% if einvoice %}<p class="muted" style="margin:.3rem 0 0;">🏛️ مصلحة الضرايب: <b>{{ einvoice.get_status_display }}</b>{% if einvoice.uuid %} · {{ einvoice.uuid|truncatechars:14 }}{% endif %}</p>{% endif %}
     <div class="list" style="margin-top:.6rem;">
         {% for l in lines %}
-        <div class="item"><div class="grow"><div class="t">{{ l.product.name }}{% if l.is_bonus %} <span class="tag">🎁 بونص — {{ l.promotion.name }}</span>{% endif %}</div><div class="muted num">{{ l.quantity|floatformat:"-3" }} {{ l.display_unit_name }} × {{ l.unit_price|floatformat:2 }}{% if l.discount_amount %} — خصم {{ l.discount_amount|floatformat:2 }}{% endif %}{% if l.tax_rate %} · ض {{ l.tax_rate|floatformat:"-2" }}%{% endif %}</div></div><b class="num">{{ l.total_amount|floatformat:"2g" }}</b></div>
+        <div class="item"><div class="grow"><div class="t">{{ l.product.name }}{% if l.is_bonus %} <span class="tag">🎁 بونص — {{ l.promotion.name }}</span>{% endif %}</div><div class="muted num">{{ l.quantity|floatformat:"-3" }} {{ l.display_unit_name }} × {{ l.unit_price|floatformat:2 }}{% if l.discount_amount %} — خصم {{ l.discount_amount|floatformat:2 }}{% endif %}{% if l.add_rate %} · ض {{ l.add_rate|floatformat:"-2" }}%{% endif %}</div></div><b class="num">{{ l.total_amount|floatformat:"2g" }}</b></div>
         {% endfor %}
     </div>
         {% if inv.discount_amount %}<div style="display:flex; justify-content:space-between;"><span class="muted">الخصم</span><span class="num bad">{{ inv.discount_amount|floatformat:2 }}</span></div>{% endif %}

@@ -454,7 +454,7 @@ class RepSellScreenTests(TestCase):
     def test_withholding_for_subject_customer_and_credit_note_reference(self):
         cust = self.w.customer
         from apps.tenant.accounting.models import TaxType
-        cust.subject_to_withholding_tax, cust.tax_id = True, '123456789'
+        cust.tax_id = '123456789'
         cust.default_deduct_tax = TaxType.objects.get(kind=TaxType.DEDUCT, rate=D('1'))   # his «الخصم والإضافة»
         cust.save()
         q = self.post(cart=[{'product_id': self.w.product.id, 'qty': '10'}], partner_id=cust.id, quote=True).json()
@@ -487,15 +487,22 @@ class RepSellScreenTests(TestCase):
 
     def test_customer_form_saves_taxes(self):
         from django.urls import reverse
+        from apps.tenant.accounting.models import TaxType
         from apps.tenant.partners.models import Partner
+        three = TaxType.objects.get(kind=TaxType.DEDUCT, rate=D('3'))
+        TaxType.objects.filter(pk=three.pk).update(is_active=True)
         login(self.client, self.w.admin)
         self.client.post(reverse('partners:partner_edit', args=[self.w.customer.id]), {
             'name': self.w.customer.name, 'partner_type': 'CUSTOMER', 'opening_balance': '0', 'phone': '', 'mobile': '',
             'email': '', 'national_id': '', 'tax_id': '',
-            'opening_balance_type': 'DEBIT', 'vat_rate': '5', 'subject_to_withholding_tax': 'on', 'wht_rate': '1.5'})
+            'opening_balance_type': 'DEBIT', 'is_taxable': 'on', 'default_deduct_tax': str(three.pk)})
         c = Partner.objects.get(pk=self.w.customer.id)
-        self.assertEqual((c.subject_to_vat, c.vat_rate, c.subject_to_withholding_tax, c.wht_rate),
-                         (False, D('5'), True, D('1.5')))
+        self.assertEqual((c.is_taxable, c.default_deduct_tax), (True, three))
+        self.client.post(reverse('partners:partner_edit', args=[self.w.customer.id]), {
+            'name': self.w.customer.name, 'partner_type': 'CUSTOMER', 'opening_balance': '0', 'phone': '', 'mobile': '',
+            'email': '', 'national_id': '', 'tax_id': '', 'opening_balance_type': 'DEBIT', 'default_deduct_tax': ''})
+        c = Partner.objects.get(pk=self.w.customer.id)
+        self.assertEqual((c.is_taxable, c.default_deduct_tax), (False, None))
 
     def test_rep_price_edit_setting(self):
         cart = [{'product_id': self.w.product.id, 'qty': '1', 'price': '8'}]

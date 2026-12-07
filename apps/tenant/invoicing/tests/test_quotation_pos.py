@@ -95,7 +95,7 @@ class CompleteSaleTests(TestCase):
         data = self._sale([self._item(tax_rate=99)], partner_id=self.w.customer.id).json()   # a taxable customer
         self.assertTrue(data['success'], data)
         inv = Invoice.objects.get(pk=data['invoice_id'])
-        self.assertEqual(inv.lines.get().tax_rate, D('14'))
+        self.assertEqual(inv.lines.get().add_rate, D('14'))
         self.assertEqual(data['total_amount'], str(inv.total_amount.quantize(D('0.01'))))
         self.assertEqual(data['total_amount'], '22.80')
 

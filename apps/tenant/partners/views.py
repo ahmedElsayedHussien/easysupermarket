@@ -1062,22 +1062,11 @@ def aging_report(request):
 
 
 def _tax_fields(request):
-    """The customer's taxes from the form (None when a rate is not a number between 0 and 100)."""
+    """The customer's taxes from the form (None when the deducted tax chosen is not an active «تُخصم» one)."""
     from apps.tenant.accounting.taxes import deduct_tax_choice
     from django.core.exceptions import ValidationError as _VE
     try:
         deduct = deduct_tax_choice(request.POST.get('default_deduct_tax'))
     except _VE:
         return None
-    out = {'is_taxable': bool(request.POST.get('is_taxable')), 'default_deduct_tax': deduct,
-           'subject_to_vat': bool(request.POST.get('subject_to_vat')),
-           'subject_to_withholding_tax': bool(request.POST.get('subject_to_withholding_tax'))}
-    for field, default in (('vat_rate', '14'), ('wht_rate', '1')):
-        try:
-            v = Decimal(str(request.POST.get(field) or default).strip())
-        except (InvalidOperation, ValueError):
-            return None
-        if not v.is_finite() or v < 0 or v > 100:
-            return None
-        out[field] = v
-    return out
+    return {'is_taxable': bool(request.POST.get('is_taxable')), 'default_deduct_tax': deduct}

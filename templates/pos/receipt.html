@@ -639,12 +639,12 @@
                     <td class="text-left bold" style="color:#b91c1c; font-family:monospace;">-{{ invoice.discount_amount|floatformat:2 }} ج.م</td>
                 </tr>
                 {% endif %}
-                {% if invoice.tax_amount and invoice.tax_amount > 0 %}
+                {% for t in invoice.tax_rows %}
                 <tr>
-                    <td>ضريبة القيمة المضافة:</td>
-                    <td class="text-left bold" style="font-family:monospace;">+{{ invoice.tax_amount|floatformat:2 }} ج.م</td>
+                    <td>{{ t.name }}:</td>
+                    <td class="text-left bold" style="font-family:monospace;">{% if t.kind == 'ADD' %}+{% else %}-{% endif %}{{ t.amount|floatformat:2 }} ج.م</td>
                 </tr>
-                {% endif %}
+                {% endfor %}
                 <tr class="total-highlight">
                     <td class="extra-bold" style="font-size:13px;">{% if is_return %}إجمالي المبلغ المرتجع:{% else %}الصافي المطلوب:{% endif %}</td>
                     <td class="text-left extra-bold" style="font-size:14px; font-family:monospace;">{{ invoice.total_amount|floatformat:2 }} ج.م</td>
@@ -834,18 +834,12 @@
                             <td class="text-left bold" style="color:#b91c1c; font-family:monospace; font-size:12px;">-{{ invoice.discount_amount|floatformat:2 }} ج.م</td>
                         </tr>
                         {% endif %}
-                        {% if invoice.tax_amount and invoice.tax_amount > 0 %}
+                        {% for t in invoice.tax_rows %}
                         <tr>
-                            <td>ضريبة القيمة المضافة (VAT):</td>
-                            <td class="text-left bold" style="font-family:monospace; font-size:12px;">+{{ invoice.tax_amount|floatformat:2 }} ج.م</td>
+                            <td>{{ t.name }} ({{ t.rate|floatformat:'-2' }}%):</td>
+                            <td class="text-left bold" style="font-family:monospace; font-size:12px;{% if t.kind != 'ADD' %} color:#b91c1c;{% endif %}">{% if t.kind == 'ADD' %}+{% else %}-{% endif %}{{ t.amount|floatformat:2 }} ج.م</td>
                         </tr>
-                        {% endif %}
-                        {% if invoice.wht_amount and invoice.wht_amount > 0 %}
-                        <tr>
-                            <td>ضريبة الخصم والإضافة (WHT):</td>
-                            <td class="text-left bold" style="color:#b91c1c; font-family:monospace; font-size:12px;">-{{ invoice.wht_amount|floatformat:2 }} ج.م</td>
-                        </tr>
-                        {% endif %}
+                        {% endfor %}
                         <tr class="grand-total-row">
                             <td>{% if is_return %}إجمالي المبلغ المرتجع:{% else %}الصافي النهائي المطلوب:{% endif %}</td>
                             <td class="text-left" style="font-family:monospace; font-size:15px; font-weight:900;">{{ invoice.total_amount|floatformat:2 }} ج.م</td>

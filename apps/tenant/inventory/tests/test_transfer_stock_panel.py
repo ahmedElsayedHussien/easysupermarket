@@ -118,9 +118,10 @@ class InventoryHardeningTests(TestCase):
         sack = UnitOfMeasure.objects.create(name='شكارة', eta_code='BG')
         puom = ProductUoM.objects.create(product=self.w.product, uom=sack, conversion_factor=D('25'))
         self.assertEqual(unit_type(SimpleNamespace(uom_id=puom.id, uom=puom, product=self.w.product)), 'BG')
-        self.assertEqual(self.w.product.eta_tax_subtype, 'V009')          # taxable: the VAT type's sub-type
+        from apps.tenant.accounting.taxes import product_vat_subtype
+        self.assertEqual(product_vat_subtype(self.w.product), 'V009')     # taxable: the VAT type's sub-type
         self.w.product.is_taxable = False
-        self.assertEqual(self.w.product.eta_tax_subtype, 'V003')          # not taxable: exempt
+        self.assertEqual(product_vat_subtype(self.w.product), 'V003')     # not taxable: exempt
 
     def test_lock_order_and_typed_error(self):
         from apps.tenant.services.fifo_engine import InsufficientStockError, consume_fifo_batches, lock_order

@@ -49,15 +49,6 @@ class Partner(models.Model):
     default_deduct_tax = models.ForeignKey('accounting.TaxType', on_delete=models.PROTECT, null=True, blank=True,
                                            related_name='default_for_partners', limit_choices_to={'kind': 'DEDUCT'},
                                            verbose_name='الخصم والإضافة الافتراضي')
-    # The customer decides the taxes of his invoices (a sales rep can't switch them off or on).
-    subject_to_vat = models.BooleanField(default=True, verbose_name='يخضع لضريبة القيمة المضافة')
-    vat_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('14'),
-                                   verbose_name='نسبة القيمة المضافة %')
-    subject_to_withholding_tax = models.BooleanField(
-        default=False, verbose_name='يخضع لضريبة الخصم والإضافة'
-    )
-    wht_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('1'),
-                                   verbose_name='نسبة الخصم والإضافة %')
     address = models.TextField(blank=True, verbose_name='العنوان (الشارع)')
     eta_governate = models.CharField(max_length=100, blank=True, default='', verbose_name='المحافظة')
     eta_region_city = models.CharField(max_length=100, blank=True, default='', verbose_name='المدينة / المنطقة')
@@ -648,8 +639,7 @@ def rep_shortage_partner():
     if partner is None:
         # an internal recovery from the rep, not a taxable sale to a customer: no VAT / withholding
         partner = Partner.objects.create(name=REP_SHORTAGE_NAME, partner_type=Partner.CUSTOMER, is_active=True,
-                                         is_rep_shortage=True, subject_to_vat=False,
-                                         subject_to_withholding_tax=False)
+                                         is_rep_shortage=True)
     return partner
 
 

@@ -178,15 +178,13 @@
                             <span class="font-bold text-neon-red">- {{ invoice.discount_amount|floatformat:2 }} ج.م</span>
                         </div>
                         
+                        {% for t in invoice.tax_rows %}
                         <div class="d-flex justify-between mb-2">
-                            <span class="text-white-50">إجمالي ضريبة القيمة المضافة:</span>
-                            <span class="font-bold text-success">+ {{ invoice.tax_amount|floatformat:2 }} ج.م</span>
+                            <span class="text-white-50">{{ t.name }} ({{ t.rate|floatformat:'-2' }}%):</span>
+                            {% if t.kind == 'ADD' %}<span class="font-bold text-success">+ {{ t.amount|floatformat:2 }} ج.م</span>
+                            {% else %}<span class="font-bold text-neon-red">- {{ t.amount|floatformat:2 }} ج.م</span>{% endif %}
                         </div>
-                        
-                        <div class="d-flex justify-between mb-2">
-                            <span class="text-white-50">إجمالي ضريبة الخصم والإضافة:</span>
-                            <span class="font-bold text-neon-red">- {{ invoice.wht_amount|floatformat:2 }} ج.م</span>
-                        </div>
+                        {% endfor %}
                         
                         <hr class="border-secondary my-2">
                         

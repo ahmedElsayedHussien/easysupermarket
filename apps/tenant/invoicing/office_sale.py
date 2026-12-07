@@ -160,13 +160,6 @@ def _partner(partner_id, payment):
     return partner
 
 
-def office_line_tax_rate(product):
-    """THE VAT % of an office invoice line — and of a quotation line, so a quotation converts at its own rate: the
-    product's rate (the office sale does not follow SystemSetting.apply_vat_by_default; the POS does, as the
-    default of its «ضريبة» switch)."""
-    return product.tax_rate or ZERO
-
-
 def _deduct(data):
     """The «الخصم والإضافة» the screen chose: absent → the customer's default (DEFAULT); '' → none; else an active
     «تُخصم» type (ValidationError)."""
@@ -438,7 +431,7 @@ def save_office_sale(data, user, invoice=None):
                     raise ValidationError('المسودة دي على مخزن مش من مخازنك.')
                 inv.lines.all().delete()
             for l in lines:                                       # save() computes each line's figures
-                InvoiceLine.objects.create(invoice=inv, **{k: v for k, v in l.items() if k not in ('row', 'amounts')})
+                InvoiceLine.objects.create(invoice=inv, **{k: v for k, v in l.items() if k not in ('row', 'amounts', 'tax_rate', 'wht_rate')})
             from .bonus import make_bonus_line
             for b in bonus:                                       # check_bonus_lines (posting) has the last word
                 if b['qty'] > 0:

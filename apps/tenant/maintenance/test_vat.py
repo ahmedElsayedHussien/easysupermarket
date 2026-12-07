@@ -4,8 +4,9 @@ from decimal import Decimal as D
 from django.db.models import Sum
 from django.test import TestCase
 
+from apps.tenant.accounting.models import TaxType
+
 from apps.tenant.accounting.models import JournalItem, Voucher
-from apps.tenant.core.models import SystemSetting
 from apps.tenant.core.tests.factories import (account, assertInventoryMatchesLedger, build_world, make_invoice,
                                               make_user)
 from apps.tenant.maintenance.models import MaintenanceTicket, TicketPart
@@ -22,7 +23,6 @@ class Base(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.w = build_world()
-        SystemSetting.objects.update_or_create(pk=1, defaults={'services_vat_rate': D('14')})
         make_invoice(cls.w, invoice_type='PURCHASE', lines=[(cls.w.product, 20, 4)], payment_type='CREDIT')
 
     def fund(self, amount):
@@ -54,8 +54,8 @@ class MaintenanceVatTests(Base):
         self.assertEqual(box.current_balance - before_box, D('228'))
         self.assertEqual(bal('2130') - before_vat, D('-28'))                  # a credit on the liability
         self.assertEqual(t.journal_entry.get_totals()[0], t.journal_entry.get_totals()[1])
-        # the rate is fixed at delivery: a later change of the setting does not move it
-        SystemSetting.objects.filter(pk=1).update(services_vat_rate=D('5'))
+        # the rate is fixed at delivery: a later change of the tax type does not move it
+        TaxType.objects.filter(code='VAT').update(rate=D('5'))
         t = MaintenanceTicket.objects.get(pk=t.pk)
         self.assertEqual((t.current_vat_rate(), t.grand_total), (D('14'), D('228')))
         assertInventoryMatchesLedger(self)
@@ -124,7 +124,7 @@ class RentalVatTests(Base):
         from apps.tenant.invoicing.shift_services import shift_cash_summary
         r = self.rent(method=Rental.PAYMENT_CREDIT)
         self.fund('200')
-        SystemSetting.objects.filter(pk=1).update(services_vat_rate=D('5'))    # the contract's 14% still applies
+        TaxType.objects.filter(code='VAT').update(rate=D('5'))                # the contract's 14% still applies
         clerk = make_user(role='CASHIER', branch=self.w.branch)
         session = POSSession.objects.create(branch=self.w.branch, treasury=self.w.treasury, user=clerk)
         before_vat = bal('2130')
@@ -141,11 +141,3 @@ class RentalVatTests(Base):
         self.rent()
         self.assertEqual(shift_cash_summary(session)['total_cash_rentals'], D('228'))
 
-
-class SettingTests(TestCase):
-
-    def test_the_setting_defaults_to_14_and_is_on_the_settings_form(self):
-        from apps.tenant.core.forms import SystemSettingForm
-        s = SystemSetting.get_settings()
-        self.assertEqual(s.services_vat_rate, D('14'))
-        self.assertIn('services_vat_rate', SystemSettingForm().fields)

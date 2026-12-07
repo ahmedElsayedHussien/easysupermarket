@@ -120,7 +120,37 @@ class POSSession(models.Model):
 # Invoice
 # ---------------------------------------------------------------------------
 
-class Invoice(models.Model):
+class _TaxDisplay:
+    """Display of a document's / a line's taxes — read from its tax lines (InvoiceLineTax / QuotationLineTax), the
+    only place a tax lives (a print shows one row per tax)."""
+
+    @property
+    def add_rate(self):
+        """A line: Σ its «تُضاف» rates (display); 0 for a line not saved yet."""
+        if self.pk is None:
+            return Decimal('0')
+        return sum((t.rate for t in self.taxes.all() if t.kind == 'ADD'), Decimal('0'))
+
+    @property
+    def deduct_rate(self):
+        """A line: its «تُخصم» rate (display); 0 for a line not saved yet."""
+        if self.pk is None:
+            return Decimal('0')
+        return sum((t.rate for t in self.taxes.all() if t.kind == 'DEDUCT'), Decimal('0'))
+
+    @property
+    def tax_rows(self):
+        """A document: [{'name', 'kind', 'rate', 'amount'}] one per tax type, in the types' order."""
+        rows = {}
+        for line in self.lines.prefetch_related('taxes__tax_type'):
+            for t in line.taxes.all():
+                r = rows.setdefault(t.tax_type_id, {'name': t.tax_type.name, 'kind': t.kind, 'rate': t.rate,
+                                                    'amount': Decimal('0'), 'seq': (t.tax_type.sequence, t.tax_type_id)})
+                r['amount'] += t.amount
+        return sorted((r for r in rows.values() if r['amount']), key=lambda r: r['seq'])
+
+
+class Invoice(_TaxDisplay, models.Model):
     """
     Master document for a sale or purchase transaction.
 
@@ -318,14 +348,6 @@ class Invoice(models.Model):
         default=Decimal('0'),
         verbose_name='ضريبة القيمة المضافة'
     )
-    vat_percentage = models.DecimalField(
-        max_digits=5, decimal_places=2, default=Decimal('0'),
-        verbose_name='نسبة ضريبة القيمة المضافة (%)'
-    )
-    wht_percentage = models.DecimalField(
-        max_digits=5, decimal_places=2, default=Decimal('0'),
-        verbose_name='نسبة ضريبة الخصم والإضافة (%)'
-    )
     wht_amount = MoneyField(
         default=Decimal('0'),
         verbose_name='قيمة الخصم والإضافة'
@@ -458,27 +480,10 @@ class Invoice(models.Model):
         return has_any and not self.is_fully_returned
 
     def recalculate_totals(self):
-        """
-        Recalculates and updates subtotal, discount, tax_amount, wht_amount and total_amount
-        from all lines.
-        """
-        from django.db.models import Sum
-        
-        # Calculate totals from lines
-        agg = self.lines.aggregate(
-            gross_sum=Sum('subtotal'),
-            discount_sum=Sum('discount_amount'),
-            tax_sum=Sum('tax_amount'),
-            wht_sum=Sum('wht_amount')
-        )
-        # the header is the sum of the lines, each already money (2 places): exact, nothing to round
-        self.subtotal = agg['gross_sum'] or Decimal('0')
-        self.discount_amount = agg['discount_sum'] or Decimal('0')
-        self.tax_amount = agg['tax_sum'] or Decimal('0')
-        self.wht_amount = agg['wht_sum'] or Decimal('0')
-        
-        self.total_amount = self.subtotal + self.tax_amount - self.wht_amount
-        self.save(update_fields=['subtotal', 'discount_amount', 'tax_amount', 'wht_amount', 'total_amount', 'updated_at'])
+        """The summary (lines' and header's taxes and totals) from the lines and their tax lines — written by
+        line_taxes.write_summary only."""
+        from .line_taxes import write_summary
+        write_summary(self)
 
     def clean(self):
         if self.pk:
@@ -507,13 +512,13 @@ class Invoice(models.Model):
 # InvoiceLine
 # ---------------------------------------------------------------------------
 
-class InvoiceLine(models.Model):
+class InvoiceLine(_TaxDisplay, models.Model):
     """
     One line item on an Invoice.
 
     Auto-calculates on save():
       subtotal = quantity * unit_price * (1 - discount_pct/100)
-      tax_amount = subtotal * tax_rate / 100
+      (its taxes: InvoiceLineTax rows, from the engine — line_taxes)
 
     cogs_amount is filled by the FIFO engine when confirming SALE invoices.
     """
@@ -585,17 +590,9 @@ class InvoiceLine(models.Model):
         default=Decimal('0'),
         verbose_name='الإجمالي (بعد خصم، قبل ضريبة)'
     )
-    tax_rate = models.DecimalField(
-        max_digits=5, decimal_places=2, default=Decimal('0'),
-        verbose_name='نسبة الضريبة %'
-    )
     tax_amount = MoneyField(
         default=Decimal('0'),
         verbose_name='قيمة الضريبة'
-    )
-    wht_rate = models.DecimalField(
-        max_digits=5, decimal_places=2, default=Decimal('0'),
-        verbose_name='نسبة ضريبة الخصم والإضافة %'
     )
     wht_amount = MoneyField(
         default=Decimal('0'),
@@ -697,9 +694,7 @@ class InvoiceLine(models.Model):
 
         subtotal = quantity × unit_price × (1 - discount_pct/100)
         discount_amount = quantity × unit_price × (discount_pct/100)
-        tax_amount = subtotal × tax_rate/100
-        wht_amount = subtotal × wht_rate/100
-        total_amount = subtotal + tax_amount - wht_amount
+        (tax_amount / wht_amount / total_amount: the summary of its tax lines — line_taxes.write_summary)
         """
         update_fields = kwargs.get('update_fields')
         self._check_invoice_open(update_fields)
@@ -710,9 +705,8 @@ class InvoiceLine(models.Model):
         # money to 2 places, once, from exact inputs (core.money.line_amounts - the van cart uses the same);
         # a fixed discount (e.g. 50 EGP) wins over the %, which is then display only
         a = line_amounts(self.quantity, self.unit_price, discount_pct=self.discount_pct,
-                         discount_fixed=self.discount_fixed, tax_rate=self.tax_rate, wht_rate=self.wht_rate)
+                         discount_fixed=self.discount_fixed)
         self.discount_amount, self.subtotal = a['discount'], a['subtotal']
-        self.tax_amount, self.wht_amount, self.total_amount = a['tax'], a['wht'], a['total']
         super().save(*args, **kwargs)
 
     def clean(self):
@@ -774,7 +768,7 @@ LEGACY_QUOTATION_OUT_NOTE = 'ترحيل عرض سعر رقم'
 LEGACY_QUOTATION_RESTORE_NOTE = 'استرجاع مخزون عرض سعر'
 
 
-class Quotation(models.Model):
+class Quotation(_TaxDisplay, models.Model):
     """
     Price Offer / Quotation Model.
     Supports tax dimension (VAT, WHT), optional expiry date, stock deduction on posting for non-services,
@@ -852,14 +846,6 @@ class Quotation(models.Model):
         default=Decimal('0'),
         verbose_name='ضريبة القيمة المضافة'
     )
-    vat_percentage = models.DecimalField(
-        max_digits=5, decimal_places=2, default=Decimal('0'),
-        verbose_name='نسبة ضريبة القيمة المضافة (%)'
-    )
-    wht_percentage = models.DecimalField(
-        max_digits=5, decimal_places=2, default=Decimal('0'),
-        verbose_name='نسبة ضريبة الخصم والإضافة (%)'
-    )
     wht_amount = MoneyField(
         default=Decimal('0'),
         verbose_name='قيمة الخصم والإضافة'
@@ -891,22 +877,10 @@ class Quotation(models.Model):
         super().save(*args, **kwargs)
 
     def recalculate_totals(self):
-        """Recalculate financial figures and tax totals from lines."""
-        from django.db.models import Sum
-        agg = self.lines.aggregate(
-            gross_sum=Sum('subtotal'),
-            discount_sum=Sum('discount_amount'),
-            tax_sum=Sum('tax_amount'),
-            wht_sum=Sum('wht_amount')
-        )
-        # the header is the sum of the lines, each already money (2 places): exact, nothing to round
-        self.subtotal = agg['gross_sum'] or Decimal('0')
-        self.discount_amount = agg['discount_sum'] or Decimal('0')
-        self.tax_amount = agg['tax_sum'] or Decimal('0')
-        self.wht_amount = agg['wht_sum'] or Decimal('0')
-
-        self.total_amount = self.subtotal + self.tax_amount - self.wht_amount
-        self.save(update_fields=['subtotal', 'discount_amount', 'tax_amount', 'wht_amount', 'total_amount', 'updated_at'])
+        """The summary (lines' and header's taxes and totals) from the lines and their tax lines — written by
+        line_taxes.write_summary only."""
+        from .line_taxes import write_summary
+        write_summary(self)
 
     def confirm_quotation(self):
         """
@@ -992,7 +966,7 @@ class Quotation(models.Model):
         return convert_quotation(self, user or self.created_by)
 
 
-class QuotationLine(models.Model):
+class QuotationLine(_TaxDisplay, models.Model):
     """
     Line item for a Quotation with full tax layer support.
     """
@@ -1034,17 +1008,9 @@ class QuotationLine(models.Model):
         default=Decimal('0'),
         verbose_name='الإجمالي (بعد الخصم، قبل الضريبة)'
     )
-    tax_rate = models.DecimalField(
-        max_digits=5, decimal_places=2, default=Decimal('0'),
-        verbose_name='نسبة ضريبة القيمة المضافة %'
-    )
     tax_amount = MoneyField(
         default=Decimal('0'),
         verbose_name='قيمة ضريبة القيمة المضافة'
-    )
-    wht_rate = models.DecimalField(
-        max_digits=5, decimal_places=2, default=Decimal('0'),
-        verbose_name='نسبة ضريبة الخصم والإضافة %'
     )
     wht_amount = MoneyField(
         default=Decimal('0'),
@@ -1081,10 +1047,8 @@ class QuotationLine(models.Model):
             self.conversion_factor = self.uom.conversion_factor
         elif not self.conversion_factor:
             self.conversion_factor = Decimal('1')
-        a = line_amounts(self.quantity, self.unit_price, discount_pct=self.discount_pct,
-                         tax_rate=self.tax_rate, wht_rate=self.wht_rate)          # same rule as InvoiceLine
+        a = line_amounts(self.quantity, self.unit_price, discount_pct=self.discount_pct)   # same rule as InvoiceLine
         self.discount_amount, self.subtotal = a['discount'], a['subtotal']
-        self.tax_amount, self.wht_amount, self.total_amount = a['tax'], a['wht'], a['total']
         super().save(*args, **kwargs)
 
 

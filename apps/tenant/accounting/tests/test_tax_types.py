@@ -48,16 +48,18 @@ class ProductTaxTests(TestCase):
     def setUpTestData(cls):
         cls.w = build_world()
 
-    def test_a_taxable_product_reads_the_first_active_of_each_kind(self):
+    def test_a_taxable_product_shows_the_active_added_taxes(self):
+        from apps.tenant.accounting.taxes import product_vat_subtype
         p = make_product(self.w.category, 'خاضع', is_taxable=True)
-        self.assertEqual((p.tax_rate, p.withholding_tax_rate, p.eta_tax_subtype), (D('14'), D('1'), 'V009'))
-        TaxType.objects.filter(pk=wht('1').pk).update(is_active=False)
-        TaxType.objects.filter(pk=wht('3').pk).update(is_active=True)
-        self.assertEqual(p.withholding_tax_rate, D('3'))
+        self.assertEqual((p.add_rate, product_vat_subtype(p)), (D('14'), 'V009'))
+        TaxType.objects.create(name='جدول 5%', kind=TaxType.ADD, rate=D('5'), sales_account_code='2130',
+                               purchase_account_code='1190', eta_type='T2', eta_subtype='Tbl01', sequence=5)
+        self.assertEqual(p.add_rate, D('19'))                          # every active «تُضاف» on the same base
 
     def test_a_product_not_taxable_is_zero_and_v003(self):
+        from apps.tenant.accounting.taxes import product_vat_subtype
         p = make_product(self.w.category, 'معفي', is_taxable=False)
-        self.assertEqual((p.tax_rate, p.withholding_tax_rate, p.eta_tax_subtype), (D('0'), D('0'), 'V003'))
+        self.assertEqual((p.add_rate, product_vat_subtype(p)), (D('0'), 'V003'))
 
     def test_a_new_rate_applies_to_new_invoices_only(self):
         from apps.tenant.core.tests.factories import make_invoice
@@ -67,11 +69,11 @@ class ProductTaxTests(TestCase):
         data = {'partner_id': self.w.customer.pk, 'warehouse_id': self.w.warehouse.pk, 'payment': 'CREDIT',
                 'lines': [{'product_id': self.w.product.pk, 'qty': '1'}]}
         old = save_office_sale(data, user)
-        self.assertEqual(old.lines.get().tax_rate, D('14'))
+        self.assertEqual(old.lines.get().add_rate, D('14'))
         TaxType.objects.filter(pk=vat().pk).update(rate=D('10'))
         new = save_office_sale(data, user)
-        self.assertEqual(new.lines.get().tax_rate, D('10'))
-        self.assertEqual(old.lines.get().tax_rate, D('14'))
+        self.assertEqual(new.lines.get().add_rate, D('10'))
+        self.assertEqual(old.lines.get().add_rate, D('14'))
 
 
 class TaxTypesScreenTests(TestCase):
@@ -106,7 +108,7 @@ class TaxTypesScreenTests(TestCase):
             'product_id[]': [self.w.product.id], 'quantity[]': ['10'], 'price[]': ['10'], 'uom_id[]': [''],
             'expiry_date[]': ['']})
         old = Invoice.objects.get(invoice_type=Invoice.PURCHASE)
-        self.assertEqual(old.lines.get().wht_rate, D('2'))
+        self.assertEqual(old.lines.get().deduct_rate, D('2'))
         login(self.client, self.manager)
         self.client.post(reverse('accounting:tax_types'), {'action': 'toggle', 'pk': t.pk})
         self.assertFalse(TaxType.objects.get(pk=t.pk).is_active)
@@ -114,7 +116,7 @@ class TaxTypesScreenTests(TestCase):
         login(self.client, self.w.admin)
         r = self.client.get(reverse('invoicing:purchase_invoice'))
         self.assertNotIn(t, list(r.context['deduct_taxes']))
-        self.assertEqual(old.lines.get().wht_rate, D('2'))                    # the old invoice as it was
+        self.assertEqual(old.lines.get().deduct_rate, D('2'))                    # the old invoice as it was
 
     def test_a_bad_rate_is_refused_and_a_used_type_is_not_deleted(self):
         r = self.save(name='غلط', rate='150')
@@ -165,7 +167,7 @@ class PurchaseDeductTaxTests(TestCase):
         from apps.tenant.invoicing.models import Invoice
         self.buy(str(wht('1').pk))
         inv = Invoice.objects.get(invoice_type=Invoice.PURCHASE, partner=self.supplier)
-        self.assertEqual((inv.lines.get().wht_rate, inv.wht_amount), (D('1'), D('1.00')))
+        self.assertEqual((inv.lines.get().deduct_rate, inv.wht_amount), (D('1'), D('1.00')))
 
     def test_a_stopped_or_added_tax_is_refused(self):
         from apps.tenant.invoicing.models import Invoice

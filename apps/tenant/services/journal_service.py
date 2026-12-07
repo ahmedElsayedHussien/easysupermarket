@@ -364,7 +364,8 @@ def invoice_tax_items(invoice, entry, sale_side):
 
 def check_invoice_tax_posting(invoice, entry):
     """Test-only (settings.TAX_POSTING_STRICT): the entry's tax accounts carry exactly the invoice's tax lines, tax by
-    tax account — and the invoice's total is net + «تُضاف» − «تُخصم». Raises AssertionError on any gap."""
+    tax account; the invoice's total is net + «تُضاف» − «تُخصم»; and the summary (each line's and the header's
+    tax_amount / wht_amount) is the sum of the tax lines. Raises AssertionError on any gap."""
     from django.conf import settings
     if not getattr(settings, 'TAX_POSTING_STRICT', False):
         return
@@ -383,6 +384,16 @@ def check_invoice_tax_posting(invoice, entry):
             raise AssertionError(f'{invoice.invoice_number}: account {code} booked {booked}, tax lines {amount}')
     add = sum((t.amount for t in InvoiceLineTax.objects.filter(line__invoice=invoice, kind='ADD')), Decimal('0'))
     ded = sum((t.amount for t in InvoiceLineTax.objects.filter(line__invoice=invoice, kind='DEDUCT')), Decimal('0'))
+    if (invoice.tax_amount, invoice.wht_amount) != (add, ded):
+        raise AssertionError(f'{invoice.invoice_number}: summary {invoice.tax_amount}/{invoice.wht_amount} '
+                             f'!= tax lines {add}/{ded}')
+    for line in invoice.lines.prefetch_related('taxes'):
+        rows = list(line.taxes.all())
+        line_add = sum((t.amount for t in rows if t.kind == 'ADD'), Decimal('0'))
+        line_ded = sum((t.amount for t in rows if t.kind == 'DEDUCT'), Decimal('0'))
+        if (line.tax_amount, line.wht_amount, line.total_amount) != (line_add, line_ded,
+                                                                    line.subtotal + line_add - line_ded):
+            raise AssertionError(f'{invoice.invoice_number}: line {line.pk} summary != its tax lines')
     net = sum((l.subtotal for l in invoice.lines.all()), Decimal('0'))
     expected_total = net + add - ded
     if expected.keys() and abs(expected_total - invoice.total_amount) > Decimal('0.01'):

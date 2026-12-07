@@ -27,7 +27,6 @@ class ServiceDocumentBase(ETATestBase):
     def setUp(self):
         super().setUp()
         self.gap = stock_gap()
-        SystemSetting.objects.filter(pk=1).update(services_vat_rate=D('14'))
         for key, code in (('MAINT_LABOR', 'EG-123456789-LABOR'), ('RENT', 'EG-123456789-RENT'),
                           ('RENT_PENALTY', 'EG-123456789-PEN')):
             p = service_product(key)

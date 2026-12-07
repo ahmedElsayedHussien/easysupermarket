@@ -142,8 +142,8 @@
                         <td class="en" style="padding: 0.75rem;">{{ line.unit_price|floatformat:2 }}</td>
                         <td class="en" style="padding: 0.75rem;">{{ line.discount_amount|floatformat:2 }} ({{ line.discount_pct }}%)</td>
                         <td class="en" style="padding: 0.75rem; font-weight: bold;">{{ line.subtotal|floatformat:2 }}</td>
-                        <td class="en" style="padding: 0.75rem; color: #38bdf8;">{{ line.tax_amount|floatformat:2 }} ({{ line.tax_rate }}%)</td>
-                        <td class="en" style="padding: 0.75rem; color: #f472b6;">{{ line.wht_amount|floatformat:2 }} ({{ line.wht_rate }}%)</td>
+                        <td class="en" style="padding: 0.75rem; color: #38bdf8;">{{ line.tax_amount|floatformat:2 }} ({{ line.add_rate|floatformat:'-2' }}%)</td>
+                        <td class="en" style="padding: 0.75rem; color: #f472b6;">{{ line.wht_amount|floatformat:2 }} ({{ line.deduct_rate|floatformat:'-2' }}%)</td>
                         <td class="en" style="padding: 0.75rem; color: #fbbf24; font-weight: bold;">{{ line.total_amount|floatformat:2 }} ج.م</td>
                     </tr>
                     {% empty %}

@@ -37,10 +37,12 @@ def first_active(kind):
     return types[0] if types else None
 
 
-def active_rate(kind):
-    """The rate of the first active type of ``kind``; 0 when none (the old per-product fields until phase 3)."""
-    t = first_active(kind)
-    return t.rate if t is not None else ZERO
+def product_add_rate(product):
+    """For a screen's display only: the added taxes' rate (Σ the active «تُضاف» types) on a taxable product, else 0
+    — the document's own taxes are the engine's (compute_line_taxes), which also checks the partner."""
+    if not product.is_taxable:
+        return ZERO
+    return sum((t.rate for t in active_types('ADD')), ZERO)
 
 
 def product_vat_subtype(product):
@@ -103,10 +105,17 @@ class TaxLine:
     eta_subtype: str
 
 
+def tax_at_rate(base, rate):
+    """THE tax amount of ``base`` at ``rate`` % — money(base × rate / 100), the line's own rounding. Every tax figure
+    of the program comes from here (a test greps that nothing else divides a rate by 100 for a tax)."""
+    from apps.tenant.core.money import money
+    return money(Decimal(str(base)) * Decimal(str(rate)) / Decimal('100'))
+
+
 def _line(t, net, purchase_side):
     from apps.tenant.core.money import money
     return TaxLine(tax_type=t, kind=t.kind, rate=t.rate, base=money(net),
-                   amount=money(Decimal(str(net)) * t.rate / Decimal('100')),
+                   amount=tax_at_rate(net, t.rate),
                    account_code=t.purchase_account_code if purchase_side else t.sales_account_code,
                    eta_type=t.eta_type, eta_subtype=t.effective_eta_subtype)
 

@@ -77,10 +77,10 @@
             <!-- Customer -->
             <div class="col-md-6">
                 <label class="form-label text-white fw-bold">العميل <span class="text-danger">*</span></label>
-                <select name="partner_id" class="form-select select2" required style="background: rgba(15, 23, 42, 0.8); color: #fff; border: 1px solid var(--border-bright);">
+                <select name="partner_id" id="returnPartner" class="form-select select2" onchange="calculateGrandTotal()" required style="background: rgba(15, 23, 42, 0.8); color: #fff; border: 1px solid var(--border-bright);">
                     <option value="">-- اختر العميل --</option>
                     {% for customer in customers %}
-                    <option value="{{ customer.id }}">{{ customer.name }} {% if customer.phone %}({{ customer.phone }}){% endif %}</option>
+                    <option value="{{ customer.id }}" data-taxable="{{ customer.is_taxable|yesno:'true,false' }}" data-deduct-rate="{% if customer.default_deduct_tax %}{{ customer.default_deduct_tax.rate|stringformat:'s' }}{% else %}0{% endif %}">{{ customer.name }} {% if customer.phone %}({{ customer.phone }}){% endif %}</option>
                     {% endfor %}
                 </select>
                 <div class="form-text text-muted">سيتم إخصام المرتجع من مديونية العميل أو رصيد أول المدة إذا كان نوع السداد آجلاً.</div>
@@ -149,9 +149,9 @@
             <!-- VAT & WHT Toggle Options -->
             <div class="col-md-6 d-flex align-items-center gap-4 mt-4">
                 <div class="form-check form-switch" style="display: flex; align-items: center; gap: 0.5rem;">
-                    <input class="form-check-input" type="checkbox" name="apply_vat" id="applyVatCheckbox" {% if settings.apply_vat_by_default %}checked{% endif %} onchange="calculateGrandTotal()" style="cursor: pointer; width: 45px; height: 22px;">
+                    <input class="form-check-input" type="checkbox" name="apply_vat" id="applyVatCheckbox" checked onchange="calculateGrandTotal()" style="cursor: pointer; width: 45px; height: 22px;">
                     <label class="form-check-label text-white font-weight-bold" for="applyVatCheckbox" style="cursor: pointer; user-select: none;">
-                        🛡️ ضريبة القيمة المضافة (14%)
+                        🛡️ الضرايب اللي بتتضاف (للعميل والصنف الخاضعين)
                     </label>
                 </div>
                 <div class="form-check form-switch" style="display: flex; align-items: center; gap: 0.5rem;">
@@ -262,8 +262,7 @@
             name: "{{ p.name|escapejs }}",
             barcode: "{{ p.barcode|default:'' }}",
             price: {{ p.sale_price|stringformat:"f"|default:0 }},
-            vat_rate: {{ p.tax_rate|stringformat:"f"|default:14 }},
-            wht_rate: {{ p.withholding_tax_rate|stringformat:"f"|default:0 }},
+            vat_rate: {{ p.add_rate|stringformat:"f" }},
             product_type: "{{ p.product_type }}",
             has_serial: {{ p.has_serial|yesno:"true,false" }},
             has_imei: {{ p.has_imei|yesno:"true,false" }},
@@ -573,8 +572,12 @@
             if (selectEl && selectEl.value) {
                 const prod = availableProducts.find(p => p.id === selectEl.value);
                 if (prod) {
-                    if (applyVat) vatTotal += lineSub * ((parseFloat(prod.vat_rate) || 14) / 100);
-                    if (applyWht) whtTotal += lineSub * ((parseFloat(prod.wht_rate) || 1) / 100);
+                    // a preview of the engine's rule (the saved return's taxes are the engine's): only for a «خاضع»
+                    // customer and product; «الخصم والإضافة» = the customer's default
+                    const opt = document.getElementById('returnPartner')?.selectedOptions[0];
+                    const taxable = !!(opt && opt.dataset.taxable === 'true') && (parseFloat(prod.vat_rate) || 0) > 0;
+                    if (applyVat && taxable) vatTotal += lineSub * (parseFloat(prod.vat_rate) / 100);
+                    if (applyWht && taxable) whtTotal += lineSub * ((parseFloat(opt.dataset.deductRate) || 0) / 100);
                 }
             }
         });

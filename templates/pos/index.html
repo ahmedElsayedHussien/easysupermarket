@@ -228,8 +228,8 @@
                             data-last-sale="{{ product.pos_last_sale|stringformat:'f' }}"
                             data-available-stock="{{ product.pos_stock|stringformat:'f' }}"
                             data-allow-negative-stock="{{ product.allow_negative_stock|yesno:'true,false' }}"
-                            data-tax-rate="{{ product.tax_rate|stringformat:'f' }}"
-                            data-wht-rate="{{ product.withholding_tax_rate|default:0|stringformat:'f' }}"
+                            data-tax-rate="{{ product.add_rate|stringformat:'f' }}"
+                            data-wht-rate="0"
                             data-uoms='[{"id":"base", "name":"{{ product.pos_unit_name|escapejs }}", "factor": 1.0}{% for puom in product.uoms.all %}{% if not puom.is_base %}, {"id":{{ puom.id }}, "unit_id":{{ puom.uom_id }}, "name":"{{ puom.uom.name|escapejs }}", "factor": {{ puom.conversion_factor|stringformat:"f" }}}{% endif %}{% endfor %}]'
                             data-avg-cost="{{ product.pos_avg_cost|stringformat:'f' }}">
                             <td class="td-product">
@@ -729,7 +729,6 @@
         POS.priceMarginPercent = {% localize off %}{{ settings.pos_price_margin_percent|default:0 }}{% endlocalize %};
         POS.allowNegativeStock = {% if settings.allow_negative_stock %}true{% else %}false{% endif %};
         POS.showCost = {% if settings.show_pos_cost %}true{% else %}false{% endif %};
-        POS.applyVatByDefault = {% if settings.apply_vat_by_default %}true{% else %}false{% endif %};
         POS.autoPrintReceipt = {% if settings.auto_print_receipt %}true{% else %}false{% endif %};
         // Sales >= this amount need a registered customer (0 = off); enforced again server-side.
         POS.largeAmountRequiresCustomer = {% localize off %}{{ settings.large_amount_requires_customer|default:0 }}{% endlocalize %};

@@ -119,7 +119,6 @@ const POS = {
     },
     
     // Set by templates/pos/index.html from SystemSetting
-    applyVatByDefault: false,          // apply_vat_by_default
     autoPrintReceipt: false,           // auto_print_receipt
     largeAmountRequiresCustomer: 0,    // large_amount_requires_customer (0 = off)
     cashRounding: 0,                   // pos_cash_rounding step (0 = no rounding)
@@ -2942,7 +2941,7 @@ const POS = {
                 data-available-stock="${p.available_stock || 0}"
                 data-allow-negative-stock="${p.allow_negative_stock ? 'true' : 'false'}"
                 data-tax-rate="${p.tax_rate || 0}"
-                data-wht-rate="${p.wht_rate || p.withholding_tax_rate || 0}"
+                data-wht-rate="0"
                 data-uoms='${JSON.stringify(p.uoms || [])}'
                 data-avg-cost="${p.avg_cost || p.last_purchase_price || 0}">
                 <td class="td-product">

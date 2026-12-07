@@ -82,14 +82,6 @@ def issue_ticket_document(ticket):
                  warehouse=first_part.warehouse if first_part else None)
 
 
-def services_vat_rate(partner=None):
-    """The added taxes' rate on a service for ``partner`` (the tax engine: 0 unless he is «خاضع»)."""
-    from apps.tenant.accounting.taxes import active_types
-    if partner is None or not getattr(partner, 'is_taxable', False):
-        return Decimal('0')
-    return sum((t.rate for t in active_types('ADD')), Decimal('0'))
-
-
 class MaintenanceTicket(models.Model):
     STATUS_PENDING        = 'PENDING'
     STATUS_IN_PROGRESS    = 'IN_PROGRESS'

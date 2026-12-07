@@ -754,7 +754,7 @@ def _new_invoice(rep, user, kind, partner, cart, notes, **extra):
     for l in cart['lines']:
         InvoiceLine.objects.create(invoice=invoice, product=l['product'], quantity=l['qty'], unit_price=l['price'],
                                    discount_fixed=l['disc_amount'], discount_pct=money(min(l['disc_pct'], Decimal('100'))),
-                                   uom=l['uom'], tax_rate=l['tax_rate'], wht_rate=l['wht_rate'],
+                                   uom=l['uom'],
                                    return_condition=(l.get('condition') or InvoiceLine.SOUND)
                                    if kind == Invoice.RETURN_SALE else InvoiceLine.SOUND)
     from .line_taxes import apply_invoice_taxes

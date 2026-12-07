@@ -1849,8 +1849,8 @@ def api_products(request):
             'last_sale_price': float(ls),
             'available_stock': float(avail_stock),
             'unit_display': p.pos_unit_name,
-            'tax_rate': float(p.tax_rate) if hasattr(p, 'tax_rate') and p.tax_rate else (float(p.category.tax_rate) if p.category and hasattr(p.category, 'tax_rate') and p.category.tax_rate else 14),
-            'withholding_tax_rate': float(p.withholding_tax_rate) if hasattr(p, 'withholding_tax_rate') and p.withholding_tax_rate else 0,
+            'tax_rate': float(p.add_rate),                     # display; the invoice's are the engine's
+            'withholding_tax_rate': 0,                         # no «تُخصم» at the POS
             'image': p.image.url if p.image else None,
             'uoms': [{'id': 'base', 'name': p.pos_unit_name, 'factor': 1.0}] + [{'id': pu.id, 'unit_id': pu.uom_id, 'name': pu.uom.name, 'factor': float(pu.conversion_factor)} for pu in p.uoms.all() if not pu.is_base]
         })

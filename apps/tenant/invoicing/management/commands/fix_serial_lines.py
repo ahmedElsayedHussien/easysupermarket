@@ -58,8 +58,6 @@ class Command(BaseCommand):
                             serial_item=s,
                             quantity=Decimal('1'),
                             unit_price=line.unit_price,
-                            tax_rate=line.tax_rate,
-                            wht_rate=line.wht_rate,
                             discount_pct=line.discount_pct,
                             uom=line.uom,
                             returned_quantity=Decimal('0'),

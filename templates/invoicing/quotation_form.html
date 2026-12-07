@@ -26,10 +26,10 @@
                     {{ form.partner }}
                     {% if form.partner.errors %}<div style="color:#f87171; font-size:0.85rem;">{{ form.partner.errors }}</div>{% endif %}
                     <label class="d-block mt-2" style="font-size:0.85rem;">الخصم والإضافة
-                        <select name="deduct_tax_choice" class="form-select bg-dark-glass text-white">
+                        <select name="deduct_tax_choice" id="deductTaxChoice" class="form-select bg-dark-glass text-white">
                             <option value="">افتراضي العميل</option>
                             <option value="none" {% if quotation and not quotation.deduct_tax_id %}selected{% endif %}>— من غير —</option>
-                            {% for t in deduct_taxes %}<option value="{{ t.pk }}" {% if quotation.deduct_tax_id == t.pk %}selected{% endif %}>{{ t.name }}</option>{% endfor %}
+                            {% for t in deduct_taxes %}<option value="{{ t.pk }}" data-rate="{{ t.rate|stringformat:'s' }}" {% if quotation.deduct_tax_id == t.pk %}selected{% endif %}>{{ t.name }}</option>{% endfor %}
                         </select></label>
                     <small class="text-muted d-block">الضرايب بتتحسب من الصنف والعميل — لو غيّرت العميل بتتحسب من جديد.</small>
                 </div>
@@ -108,12 +108,10 @@
                                 {% if line_form.discount_pct.errors %}<div style="color:#f87171; font-size:0.8rem; margin-top:0.2rem;">{{ line_form.discount_pct.errors.0 }}</div>{% endif %}
                             </td>
                             <td style="padding: 0.5rem;">
-                                {{ line_form.tax_rate }}
-                                {% if line_form.tax_rate.errors %}<div style="color:#f87171; font-size:0.8rem; margin-top:0.2rem;">{{ line_form.tax_rate.errors.0 }}</div>{% endif %}
+                                <input type="number" class="form-control bg-dark-glass text-white tax-input" readonly tabindex="-1" title="من أنواع الضرايب (الصنف والعميل)" value="{{ line_form.instance.add_rate|default:0|stringformat:'s' }}">
                             </td>
                             <td style="padding: 0.5rem;">
-                                {{ line_form.wht_rate }}
-                                {% if line_form.wht_rate.errors %}<div style="color:#f87171; font-size:0.8rem; margin-top:0.2rem;">{{ line_form.wht_rate.errors.0 }}</div>{% endif %}
+                                <input type="number" class="form-control bg-dark-glass text-white wht-input" readonly tabindex="-1" title="الخصم والإضافة المختار" value="{{ line_form.instance.deduct_rate|default:0|stringformat:'s' }}">
                             </td>
                             <td style="padding: 0.5rem; font-weight: bold; color: #fbbf24; text-align: center;" class="line-total-cell">0.00 ج.م</td>
                             <td style="padding: 0.5rem; text-align: center;">
@@ -182,8 +180,8 @@
         <td style="padding: 0.5rem;">{{ formset.empty_form.quantity }}</td>
         <td style="padding: 0.5rem;">{{ formset.empty_form.unit_price }}</td>
         <td style="padding: 0.5rem;">{{ formset.empty_form.discount_pct }}</td>
-        <td style="padding: 0.5rem;">{{ formset.empty_form.tax_rate }}</td>
-        <td style="padding: 0.5rem;">{{ formset.empty_form.wht_rate }}</td>
+        <td style="padding: 0.5rem;"><input type="number" class="form-control bg-dark-glass text-white tax-input" readonly tabindex="-1" title="من أنواع الضرايب (الصنف والعميل)" value="0"></td>
+        <td style="padding: 0.5rem;"><input type="number" class="form-control bg-dark-glass text-white wht-input" readonly tabindex="-1" title="الخصم والإضافة المختار" value="0"></td>
         <td style="padding: 0.5rem; font-weight: bold; color: #fbbf24; text-align: center;" class="line-total-cell">0.00 ج.م</td>
         <td style="padding: 0.5rem; text-align: center;">
             <div style="display:none;">{{ formset.empty_form.DELETE }}</div>
@@ -275,13 +273,19 @@ document.addEventListener('DOMContentLoaded', function () {
         
         // Taxes & Discount
         const taxInput = row.querySelector('.tax-input');
-        // the product's VAT, like the office invoice (another rate needs the price permission — checked on save)
-        // the tax engine: the product's added taxes for a taxable customer, else none (the server writes them)
-        const taxableCustomer = !!TAXABLE_CUSTOMERS[(document.querySelector('select[name="partner"]') || {}).value];
-        if (taxInput) { taxInput.value = taxableCustomer ? Number(prod.tax_rate || 0).toFixed(2) : '0.00'; taxInput.readOnly = true; }
+        // a preview of the tax engine: the product's added taxes for a «خاضع» customer, else none; «الخصم والإضافة»
+        // = the one chosen (or the customer's default) — the server writes the real ones
+        const customerId = (document.querySelector('select[name="partner"]') || {}).value;
+        const taxed = !!TAXABLE_CUSTOMERS[customerId] && Number(prod.tax_rate || 0) > 0;
+        if (taxInput) taxInput.value = taxed ? Number(prod.tax_rate).toFixed(2) : '0.00';
 
         const whtInput = row.querySelector('.wht-input');
-        if (whtInput) whtInput.value = Number(prod.wht_rate !== undefined && prod.wht_rate !== null ? prod.wht_rate : 0).toFixed(2);
+        if (whtInput) {
+            const choice = document.getElementById('deductTaxChoice');
+            const opt = choice ? choice.selectedOptions[0] : null;
+            const rate = !opt || opt.value === '' ? TAXABLE_CUSTOMERS[customerId] : (opt.value === 'none' ? 0 : opt.dataset.rate);
+            whtInput.value = taxed ? Number(rate || 0).toFixed(2) : '0.00';
+        }
 
         const discInput = row.querySelector('.disc-input');
         if (discInput && !discInput.value) discInput.value = '0.00';

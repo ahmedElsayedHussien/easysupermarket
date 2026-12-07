@@ -148,7 +148,7 @@
                 <td>{{ line.unit_name }}</td>
                 <td>{{ line.unit_price|floatformat:2 }}</td>
                 <td>{{ line.discount_amount|floatformat:2 }}</td>
-                <td>{{ line.tax_rate }}%</td>
+                <td>{{ line.add_rate|floatformat:'-2' }}%</td>
                 <td style="font-weight: bold;">{{ line.total_amount|floatformat:2 }} ج.م</td>
             </tr>
             {% endfor %}
@@ -166,16 +166,12 @@
             <td>- {{ quotation.discount_amount|floatformat:2 }} ج.م</td>
         </tr>
         {% endif %}
+        {% for t in quotation.tax_rows %}
         <tr>
-            <td>ضريبة القيمة المضافة (VAT):</td>
-            <td>+ {{ quotation.tax_amount|floatformat:2 }} ج.م</td>
+            <td>{{ t.name }} ({{ t.rate|floatformat:'-2' }}%):</td>
+            <td>{% if t.kind == 'ADD' %}+{% else %}-{% endif %} {{ t.amount|floatformat:2 }} ج.م</td>
         </tr>
-        {% if quotation.wht_amount > 0 %}
-        <tr>
-            <td>ضريبة الخصم والإضافة (WHT):</td>
-            <td>- {{ quotation.wht_amount|floatformat:2 }} ج.م</td>
-        </tr>
-        {% endif %}
+        {% endfor %}
         <tr class="grand-total">
             <td>الإجمالي النهائي:</td>
             <td>{{ quotation.total_amount|floatformat:2 }} ج.م</td>

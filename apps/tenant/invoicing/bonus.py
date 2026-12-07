@@ -44,7 +44,7 @@ def make_bonus_line(invoice, promotion, qty):
     product = promotion.free_product
     return InvoiceLine.objects.create(
         invoice=invoice, product=product, quantity=Decimal(str(qty)), unit_price=bonus_price(invoice, product),
-        discount_pct=Decimal('100'), tax_rate=product.tax_rate or ZERO, is_bonus=True, promotion=promotion,
+        discount_pct=Decimal('100'), is_bonus=True, promotion=promotion,
         bonus_buy_qty=promotion.buy_qty, bonus_free_qty=promotion.free_qty)
 
 
@@ -145,7 +145,7 @@ def add_required_bonus_returns(return_invoice, customer_has_bonus=True):
         src = pos['line']
         added.append(InvoiceLine.objects.create(
             invoice=return_invoice, original_line=src, product=src.product, quantity=pos['need'],
-            unit_price=src.unit_price, discount_pct=Decimal('100'), tax_rate=src.tax_rate, wht_rate=src.wht_rate,
+            unit_price=src.unit_price, discount_pct=Decimal('100'),
             is_bonus=True, promotion=src.promotion, bonus_buy_qty=src.bonus_buy_qty, bonus_free_qty=src.bonus_free_qty,
             bonus_max=src.bonus_max, return_condition=(lines[0].return_condition if lines else InvoiceLine.SOUND)))
         InvoiceLine.objects.filter(pk=src.pk).update(returned_quantity=src.returned_quantity + pos['need'])
