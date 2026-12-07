@@ -387,6 +387,17 @@ class UnitOfMeasure(models.Model):
         verbose_name = _('وحدة قياس')
         verbose_name_plural = _('وحدات القياس')
 
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        from apps.tenant.einvoicing.units import UNKNOWN_UNIT, unit_codes
+        self.eta_code = (self.eta_code or '').strip().upper()
+        if self.eta_code and self.eta_code not in unit_codes():
+            raise ValidationError({'eta_code': f'{UNKNOWN_UNIT} ({self.eta_code}).'})
+
+    def save(self, *args, **kwargs):
+        self.clean()                                     # every path: a code is one of the ETA file's
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return self.name
 

@@ -133,6 +133,12 @@
                     <small class="text-muted d-block">{{ form.receiver_id_threshold.help_text }}</small>
                     {% for err in form.receiver_id_threshold.errors %}<small class="text-danger d-block">{{ err }}</small>{% endfor %}
                 </div>
+                <div class="col-md-6 mb-3">
+                    <label class="form-label text-light" for="{{ form.max_submission_days.id_for_label }}">{{ form.max_submission_days.label }}</label>
+                    <input type="number" min="1" step="1" name="max_submission_days" id="{{ form.max_submission_days.id_for_label }}" class="form-control" value="{{ form.max_submission_days.value|default_if_none:'' }}" dir="ltr">
+                    <small class="text-muted d-block">{{ form.max_submission_days.help_text }}</small>
+                    {% for err in form.max_submission_days.errors %}<small class="text-danger d-block">{{ err }}</small>{% endfor %}
+                </div>
             </div>
         </div>
 

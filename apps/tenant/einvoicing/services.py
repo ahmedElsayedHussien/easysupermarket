@@ -23,20 +23,21 @@ from django.utils import timezone
 from apps.tenant.invoicing.models import Invoice
 
 from .models import EInvoiceLog, TaxIntegrationSettings
+from .units import unit_codes
 
 ZERO = Decimal('0')
 Q5 = Decimal('0.00001')
 
-# Product.unit / UoM names -> ETA unit types (UN/ECE Rec. 20 codes used by the ETA code list)
+# Product.unit / UoM names -> ETA unit types: every code from the official list (einvoicing.units.unit_codes)
 UNIT_TYPES = {
-    'PIECE': 'EA', 'KG': 'KGM', 'LITER': 'LTR', 'BOX': 'BX', 'DOZEN': 'DZN',
-    'GRAM': 'GRM', 'METER': 'MTR', 'PACK': 'PK',
+    'PIECE': 'EA', 'KG': 'KGM', 'LITER': 'LTR', 'BOX': 'BOX', 'DOZEN': 'DZN',
+    'GRAM': 'GRM', 'METER': 'M', 'PACK': 'PK',
 }
 UNIT_NAME_TYPES = {
     'قطعة': 'EA', 'قطعه': 'EA', 'حبة': 'EA', 'حبه': 'EA',
     'كيلو': 'KGM', 'كجم': 'KGM', 'كيلوجرام': 'KGM', 'كيلو جرام': 'KGM',
-    'لتر': 'LTR', 'كرتونة': 'BX', 'كرتونه': 'BX', 'كرتون': 'BX',
-    'دستة': 'DZN', 'دسته': 'DZN', 'جرام': 'GRM', 'جم': 'GRM', 'متر': 'MTR',
+    'لتر': 'LTR', 'كرتونة': 'CT', 'كرتونه': 'CT', 'كرتون': 'CT',
+    'دستة': 'DZN', 'دسته': 'DZN', 'جرام': 'GRM', 'جم': 'GRM', 'متر': 'M',
     'عبوة': 'PK', 'عبوه': 'PK', 'باكت': 'PK',
 }
 
@@ -130,6 +131,27 @@ def unit_type(line):
         if name in UNIT_NAME_TYPES:
             return UNIT_NAME_TYPES[name]
     return UNIT_TYPES.get(getattr(line.product, 'unit', '') or 'PIECE', 'EA')
+
+
+def unit_label(line):
+    if line.uom_id and getattr(line.uom, 'uom', None):
+        return line.uom.uom.name
+    return getattr(line.product, 'get_unit_display', lambda: '')() or getattr(line.product, 'unit', '') or 'PIECE'
+
+
+def late_submission(date_time_issued, settings_obj):
+    """The document is older than the submission period of the settings (the ETA may refuse it): a warning only."""
+    days = getattr(settings_obj, 'max_submission_days', None)
+    if not days:
+        return False
+    try:
+        issued = datetime.datetime.strptime(date_time_issued, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=datetime.timezone.utc)
+    except (TypeError, ValueError):
+        return False
+    return timezone.now() - issued > datetime.timedelta(days=days)
+
+
+LATE_MESSAGE = 'الفاتورة متأخرة عن مدة الإرسال — المنظومة ممكن ترفضها'
 
 
 def item_code(product):
@@ -307,6 +329,9 @@ def build_invoice_json(invoice_id):
         # the taxes: the line's own tax lines (the tax engine's, at their saved rates) — the same as its journal;
         # the ETA re-computes each from netTotal at 5 decimals, so that is what is sent
         taxable, add_total, ded_total = line_taxable_items(line, net_total, settings_obj)
+        unit = unit_type(line)
+        if unit not in unit_codes():
+            errors.append(f'وحدة «{unit_label(line)}» مالهاش كود ضرايب صحيح — حدده في شاشة الوحدات.')
         total = q5(net_total + add_total - ded_total)
         for item in taxable:
             by_eta[item['taxType']] = by_eta.get(item['taxType'], ZERO) + Decimal(str(item['amount']))
@@ -314,7 +339,7 @@ def build_invoice_json(invoice_id):
             'description': product.name[:500],
             'itemType': code[0],
             'itemCode': code[1],
-            'unitType': unit_type(line),
+            'unitType': unit,
             'quantity': num(qty),
             'internalCode': str(product.sku or product.barcode or product.id),
             'salesTotal': num(sales_total),

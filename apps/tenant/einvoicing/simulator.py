@@ -15,6 +15,8 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from django.utils import timezone
 
+from .units import unit_codes
+
 SDK = 'https://sdk.invoicing.eta.gov.eg'
 RULES = f'{SDK}/document-validation-rules/'               # the validators and the calculation equations
 INVOICE_V1 = f'{SDK}/documents/invoice-v1-0/'              # the document structure (fields, types, mandatory)
@@ -34,15 +36,7 @@ CODE = 'Code Validator'
 SIMPLE = 'Simple Fields Validator'
 STEPS = (STRUCTURE, CORE, SIGNATURE, NATIONAL_ID, TAXPAYER, REFERENCE, CODE, SIMPLE)
 
-# unit types (UN/ECE Recommendation 20 codes of the ETA list) a shop's lines use
-UNIT_CODES = frozenset((
-    'EA', 'C62', 'H87', 'PCE', 'NMP', 'PR', 'SET', 'DZN', 'GRO', 'KGM', 'GRM', 'MGM', 'TNE', 'LTR', 'MLT', 'MTQ',
-    'MTR', 'CMT', 'MMT', 'KTM', 'MTK', 'CMK', 'BX', 'PK', 'CT', 'CS', 'BG', 'BO', 'CA', 'CR', 'TU', 'RO', 'PA', 'BAG',
-    'BOX', 'CAN', 'CTN', 'PAL', 'ROL', 'SH', 'ST', 'HUR', 'DAY', 'MON', 'ANN', 'MIN', 'KWH', 'KWT', 'FOT', 'INH',
-    'YRD', 'LB', 'ONZ', 'GLL', 'BBL', 'JR', 'TN', 'TB', 'AJ', 'BL', 'BE', 'PF', 'PG', 'PL', 'RL', 'SA', 'SW', 'TS',
-))
 CURRENCY = 'EGP'
-ISSUE_AGE_DAYS = 7                                         # submission window after dateTimeIssued
 Q5 = Decimal('0.00001')
 # a credit note references an original the ETA holds as Valid
 PARENT_STATES = ('VALID', 'CANCEL_DECLINED', 'REJECT_REQUESTED')
@@ -167,11 +161,8 @@ def check_core(doc):
     except ValueError:
         errors.append(_err('تاريخ الإصدار لازم بالشكل yyyy-MM-ddTHH:mm:ssZ (UTC).', 'dateTimeIssued', INVOICE_V1))
     else:
-        now = timezone.now()
-        if issued > now + datetime.timedelta(minutes=5):
+        if issued > timezone.now() + datetime.timedelta(minutes=5):
             errors.append(_err('تاريخ الإصدار في المستقبل.', 'dateTimeIssued'))
-        elif issued < now - datetime.timedelta(days=ISSUE_AGE_DAYS):
-            errors.append(_err(f'تاريخ الإصدار أقدم من {ISSUE_AGE_DAYS} أيام.', 'dateTimeIssued'))
     for i, line in enumerate(doc['invoiceLines']):
         if line['quantity'] <= 0:
             errors.append(_err('الكمية لازم أكبر من صفر.', f'invoiceLines[{i}].quantity', INVOICE_V1))
@@ -315,7 +306,7 @@ def check_codes(doc):
                 errors.append(_err(f'كود EGS «{line["itemCode"]}» مش متسجل عندنا.', f'{path}.itemCode', CODES_EGS))
             elif not approved:
                 errors.append(_err(f'كود EGS «{line["itemCode"]}» لسه مش معتمد.', f'{path}.itemCode', CODES_EGS))
-        if line['unitType'] not in UNIT_CODES:
+        if line['unitType'] not in unit_codes():
             errors.append(_err(f'الوحدة «{line["unitType"]}» مش من قايمة الوحدات.', f'{path}.unitType', CODES_UNITS))
         if line['unitValue'].get('currencySold') != CURRENCY:
             errors.append(_err(f'العملة «{line["unitValue"].get("currencySold")}» — المستندات بالجنيه {CURRENCY}.',
@@ -397,6 +388,20 @@ def check_calculations(doc):
 
 
 # ------------------------------------------------------------------------------------------------- submission
+LATE = 'الفاتورة متأخرة عن مدة الإرسال — المنظومة ممكن ترفضها'
+
+
+def _late(document, settings_obj):
+    """A warning, never a refusal: the document is older than the submission period of the settings."""
+    days = getattr(settings_obj, 'max_submission_days', None)
+    try:
+        issued = datetime.datetime.strptime(document.get('dateTimeIssued') or '', '%Y-%m-%dT%H:%M:%SZ').replace(
+            tzinfo=datetime.timezone.utc)
+    except ValueError:
+        return ''
+    return LATE if days and timezone.now() - issued > datetime.timedelta(days=days) else ''
+
+
 def _sim_id():
     return 'SIM-' + uuid_lib.uuid4().hex[:22].upper()
 
@@ -438,11 +443,13 @@ def simulate_submission(document, log=None, settings_obj=None):
             {'internalId': internal, 'error': {'code': 'BadStructure', 'target': STRUCTURE, 'details': structure}}]},
                 'details': None}
     uuid, long_id = _sim_id(), _sim_id()
+    settings_obj = settings_obj if settings_obj is not None else _settings()
     results = review(document, log, settings_obj)
+    warnings = [late_message] if (late_message := _late(document, settings_obj)) else []
     return {'response': {'submissionUUID': submission, 'rejectedDocuments': [],
                          'acceptedDocuments': [{'uuid': uuid, 'longId': long_id, 'internalId': internal}]},
             'details': {'uuid': uuid, 'longId': long_id, 'submissionUUID': submission, 'internalId': internal,
-                        'status': results['status'], 'validationResults': results}}
+                        'status': results['status'], 'validationResults': results, 'warnings': warnings}}
 
 
 def submit(log, settings_obj=None):
@@ -462,7 +469,8 @@ def submit(log, settings_obj=None):
         log.long_id = details['longId']
         log.status = eta_state(details, 'SUBMITTED')
         log.eta_response = {'status': log.status, 'errors': validation_errors(details['validationResults']),
-                            'details': details['validationResults'], 'submission': response, 'simulated': True}
+                            'details': details['validationResults'], 'submission': response, 'simulated': True,
+                            'warnings': details['warnings']}
     log.save()
     return log.status
 

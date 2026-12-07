@@ -166,7 +166,7 @@ class SimulationTests(ETATestBase):
         data = {'mode': 'PREPROD', 'enable_einvoicing': 'on', 'client_id': 'cid', 'client_secret': '',
                 'taxpayer_activity_code': '4711', 'company_id': '123456789', 'branch_code': '0',
                 'governate': 'القاهرة', 'region_city': 'المعادي', 'street': 'شارع 9', 'building_number': '12',
-                'wht_subtype': 'W010', 'receiver_id_threshold': '50000'}
+                'wht_subtype': 'W010', 'receiver_id_threshold': '50000', 'max_submission_days': '1'}
         r = self.client.post(reverse('einvoicing:tax_settings'), data, follow=True)
         self.assertContains(r, 'فيه 2 مستند')                    # asked first, with the count
         self.assertTrue(TaxIntegrationSettings.objects.get(id=1).is_simulation)
@@ -186,7 +186,7 @@ class SimulationTests(ETATestBase):
         data = {'mode': 'SIMULATION', 'enable_einvoicing': 'on', 'client_id': '', 'client_secret': '',
                 'taxpayer_activity_code': '4711', 'company_id': '123456789', 'branch_code': '0',
                 'governate': 'القاهرة', 'region_city': 'المعادي', 'street': 'شارع 9', 'building_number': '12',
-                'wht_subtype': 'W010', 'receiver_id_threshold': '50000'}
+                'wht_subtype': 'W010', 'receiver_id_threshold': '50000', 'max_submission_days': '1'}
         r = self.client.post(reverse('einvoicing:tax_settings'), data, follow=True)
         self.assertContains(r, 'تم حفظ')
         r = self.client.post(reverse('einvoicing:tax_settings'), dict(data, mode='PREPROD'), follow=True)

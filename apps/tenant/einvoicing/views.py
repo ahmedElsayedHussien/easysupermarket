@@ -28,7 +28,7 @@ class TaxIntegrationSettingsForm(forms.ModelForm):
                   'company_id',
                   'branch_code', 'governate', 'region_city', 'street', 'building_number',
                   'postal_code', 'floor', 'room', 'landmark',
-                  'wht_subtype', 'receiver_id_threshold', 'on_behalf_of']
+                  'wht_subtype', 'receiver_id_threshold', 'max_submission_days', 'on_behalf_of']
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -165,6 +165,9 @@ def approve_invoice_for_eta(request, log_id):
                 messages.error(request, f'الفاتورة {log.invoice.invoice_number} لن تقبلها الضرائب بحالتها — '
                                         + ' • '.join(e.errors))
                 return redirect('einvoicing:invoice_approval_list')
+            from .services import LATE_MESSAGE, late_submission
+            if late_submission(document.get('dateTimeIssued'), TaxIntegrationSettings.objects.first()):
+                messages.warning(request, f'{log.invoice.invoice_number}: {LATE_MESSAGE}.')
             if _simulation():
                 from .simulator import approve
                 approve(log, document)                       # no Local Signer: SIGNED with the unsigned document
@@ -219,6 +222,8 @@ def confirm_eta_submission(request, log_id):
             if log.simulated:
                 from .simulator import submit
                 submit(log)
+                for w in (log.eta_response or {}).get('warnings') or ():
+                    messages.warning(request, f'{log.invoice.invoice_number}: {w}.')
                 messages.success(request, f'محاكاة: الفاتورة {log.invoice.invoice_number} — {log.get_status_display()}.')
                 return redirect('einvoicing:invoice_history')
             _submit_signed(request, log)

@@ -17,6 +17,17 @@ class UnitOfMeasureForm(BaseGlassForm):
         model = UnitOfMeasure
         fields = ['name', 'eta_code']
 
+    def __init__(self, *args, **kwargs):
+        from apps.tenant.einvoicing.units import unit_choices
+        super().__init__(*args, **kwargs)
+        # the ETA unit types file, as a list (a code typed by hand is checked against it too)
+        field = self.fields['eta_code']
+        from apps.tenant.einvoicing.units import UNKNOWN_UNIT
+        self.fields['eta_code'] = forms.ChoiceField(choices=unit_choices(), required=False, label=field.label,
+                                                    help_text='من قايمة وحدات منظومة الضرايب. فاضي = يتعرف من الاسم.',
+                                                    error_messages={'invalid_choice': UNKNOWN_UNIT + '.'})
+        self.fields['eta_code'].widget.attrs['class'] = 'form-select bg-dark-glass text-white'
+
 from .models import Product, ProductUoM
 from django.forms import inlineformset_factory
 

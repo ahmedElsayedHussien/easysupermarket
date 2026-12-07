@@ -49,6 +49,10 @@ class TaxIntegrationSettings(models.Model):
     receiver_id_threshold = models.DecimalField(
         max_digits=18, decimal_places=2, default=Decimal('50000'), verbose_name="حد إلزام الرقم القومي للعميل الفرد",
         help_text="فاتورة لعميل فرد بقيمة تساوي أو تزيد عن هذا المبلغ لا تُرسل إلا ومعها الرقم القومي للعميل.")
+    # a document sent later than this after its issue may be refused by the ETA: a warning, never a refusal here
+    max_submission_days = models.PositiveSmallIntegerField(
+        default=1, verbose_name='أقصى مدة للإرسال بعد الإصدار (أيام)',
+        help_text='فاتورة أقدم من كده بيظهر عليها تحذير وقت الاعتماد والرفع — المنظومة ممكن ترفضها.')
     # Shared secret used by the Local Signer: "Authorization: Bearer <api_token>".
     api_token = EncryptedCharField(max_length=300, blank=True, default='', editable=False,
                                  verbose_name="مفتاح ربط برنامج التوقيع (API Token)")
