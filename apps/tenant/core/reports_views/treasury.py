@@ -107,8 +107,8 @@ class TreasuryStatementReportView(CustomPermissionRequiredMixin, TemplateView):
             if selected_obj:
                 account = selected_obj.account
                 if account:
-                    starting_balance = getattr(selected_obj, 'opening_balance', Decimal('0')) or Decimal('0')
-                    
+                    # the posted entries before «from» only: the opening balance is booked by an entry
+                    # (book_opening_balance) — adding the field on top counted it twice
                     prev_items = JournalItem.objects.filter(
                         account=account,
                         entry__status=JournalEntry.POSTED,
@@ -121,7 +121,7 @@ class TreasuryStatementReportView(CustomPermissionRequiredMixin, TemplateView):
                     prev_debit = prev_items['total_debit'] or Decimal('0')
                     prev_credit = prev_items['total_credit'] or Decimal('0')
                     
-                    starting_balance += (prev_debit - prev_credit)
+                    starting_balance = prev_debit - prev_credit
                     
                     period_items = JournalItem.objects.filter(
                         account=account,

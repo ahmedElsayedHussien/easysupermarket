@@ -7,6 +7,22 @@ from django.views.generic import TemplateView
 from ._common import CsvExportMixin, _date_param
 
 
+def asset_ledger_check():
+    """«مطابقة سجل الأصول» (no filter): the cost of the assets still held against their asset accounts, their
+    accumulated depreciation against the accumulated-depreciation accounts — asset_services.register_vs_ledger,
+    per account, and the totals."""
+    from decimal import Decimal
+    from apps.tenant.accounting.asset_services import register_vs_ledger
+    rows = register_vs_ledger()
+
+    def total(kind, field):
+        return sum((r[field] for r in rows if r['kind'] == kind), Decimal('0'))
+    cost, dep = 'تكلفة الأصول', 'مجمع الإهلاك'
+    return {'rows': rows, 'cost': total(cost, 'register'), 'cost_ledger': total(cost, 'ledger'),
+            'cost_gap': total(cost, 'diff'), 'depreciation': total(dep, 'register'),
+            'depreciation_ledger': total(dep, 'ledger'), 'depreciation_gap': total(dep, 'diff')}
+
+
 class FixedAssetReportView(CsvExportMixin, CustomPermissionRequiredMixin, TemplateView):
     """
     تقرير سجل الأصول الثابتة والإهلاك:
@@ -100,6 +116,10 @@ class FixedAssetReportView(CsvExportMixin, CustomPermissionRequiredMixin, Templa
                 'status': a.status,
                 'status_display': a.get_status_display(),
             })
+
+        from apps.tenant.core.access import is_branch_restricted
+        if not is_branch_restricted(self.request):
+            context['ledger_check'] = asset_ledger_check()     # the whole register, never the filtered rows
 
         context.update({
             'title': 'سجل الأصول الثابتة والإهلاك',

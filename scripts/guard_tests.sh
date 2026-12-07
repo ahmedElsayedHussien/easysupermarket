@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# The guard suite: run before EVERY push, with the tests of the section being changed.
+#   bash scripts/guard_tests.sh [more test labels …]
+# e.g. bash scripts/guard_tests.sh apps.tenant.accounting apps.tenant.core.tests.test_reports_units
+# PostgreSQL only, --keepdb. Exits non-zero when any test fails, so `bash scripts/guard_tests.sh … && git push`.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+GUARDS=(
+  apps.tenant.core.tests.test_tax_engine_guards            # taxes computed / written only by the tax engine
+  apps.tenant.accounting.tests.test_tax_engine             # the engine itself
+  apps.tenant.accounting.tests.test_ledger_rules           # posting through post() only, posted entries fixed
+  apps.tenant.accounting.tests.test_financial_statements   # income statement = year summary, balance sheet balances
+  apps.tenant.inventory.tests.test_inventory_ledger_check  # batches = ledger 1140 (assertInventoryMatchesLedger)
+  apps.tenant.invoicing.tests.test_invoice_integrity       # a posted invoice is fixed, the unit factor is kept
+)
+
+python manage.py test "${GUARDS[@]}" "$@" --settings=config.settings.test_pg --keepdb --noinput

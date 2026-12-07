@@ -91,6 +91,38 @@
     </div>
 </div>
 
+{% if ledger_check %}
+<!-- مطابقة السجل مع حسابات الأصول (من غير فلاتر) -->
+<div class="card p-3 mb-4" style="background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(255,255,255,0.08); border-radius: 12px;">
+    <h6 class="fw-bold mb-3">🔎 مطابقة السجل مع حسابات الأصول (كل الأصول الموجودة، من غير فلاتر)</h6>
+    <table class="table table-sm mb-0" style="color: inherit;">
+        <thead><tr><th></th><th style="text-align: left;">السجل</th><th style="text-align: left;">الحسابات</th><th style="text-align: left;">الفرق</th></tr></thead>
+        <tbody>
+            <tr>
+                <td>التكلفة ↔ حسابات الأصول</td>
+                <td class="en" style="text-align: left;">{{ ledger_check.cost|floatformat:2 }}</td>
+                <td class="en" style="text-align: left;">{{ ledger_check.cost_ledger|floatformat:2 }}</td>
+                <td class="en" style="text-align: left; color: {% if ledger_check.cost_gap %}#ff4d6d{% else %}#22c55e{% endif %};">{{ ledger_check.cost_gap|floatformat:2 }}</td>
+            </tr>
+            <tr>
+                <td>مجمع الإهلاك ↔ حسابات مجمع الإهلاك</td>
+                <td class="en" style="text-align: left;">{{ ledger_check.depreciation|floatformat:2 }}</td>
+                <td class="en" style="text-align: left;">{{ ledger_check.depreciation_ledger|floatformat:2 }}</td>
+                <td class="en" style="text-align: left; color: {% if ledger_check.depreciation_gap %}#ff4d6d{% else %}#22c55e{% endif %};">{{ ledger_check.depreciation_gap|floatformat:2 }}</td>
+            </tr>
+            {% for r in ledger_check.rows %}{% if r.diff %}
+            <tr style="font-size: 0.85rem; color: #94a3b8;">
+                <td style="padding-right: 2rem;">{{ r.kind }}: <span class="en">{{ r.account.code }}</span> {{ r.account.name }}</td>
+                <td class="en" style="text-align: left;">{{ r.register|floatformat:2 }}</td>
+                <td class="en" style="text-align: left;">{{ r.ledger|floatformat:2 }}</td>
+                <td class="en" style="text-align: left;">{{ r.diff|floatformat:2 }}</td>
+            </tr>
+            {% endif %}{% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endif %}
+
 <!-- ستايل مخصص لجدول تقرير الأصول لمنع التكدس -->
 <style>
     .asset-report-table-wrapper {

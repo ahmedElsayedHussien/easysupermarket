@@ -158,6 +158,52 @@
     </div>
 </div>
 
+{% if reconciliation %}
+<div class="card" style="margin-top: 1.5rem;">
+    <div class="card-header"><span class="card-header-title">🔎 مطابقة حسابات الضرايب مع القيود (الشركة كلها، من غير فلتر فرع)</span></div>
+    <div class="table-container">
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>الحساب</th>
+                <th style="text-align: left;">حركة الحساب في الفترة (القيود)</th>
+                <th style="text-align: left;">الرقم من التقرير</th>
+                <th style="text-align: left;">الفرق</th>
+            </tr>
+        </thead>
+        <tbody>
+        {% for row in reconciliation %}
+            <tr style="font-weight: bold;">
+                <td><span class="en">{{ row.account.code }}</span> — {{ row.account.name }}</td>
+                <td class="en" style="text-align: left;">{{ row.moved|floatformat:2 }}</td>
+                <td class="en" style="text-align: left;">{{ row.report|floatformat:2 }}</td>
+                <td class="en" style="text-align: left; color: {% if row.difference %}var(--neon-red){% else %}var(--neon-green){% endif %};">{{ row.difference|floatformat:2 }}</td>
+            </tr>
+            {% if row.difference or row.rounding %}
+            <tr style="font-size: 0.85rem; color: var(--text-muted);">
+                <td style="padding-right: 2rem;">قيود التسوية الضريبية</td><td></td><td></td>
+                <td class="en" style="text-align: left;">{{ row.settlement|floatformat:2 }}</td>
+            </tr>
+            {% if row.rounding %}
+            <tr style="font-size: 0.85rem; color: var(--text-muted);">
+                <td style="padding-right: 3rem;">منها فرق تقريب الفاتورة الإلكترونية للفترة (بيتسوّى في قيد إقفال الضريبة)</td><td></td><td></td>
+                <td class="en" style="text-align: left;">{{ row.rounding|floatformat:5 }}</td>
+            </tr>
+            {% endif %}
+            <tr style="font-size: 0.85rem; color: var(--text-muted);">
+                <td style="padding-right: 2rem;">قيود تانية —
+                    <a href="{% url 'core:report_general_ledger' %}?account_id={{ row.account.id }}&start_date={{ start_date|default:'' }}&end_date={{ end_date|default:'' }}">دفتر الأستاذ</a></td>
+                <td></td><td></td>
+                <td class="en" style="text-align: left;">{{ row.other|floatformat:2 }}</td>
+            </tr>
+            {% endif %}
+        {% endfor %}
+        </tbody>
+    </table>
+    </div>
+</div>
+{% endif %}
+
 <style>
     .card { min-width: 0; max-width: 100%; overflow: hidden; }
     @media print {
