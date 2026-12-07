@@ -3490,8 +3490,14 @@ def tax_types(request):
         t.eta_subtype = (request.POST.get('eta_subtype') or '').strip()[:10]
         t.is_active = bool(request.POST.get('is_active')) if t.pk else True
         t.sequence = int(request.POST.get('sequence') or t.sequence or 0)
+        eta_errors = t.eta_errors()                          # T1 for «تُضاف», T4 for «تُخصم», a sub-type
+        if eta_errors:
+            for e in eta_errors:
+                messages.error(request, e)
+            return redirect('accounting:tax_types')
         t.save()                                             # AuditLog: field by field
         messages.success(request, f'اتحفظت «{t.name}» — النسبة على المستندات الجديدة بس.')
         return redirect('accounting:tax_types')
     return render(request, 'accounting/tax_types.html', {'title': 'أنواع الضرايب', 'types': TaxType.objects.all(),
-                                                          'kinds': TaxType.KIND_CHOICES})
+                                                          'kinds': TaxType.KIND_CHOICES,
+                                                          'eta_types': TaxType.ETA_TYPE_CHOICES})

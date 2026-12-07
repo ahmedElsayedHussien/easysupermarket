@@ -191,7 +191,7 @@ class TwoAddedTaxesTests(Base):
         Account.objects.create(code='1198', name='ضريبة الجدول - مشتريات', account_type=vat_in.account_type,
                                parent=vat_in.parent)
         TaxType.objects.create(name='ضريبة جدول 5%', kind=TaxType.ADD, rate=D('5'), sales_account_code='2138',
-                               purchase_account_code='1198', eta_type='T2', eta_subtype='Tbl01', sequence=5)
+                               purchase_account_code='1198', eta_type='T1', eta_subtype='V001', sequence=5)
         self.eq = Equipment.objects.create(name='خلاطة', code=f'EQ2-{Equipment.objects.count() + 1}',
                                            daily_rate=D('100'))
 

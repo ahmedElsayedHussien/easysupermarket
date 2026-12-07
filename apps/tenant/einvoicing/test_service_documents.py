@@ -2,6 +2,8 @@
 — من غير قيد ولا مخزون، ومش بيتلغوا من شاشة الفواتير."""
 from decimal import Decimal as D
 
+from django.core.exceptions import ValidationError
+
 from apps.tenant.core.models import SystemSetting
 from apps.tenant.einvoicing.models import EInvoiceLog, TaxIntegrationSettings
 from apps.tenant.einvoicing.service_documents import service_product
@@ -94,13 +96,15 @@ class MaintenanceDocumentTests(ServiceDocumentBase):
         self.assertIsNone(MaintenanceTicket.objects.get(pk=t.pk).service_invoice_id)
         self.assertEqual(stock_gap(), self.gap)
 
-    def test_a_sent_document_asks_the_eta_to_cancel(self):
+    def test_a_sent_document_blocks_the_revert(self):
         t = self.ticket()
         t.deliver(self.w.admin, treasury=self.w.treasury)
         inv = MaintenanceTicket.objects.get(pk=t.pk).service_invoice
         EInvoiceLog.objects.filter(invoice=inv).update(status='VALID', uuid='U-1')
-        MaintenanceTicket.objects.get(pk=t.pk).revert_delivery(self.w.admin, 'غلط')
-        self.assertEqual(EInvoiceLog.objects.get(invoice=inv).status, 'CANCEL_PENDING')
+        with self.assertRaisesMessage(ValidationError, EInvoiceLog.HELD_MESSAGE):
+            MaintenanceTicket.objects.get(pk=t.pk).revert_delivery(self.w.admin, 'غلط')
+        self.assertEqual(EInvoiceLog.objects.get(invoice=inv).status, 'VALID')
+        self.assertEqual(Invoice.objects.get(pk=inv.pk).status, Invoice.POSTED)
 
     def test_the_invoices_screens_never_cancel_or_repay_it(self):
         from apps.tenant.services.invoice_service import cancel_invoice, update_invoice_payment_method

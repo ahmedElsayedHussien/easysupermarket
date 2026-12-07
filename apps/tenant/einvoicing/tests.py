@@ -175,15 +175,34 @@ class LifecycleTests(ETATestBase):
             build_invoice_json(ret.id)
         self.assertIn('الفاتورة الأصلية', ' '.join(cm.exception.errors))
 
-    def test_cancel_drops_unsent_and_flags_sent(self):
+    def test_cancel_drops_unsent_and_refuses_sent(self):
         from apps.tenant.services.invoice_service import cancel_invoice
         a = make_invoice(self.w, lines=[(self.w.product, 1, 10, 14)])
-        b = make_invoice(self.w, lines=[(self.w.product, 1, 10, 14)])
-        EInvoiceLog.objects.filter(invoice=b).update(status='VALID', uuid='U-B')
         cancel_invoice(a.id, user=self.w.admin)
-        cancel_invoice(b.id, user=self.w.admin)
         self.assertFalse(EInvoiceLog.objects.filter(invoice=a).exists())
-        self.assertEqual(EInvoiceLog.objects.get(invoice=b).status, 'CANCEL_PENDING')
+        for status in EInvoiceLog.HELD_BY_ETA:
+            b = make_invoice(self.w, lines=[(self.w.product, 1, 10, 14)])
+            EInvoiceLog.objects.filter(invoice=b).update(status=status, uuid='U-' + status)
+            with self.assertRaisesMessage(ValueError, EInvoiceLog.HELD_MESSAGE):
+                cancel_invoice(b.id, user=self.w.admin)
+            self.assertEqual(Invoice.objects.get(pk=b.pk).status, Invoice.POSTED)
+            self.assertEqual(EInvoiceLog.objects.get(invoice=b).status, status)
+
+    def test_cancel_allowed_once_cancelled_at_the_eta(self):
+        from apps.tenant.services.invoice_service import cancel_invoice
+        b = make_invoice(self.w, lines=[(self.w.product, 1, 10, 14)])
+        EInvoiceLog.objects.filter(invoice=b).update(status='CANCELLED', uuid='U-C')
+        cancel_invoice(b.id, user=self.w.admin)
+        self.assertEqual(Invoice.objects.get(pk=b.pk).status, Invoice.CANCELLED)
+        self.assertEqual(EInvoiceLog.objects.get(invoice=b).status, 'CANCELLED')
+
+    def test_log_guard_refuses_a_cancelled_invoice_held_by_the_eta(self):
+        b = make_invoice(self.w, lines=[(self.w.product, 1, 10, 14)])
+        EInvoiceLog.objects.filter(invoice=b).update(status='VALID', uuid='U-G')
+        Invoice.objects.filter(pk=b.pk).update(status=Invoice.CANCELLED)
+        from apps.tenant.einvoicing.signals import create_einvoice_log
+        with self.assertRaises(RuntimeError):
+            create_einvoice_log(Invoice, Invoice.objects.get(pk=b.pk))
 
     def test_approve_refuses_incomplete_document(self):
         self.w.product.egs_code = ''
@@ -253,6 +272,29 @@ class SubmissionResponseTests(ETATestBase):
             self.client.post(reverse('einvoicing:confirm_eta_submission', args=[log.id]))
         log.refresh_from_db()
         self.assertEqual(log.status, 'INVALID')
+        self.assertEqual(log.eta_response['errors'], ['bad'])
+
+    def test_second_click_is_told_it_was_sent(self):
+        log = self._signed_log()
+        resp = mock.Mock(status_code=202, json=lambda: {
+            'submissionUUID': 'S2', 'acceptedDocuments': [{'uuid': 'U2', 'longId': 'L2'}], 'rejectedDocuments': []})
+        with mock.patch('apps.tenant.einvoicing.views.submit_to_eta', return_value=resp) as sub, \
+                mock.patch('apps.tenant.einvoicing.services.refresh_status', side_effect=Exception('offline')):
+            self.client.post(reverse('einvoicing:confirm_eta_submission', args=[log.id]))
+            r = self.client.post(reverse('einvoicing:confirm_eta_submission', args=[log.id]), follow=True)
+        self.assertEqual(sub.call_count, 1)
+        self.assertContains(r, 'اتبعتت بالفعل')
+
+    def test_connection_error_marks_error_with_flag(self):
+        import requests
+        for exc in (requests.ConnectionError('down'), requests.Timeout('slow')):
+            log = self._signed_log()
+            with mock.patch('apps.tenant.einvoicing.views.submit_to_eta', side_effect=exc):
+                self.client.post(reverse('einvoicing:confirm_eta_submission', args=[log.id]))
+            log.refresh_from_db()
+            self.assertEqual(log.status, 'ERROR')
+            self.assertTrue(log.eta_response['connection_error'])
+
 
     def test_duplicate_submission_keeps_document_signed(self):
         log = self._signed_log()
@@ -262,6 +304,65 @@ class SubmissionResponseTests(ETATestBase):
         log.refresh_from_db()
         self.assertEqual(log.status, 'SIGNED')
         self.assertContains(r, 'مكرر')
+
+class ResendTests(ETATestBase):
+    def _log(self, status, **extra):
+        inv = make_invoice(self.w, lines=[(self.w.product, 1, 10, 14)])
+        EInvoiceLog.objects.filter(invoice=inv).update(status=status, **extra)
+        login(self.client, self.w.admin)
+        return EInvoiceLog.objects.get(invoice=inv)
+
+    def _resend(self, log):
+        return self.client.post(reverse('einvoicing:resend_invoice', args=[log.id]), follow=True)
+
+    def test_only_error_or_invalid_can_be_resent(self):
+        for status in ('WAITING_APPROVAL', 'SIGNED', 'SUBMITTED', 'VALID', 'CANCELLED', 'CANCEL_REQUESTED'):
+            log = self._log(status, uuid='U-' + status)
+            r = self._resend(log)
+            log.refresh_from_db()
+            self.assertEqual(log.status, status)
+            self.assertEqual(log.uuid, 'U-' + status)
+            self.assertContains(r, 'الإعادة بس')
+
+    def test_resend_clears_what_the_eta_gave(self):
+        log = self._log('INVALID', uuid='U-X', submission_id='S-X', signed_payload={'d': 1},
+                        eta_response={'errors': ['x']})
+        self._resend(log)
+        log.refresh_from_db()
+        self.assertEqual(log.status, 'WAITING_APPROVAL')
+        self.assertIsNone(log.uuid)
+        self.assertIsNone(log.submission_id)
+        self.assertIsNone(log.signed_payload)
+        self.assertIsNone(log.eta_response)
+
+    def test_after_connection_error_found_at_the_eta_is_not_resent(self):
+        log = self._log('ERROR', signed_payload={'d': 1}, eta_response={'connection_error': True})
+        doc = {'internalId': log.invoice.invoice_number, 'uuid': 'U-FOUND', 'longId': 'L-F',
+               'submissionUUID': 'S-F', 'status': 'Valid'}
+        with mock.patch('apps.tenant.einvoicing.services.search_sent_documents', return_value=iter([doc])) as srch:
+            self._resend(log)
+        df, dt = srch.call_args[0][:2]
+        self.assertEqual((dt - df).days, 1)
+        log.refresh_from_db()
+        self.assertEqual(log.uuid, 'U-FOUND')
+        self.assertEqual(log.submission_id, 'S-F')
+        self.assertEqual(log.status, 'VALID')
+
+    def test_after_connection_error_not_found_is_resent(self):
+        log = self._log('ERROR', signed_payload={'d': 1}, eta_response={'connection_error': True})
+        other = {'internalId': 'OTHER-1', 'uuid': 'U-O', 'status': 'Valid'}
+        with mock.patch('apps.tenant.einvoicing.services.search_sent_documents', return_value=iter([other])):
+            self._resend(log)
+        log.refresh_from_db()
+        self.assertEqual(log.status, 'WAITING_APPROVAL')
+        self.assertIsNone(log.uuid)
+
+    def test_lookup_failure_changes_nothing(self):
+        log = self._log('ERROR', signed_payload={'d': 1}, eta_response={'connection_error': True})
+        with mock.patch('apps.tenant.einvoicing.services.search_sent_documents', side_effect=Exception('down')):
+            self._resend(log)
+        log.refresh_from_db()
+        self.assertEqual(log.status, 'ERROR')
 
 
 class CancelDocumentTests(ETATestBase):

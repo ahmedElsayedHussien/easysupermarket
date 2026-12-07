@@ -707,6 +707,9 @@ def _cancel_invoice_core(invoice_id: int, user=None):
 
     if invoice.status == Invoice.CANCELLED:
         raise ValueError(f'الفاتورة رقم "{invoice.invoice_number}" ملغاة بالفعل.')
+    from apps.tenant.einvoicing.models import EInvoiceLog
+    if EInvoiceLog.held_by_eta(invoice):
+        raise ValueError(EInvoiceLog.HELD_MESSAGE)
     if invoice.invoice_type in Invoice.SERVICE_TYPES:
         raise ValueError('الفاتورة دي مستند ضريبي لتذكرة صيانة أو عقد إيجار — بتتلغي من التذكرة («إلغاء التسليم») أو من العقد، مش من هنا.')
     _ensure_shift_open(invoice, 'إلغاء')

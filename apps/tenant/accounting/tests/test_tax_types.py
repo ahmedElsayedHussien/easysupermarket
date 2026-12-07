@@ -53,7 +53,7 @@ class ProductTaxTests(TestCase):
         p = make_product(self.w.category, 'خاضع', is_taxable=True)
         self.assertEqual((p.add_rate, product_vat_subtype(p)), (D('14'), 'V009'))
         TaxType.objects.create(name='جدول 5%', kind=TaxType.ADD, rate=D('5'), sales_account_code='2130',
-                               purchase_account_code='1190', eta_type='T2', eta_subtype='Tbl01', sequence=5)
+                               purchase_account_code='1190', eta_type='T1', eta_subtype='V001', sequence=5)
         self.assertEqual(p.add_rate, D('19'))                          # every active «تُضاف» on the same base
 
     def test_a_product_not_taxable_is_zero_and_v003(self):
@@ -117,6 +117,22 @@ class TaxTypesScreenTests(TestCase):
         r = self.client.get(reverse('invoicing:purchase_invoice'))
         self.assertNotIn(t, list(r.context['deduct_taxes']))
         self.assertEqual(old.lines.get().deduct_rate, D('2'))                    # the old invoice as it was
+
+    def test_an_added_tax_must_be_t1_a_deducted_t4_with_a_sub_type(self):
+        from django.core.exceptions import ValidationError
+        self.save(name='جدول 5%', kind=TaxType.ADD, rate='5', sales_account_code='2130', purchase_account_code='1190',
+                  eta_type='T2', eta_subtype='Tbl01')
+        self.assertFalse(TaxType.objects.filter(name='جدول 5%').exists())          # refused on the screen
+        self.save(name='خصم بلا كود', eta_subtype='')
+        self.assertFalse(TaxType.objects.filter(name='خصم بلا كود').exists())      # the sub-type is required
+        self.save(name='خصم T1', eta_type='T1')
+        self.assertFalse(TaxType.objects.filter(name='خصم T1').exists())           # a deducted tax is T4
+        with self.assertRaises(ValidationError):                                    # and on the model itself
+            TaxType.objects.create(name='جدول', kind=TaxType.ADD, rate=D('5'), sales_account_code='2130',
+                                   purchase_account_code='1190', eta_type='T2', eta_subtype='Tbl01')
+        self.save(name='رسم 2%', kind=TaxType.ADD, rate='2', sales_account_code='2130', purchase_account_code='1190',
+                  eta_type='T1', eta_subtype='V001')
+        self.assertTrue(TaxType.objects.filter(name='رسم 2%', eta_type='T1').exists())
 
     def test_a_bad_rate_is_refused_and_a_used_type_is_not_deleted(self):
         r = self.save(name='غلط', rate='150')

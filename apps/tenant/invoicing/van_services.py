@@ -1082,7 +1082,8 @@ def cancel_block_reason(rep, invoice):
     if invoice.date != timezone.localdate():
         return 'تقدر تلغي فواتير النهارده بس — الأقدم من الإدارة.'
     from apps.tenant.einvoicing.models import EInvoiceLog
-    if EInvoiceLog.objects.filter(invoice=invoice, status__in=['SUBMITTED', 'VALID', 'CANCEL_PENDING']).exists():
+    if EInvoiceLog.objects.filter(invoice=invoice,
+                                  status__in=EInvoiceLog.HELD_BY_ETA + ('CANCEL_PENDING',)).exists():
         return 'الفاتورة اتبعتت لمصلحة الضرائب — إلغاؤها من الإدارة.'
     if invoice.return_invoices.exclude(status=Invoice.CANCELLED).exists():
         return 'الفاتورة عليها مرتجع — الغي المرتجع الأول.'

@@ -148,70 +148,126 @@ from .services import submit_to_eta
 @custom_permission_required('einvoicing.change_einvoicelog', redirect_url='core:main_screen')
 def confirm_eta_submission(request, log_id):
     if request.method == 'POST':
-        log = get_object_or_404(EInvoiceLog, id=log_id)
-        if log.status == 'SIGNED' and log.signed_payload:
-            try:
-                settings_obj = TaxIntegrationSettings.objects.first()
-                eta_res = submit_to_eta(log.signed_payload, settings_obj)
-                
-                if eta_res.status_code in [200, 202]:
-                    eta_data = eta_res.json()
-                    log.status = 'SUBMITTED'
-                    # Official response: submissionUUID (+ acceptedDocuments[uuid, longId, internalId])
-                    log.submission_id = eta_data.get('submissionUUID') or eta_data.get('submissionId')
-                    from .services import correlation_id
-                    log.eta_response = dict(eta_data, correlationId=correlation_id(eta_res))
-                    if eta_data.get('rejectedDocuments') and len(eta_data.get('rejectedDocuments')) > 0:
-                        log.status = 'INVALID'
-                    elif eta_data.get('acceptedDocuments') and len(eta_data.get('acceptedDocuments')) > 0:
-                        # Received by the ETA; the final Valid/Invalid comes from its validation.
-                        accepted = eta_data['acceptedDocuments'][0]
-                        log.uuid = accepted.get('uuid')
-                        log.long_id = accepted.get('longId') or ''
-                        log.status = 'SUBMITTED'
-                    log.save()
-                    if log.status == 'SUBMITTED':
-                        try:
-                            from .services import refresh_status
-                            refresh_status(log, settings_obj)
-                        except Exception:
-                            logger.warning('Status refresh after submit failed for log %s', log.id, exc_info=True)
-                    messages.success(request, f'تم رفع الفاتورة لمصلحة الضرائب — الحالة: {log.get_status_display()}.')
-                elif eta_res.status_code == 422:
-                    # DuplicateSubmission: identical payload within 10 minutes — retry later
-                    retry = eta_res.headers.get('Retry-After', '')
-                    messages.warning(request, 'الضرائب رفضت الإرسال لأنه مكرر خلال آخر 10 دقائق'
-                                     + (f' — أعد المحاولة بعد {retry} ثانية.' if retry else '.')
-                                     + ' استخدم "تحديث الحالة" لمعرفة نتيجة الإرسال السابق.')
-                    return redirect('einvoicing:invoice_history')
+        from django.db import transaction
+        with transaction.atomic():
+            # locked: a second click waits, then finds it sent — never two submissions of one document
+            log = get_object_or_404(EInvoiceLog.objects.select_for_update(of=('self',)), id=log_id)
+            if log.status != 'SIGNED' or not log.signed_payload:
+                if log.status in ('SUBMITTED',) + EInvoiceLog.ACCEPTED_STATES + ('INVALID', 'CANCELLED'):
+                    messages.warning(request, f'الفاتورة {log.invoice.invoice_number} اتبعتت بالفعل.')
                 else:
-                    log.status = 'ERROR'
-                    try:
-                        error_json = eta_res.json()
-                        log.eta_response = {"error_code": eta_res.status_code, "details": error_json}
-                    except ValueError:
-                        log.eta_response = {"error_code": eta_res.status_code, "text": eta_res.text}
-                    log.save()
-                    messages.error(request, 'حدث خطأ أثناء الرفع، يرجى التحقق من التفاصيل.')
-            except Exception:
-                logger.exception('ETA submission failed for log %s', log.id)
-                log.status = 'ERROR'
-                log.eta_response = {"error_text": "حدث خطأ أثناء الاتصال بمنظومة الضرائب. راجع سجل الخادم."}
-                log.save()
-                messages.error(request, 'حدث خطأ غير متوقع أثناء الرفع لمصلحة الضرائب.')
-        else:
-            messages.error(request, 'الفاتورة ليست جاهزة للرفع (غير موقعة).')
-            
+                    messages.error(request, 'الفاتورة ليست جاهزة للرفع (غير موقعة).')
+                return redirect('einvoicing:invoice_history')
+            _submit_signed(request, log)
     return redirect('einvoicing:invoice_history')
+
+
+def _submit_signed(request, log):
+    """Send the signed document (the caller holds its row locked, status SIGNED)."""
+    import requests
+    settings_obj = TaxIntegrationSettings.objects.first()
+    try:
+        eta_res = submit_to_eta(log.signed_payload, settings_obj)
+    except requests.RequestException:
+        # no answer from the ETA (connection / timeout): it may or may not have the document — a resend
+        # looks it up there first
+        logger.warning('ETA submission: no answer for log %s', log.id, exc_info=True)
+        log.status = 'ERROR'
+        log.eta_response = {'connection_error': True,
+                            'error_text': 'مفيش رد من منظومة الضرائب (اتصال / مهلة). «إعادة الإرسال» '
+                                          'بتدوّر عليها هناك الأول.'}
+        log.save()
+        messages.error(request, 'مفيش رد من منظومة الضرائب — جرّب «إعادة الإرسال» (بيدوّر عليها هناك الأول).')
+        return
+    except Exception:
+        logger.exception('ETA submission failed for log %s', log.id)
+        log.status = 'ERROR'
+        log.eta_response = {"error_text": "حدث خطأ أثناء الاتصال بمنظومة الضرائب. راجع سجل الخادم."}
+        log.save()
+        messages.error(request, 'حدث خطأ غير متوقع أثناء الرفع لمصلحة الضرائب.')
+        return
+    try:
+        if eta_res.status_code in [200, 202]:
+            eta_data = eta_res.json()
+            log.status = 'SUBMITTED'
+            # Official response: submissionUUID (+ acceptedDocuments[uuid, longId, internalId])
+            log.submission_id = eta_data.get('submissionUUID') or eta_data.get('submissionId')
+            from .services import correlation_id
+            log.eta_response = dict(eta_data, correlationId=correlation_id(eta_res))
+            if eta_data.get('rejectedDocuments') and len(eta_data.get('rejectedDocuments')) > 0:
+                log.status = 'INVALID'
+                from .services import _error_messages
+                log.eta_response['errors'] = [m for d in eta_data['rejectedDocuments']
+                                              for m in (_error_messages(d.get('error') or {}) or ['مرفوضة'])]
+            elif eta_data.get('acceptedDocuments') and len(eta_data.get('acceptedDocuments')) > 0:
+                # Received by the ETA; the final Valid/Invalid comes from its validation.
+                accepted = eta_data['acceptedDocuments'][0]
+                log.uuid = accepted.get('uuid')
+                log.long_id = accepted.get('longId') or ''
+                log.status = 'SUBMITTED'
+            log.save()
+            if log.status == 'SUBMITTED':
+                try:
+                    from .services import refresh_status
+                    refresh_status(log, settings_obj)
+                except Exception:
+                    logger.warning('Status refresh after submit failed for log %s', log.id, exc_info=True)
+            messages.success(request, f'تم رفع الفاتورة لمصلحة الضرائب — الحالة: {log.get_status_display()}.')
+        elif eta_res.status_code == 422:
+            # DuplicateSubmission: identical payload within 10 minutes — retry later
+            retry = eta_res.headers.get('Retry-After', '')
+            messages.warning(request, 'الضرائب رفضت الإرسال لأنه مكرر خلال آخر 10 دقائق'
+                             + (f' — أعد المحاولة بعد {retry} ثانية.' if retry else '.')
+                             + ' استخدم "تحديث الحالة" لمعرفة نتيجة الإرسال السابق.')
+            return
+        else:
+            log.status = 'ERROR'
+            try:
+                error_json = eta_res.json()
+                log.eta_response = {"error_code": eta_res.status_code, "details": error_json}
+            except ValueError:
+                log.eta_response = {"error_code": eta_res.status_code, "text": eta_res.text}
+            log.save()
+            messages.error(request, 'حدث خطأ أثناء الرفع، يرجى التحقق من التفاصيل.')
+    except Exception:
+        logger.exception('ETA submission failed for log %s', log.id)
+        log.status = 'ERROR'
+        log.eta_response = {"error_text": "حدث خطأ أثناء الاتصال بمنظومة الضرائب. راجع سجل الخادم."}
+        log.save()
+        messages.error(request, 'حدث خطأ غير متوقع أثناء الرفع لمصلحة الضرائب.')
+
 
 @custom_permission_required('einvoicing.change_einvoicelog', redirect_url='core:main_screen')
 def resend_invoice(request, log_id):
+    """Back to the approval screen — only a document the ETA does not hold (ERROR / INVALID). After a connection
+    error the ETA is searched first (today and yesterday, by internalId): found there, it takes its uuid and status
+    and is not sent again."""
     if request.method == 'POST':
-        log = get_object_or_404(EInvoiceLog, id=log_id)
-        log.status = 'WAITING_APPROVAL'
-        log.signed_payload = None
-        log.eta_response = None
-        log.save()
+        from django.db import transaction
+        with transaction.atomic():
+            log = get_object_or_404(EInvoiceLog.objects.select_for_update(of=('self',)), id=log_id)
+            if log.status not in ('ERROR', 'INVALID'):
+                messages.error(request, f'الفاتورة {log.invoice.invoice_number} حالتها «{log.get_status_display()}» '
+                                        '— الإعادة بس للي حصل فيها خطأ أو اترفضت.')
+                return redirect('einvoicing:invoice_history')
+            if isinstance(log.eta_response, dict) and log.eta_response.get('connection_error'):
+                from .services import found_at_eta
+                try:
+                    found = found_at_eta(log)
+                except Exception as e:
+                    logger.warning('ETA lookup before resend failed for log %s', log.id, exc_info=True)
+                    messages.error(request, f'تعذر التأكد من الضرائب إن الفاتورة مش عندهم — جرّب تاني: {e}')
+                    return redirect('einvoicing:invoice_history')
+                if found:
+                    messages.success(request, f'الفاتورة {log.invoice.invoice_number} طلعت موجودة لدى الضرائب — '
+                                              f'الحالة: {log.get_status_display()}. مش هتتبعت تاني.')
+                    return redirect('einvoicing:invoice_history')
+            log.status = 'WAITING_APPROVAL'
+            log.signed_payload = None
+            log.eta_response = None
+            log.uuid = None
+            log.submission_id = None
+            log.save()
         messages.success(request, 'تم إعادة الفاتورة لشاشة الاعتماد بنجاح.')
     return redirect('einvoicing:invoice_history')
 
@@ -249,11 +305,12 @@ def refresh_all_eta_status(request):
 
 @custom_permission_required('einvoicing.cancel_einvoice', redirect_url='core:main_screen')
 def cancel_eta_document(request, log_id):
-    """Cancel at the Tax Authority a document whose invoice was cancelled in the program."""
+    """Ask the Tax Authority to cancel an accepted (Valid) document; once it is CANCELLED there, its invoice may be
+    cancelled in the program."""
     if request.method == 'POST':
         from .services import cancel_on_eta
         log = get_object_or_404(EInvoiceLog, id=log_id)
-        if log.status not in ('CANCEL_PENDING', 'VALID', 'SUBMITTED'):
+        if log.status not in ('VALID', 'CANCEL_PENDING'):          # CANCEL_PENDING: old records only
             messages.error(request, 'هذه الفاتورة ليست في حالة تسمح بطلب الإلغاء.')
         else:
             try:

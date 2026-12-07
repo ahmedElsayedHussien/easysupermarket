@@ -88,7 +88,7 @@ class JournalDirectionTests(Base):
         copy_account('2130', '2138', 'ضريبة الجدول - مبيعات')
         copy_account('1190', '1198', 'ضريبة الجدول - مشتريات')
         TaxType.objects.create(name='ضريبة جدول 5%', kind=TaxType.ADD, rate=D('5'), sales_account_code='2138',
-                               purchase_account_code='1198', eta_type='T2', eta_subtype='Tbl01', sequence=5)
+                               purchase_account_code='1198', eta_type='T1', eta_subtype='V001', sequence=5)
 
     def test_a_sale_and_its_return(self):
         inv = self.sell('10')                                        # 100: +14 +5 −1

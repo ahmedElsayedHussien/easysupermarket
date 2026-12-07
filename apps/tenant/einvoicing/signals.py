@@ -4,8 +4,6 @@ from .models import EInvoiceLog
 
 # Logs that never reached the Tax Authority: a cancelled invoice simply leaves the queue.
 NOT_SENT = ('WAITING_APPROVAL', 'PENDING', 'SIGNED', 'ERROR', 'INVALID')
-# Logs the Tax Authority holds: the cancellation must be requested there too.
-SENT = ('SUBMITTED', 'VALID')
 
 
 def create_einvoice_log(sender, instance, created=False, **kwargs):
@@ -14,8 +12,8 @@ def create_einvoice_log(sender, instance, created=False, **kwargs):
     Queue documents for the Tax Authority and keep the queue in step with the invoice:
       - POSTED sales invoice with tax            -> invoice (I)
       - POSTED sales return of a queued invoice   -> credit note (C) referencing it
-      - CANCELLED invoice                         -> dropped if not sent yet,
-                                                     "cancel at the ETA" if already sent
+      - CANCELLED invoice                         -> dropped if not sent yet; one the ETA holds is never
+                                                     cancelled in the program (refused before — a guard here)
     """
     from .models import TaxIntegrationSettings
 
@@ -23,11 +21,11 @@ def create_einvoice_log(sender, instance, created=False, **kwargs):
         log = EInvoiceLog.objects.filter(invoice=instance).first()
         if log is None:
             return
+        if log.status in EInvoiceLog.HELD_BY_ETA:
+            raise RuntimeError(f'{instance.invoice_number}: اتلغت والضرائب لسه شايلاها ({log.status}) — '
+                               + EInvoiceLog.HELD_MESSAGE)
         if log.status in NOT_SENT:
             log.delete()
-        elif log.status in SENT:
-            log.status = 'CANCEL_PENDING'
-            log.save(update_fields=['status', 'updated_at'])
         return
 
     if instance.status != Invoice.POSTED:

@@ -652,6 +652,26 @@ def search_documents(date_from, date_to, direction, settings_obj=None, sleep=Non
         params['continuationToken'] = token   # the other filters must stay unchanged
 
 
+def found_at_eta(log, settings_obj=None, sleep=None):
+    """After a submission with no answer: is the document at the ETA (sent today or yesterday, matched by its
+    internalId = the invoice number)? Found — the log takes its uuid, long id, submission and status; True."""
+    today = timezone.localdate()
+    number = log.invoice.invoice_number
+    for doc in search_sent_documents(today - datetime.timedelta(days=1), today, settings_obj, sleep):
+        if (doc.get('internalId') or '') != number:
+            continue
+        log.uuid = doc.get('uuid') or log.uuid
+        log.long_id = doc.get('longId') or log.long_id
+        log.submission_id = doc.get('submissionUUID') or log.submission_id
+        log.public_url = doc.get('publicUrl') or log.public_url
+        log.status = eta_state(doc, 'SUBMITTED')
+        log.eta_response = {'status': log.status, 'found_after_connection_error': True}
+        log.save(update_fields=['uuid', 'long_id', 'submission_id', 'public_url', 'status', 'eta_response',
+                                'updated_at'])
+        return True
+    return False
+
+
 def sync_with_eta(date_from, date_to, settings_obj=None, sleep=None):
     """
     Update our log from the ETA's own records for a period:

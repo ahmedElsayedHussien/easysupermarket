@@ -82,11 +82,15 @@ def issue(*, invoice_type, partner, branch, date, lines, notes, payment_type='CR
 
 
 def cancel(invoice):
-    """Its ticket / contract was reverted: the document is cancelled (dropped from the queue if not sent yet, a
-    cancellation request at the ETA if it was)."""
+    """Its ticket / contract was reverted: the document is cancelled (dropped from the queue if not sent yet);
+    refused while the ETA holds it — its cancellation is asked from the e-invoice screen first."""
+    from django.core.exceptions import ValidationError
     from apps.tenant.invoicing.models import Invoice
+    from .models import EInvoiceLog
     if invoice is None or invoice.status == Invoice.CANCELLED:
         return
+    if EInvoiceLog.held_by_eta(invoice):
+        raise ValidationError(EInvoiceLog.HELD_MESSAGE)
     Invoice.objects.filter(pk=invoice.pk).update(status=Invoice.CANCELLED)
     invoice.status = Invoice.CANCELLED
     from .signals import create_einvoice_log

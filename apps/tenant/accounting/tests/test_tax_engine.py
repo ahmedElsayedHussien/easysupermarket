@@ -39,7 +39,7 @@ class EngineTests(TestCase):
 
     def test_two_active_added_taxes_apply_together_a_stopped_one_not(self):
         extra = TaxType.objects.create(name='رسم تنمية 2%', kind=TaxType.ADD, rate=D('2'), sales_account_code='2130',
-                                       purchase_account_code='1190', sequence=9)
+                                       purchase_account_code='1190', eta_type='T1', eta_subtype='V001', sequence=9)
         self.assertEqual(rates_of(self.rows(self.taxable, self.client_)), (D('16'), D('0')))
         TaxType.objects.filter(pk=extra.pk).update(is_active=False)
         self.assertEqual(rates_of(self.rows(self.taxable, self.client_)), (D('14'), D('0')))
@@ -58,7 +58,7 @@ class EngineTests(TestCase):
 
     def test_two_added_taxes_share_the_same_base_no_tax_on_tax(self):
         TaxType.objects.create(name='رسم 2%', kind=TaxType.ADD, rate=D('2'), sales_account_code='2130',
-                               purchase_account_code='1190', sequence=9)
+                               purchase_account_code='1190', eta_type='T1', eta_subtype='V001', sequence=9)
         self.assertEqual([(r.base, r.amount) for r in self.rows(self.taxable, self.client_)],
                          [(D('100.00'), D('14.00')), (D('100.00'), D('2.00'))])
 

@@ -133,6 +133,15 @@ class EInvoiceLog(models.Model):
     
     # documents the ETA holds as valid (a cancel / reject request that was not granted leaves it valid)
     ACCEPTED_STATES = ('VALID', 'CANCEL_REQUESTED', 'CANCEL_DECLINED', 'REJECT_REQUESTED')
+    # the ETA holds the document: its invoice is not cancelled in the program until the ETA cancelled it
+    # (CANCELLED) — ask the cancellation from the e-invoice screen first, or make a return. CANCEL_PENDING (old
+    # records only) is never set any more.
+    HELD_BY_ETA = ('SUBMITTED', 'VALID', 'CANCEL_REQUESTED', 'CANCEL_DECLINED', 'REJECT_REQUESTED')
+    HELD_MESSAGE = 'الفاتورة مقبولة لدى الضرائب: اطلب إلغاءها من شاشة الفاتورة الإلكترونية الأول، أو اعمل مرتجع.'
+
+    @classmethod
+    def held_by_eta(cls, invoice):
+        return cls.objects.filter(invoice=invoice, status__in=cls.HELD_BY_ETA).exists()
 
     def record_eta_totals(self, document, save=True):
         """Keep the document's taxes and total, and the rounding difference against the invoice's tax lines — per tax

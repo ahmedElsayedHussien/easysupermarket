@@ -15,7 +15,7 @@
             <td><input type="number" name="rate" value="{{ t.rate|stringformat:'s' }}" min="0" max="100" step="0.01" class="form-control form-control-sm" style="max-width:90px;"></td>
             <td><input name="sales_account_code" value="{{ t.sales_account_code }}" class="form-control form-control-sm" style="max-width:90px;"></td>
             <td><input name="purchase_account_code" value="{{ t.purchase_account_code }}" class="form-control form-control-sm" style="max-width:90px;"></td>
-            <td class="d-flex gap-1"><input name="eta_type" value="{{ t.eta_type }}" class="form-control form-control-sm" style="max-width:60px;"><input name="eta_subtype" value="{{ t.eta_subtype }}" placeholder="{{ t.effective_eta_subtype }}" class="form-control form-control-sm" style="max-width:70px;"></td>
+            <td class="d-flex gap-1"><select name="eta_type" class="form-select form-select-sm" style="max-width:90px;">{% for v, label in eta_types %}<option value="{{ v }}" title="{{ label }}" {% if t.eta_type == v %}selected{% endif %}>{{ v }}</option>{% endfor %}</select><input name="eta_subtype" value="{{ t.eta_subtype }}" placeholder="{{ t.effective_eta_subtype }}" class="form-control form-control-sm" style="max-width:70px;" required></td>
             <td><input type="number" name="sequence" value="{{ t.sequence }}" class="form-control form-control-sm" style="max-width:60px;"></td>
             <td><input type="checkbox" name="is_active" {% if t.is_active %}checked{% endif %}></td>
             <td class="text-nowrap">
@@ -35,8 +35,8 @@
         <input type="number" name="rate" placeholder="النسبة %" min="0" max="100" step="0.01" class="form-control form-control-sm" style="max-width:100px;" required>
         <input name="sales_account_code" placeholder="حساب المبيعات" class="form-control form-control-sm" style="max-width:120px;" required>
         <input name="purchase_account_code" placeholder="حساب المشتريات" class="form-control form-control-sm" style="max-width:120px;" required>
-        <input name="eta_type" placeholder="T1 / T4" class="form-control form-control-sm" style="max-width:80px;">
-        <input name="eta_subtype" placeholder="الكود الفرعي" class="form-control form-control-sm" style="max-width:100px;">
+        <select name="eta_type" class="form-select form-select-sm" style="max-width:190px;" title="«تُضاف» = T1، «تُخصم» = T4">{% for v, label in eta_types %}<option value="{{ v }}">{{ label }}</option>{% endfor %}</select>
+        <input name="eta_subtype" placeholder="الكود الفرعي" class="form-control form-control-sm" style="max-width:100px;" required>
         <button class="btn btn-sm btn-warning">إضافة</button>
     </form>
     <small class="text-muted d-block mt-2">الحسابات بأكوادها في الشجرة، وبتتبع «ربط الحسابات». الكود الفرعي للفاتورة الإلكترونية: راجعه مع المحاسب.</small>

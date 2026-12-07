@@ -4137,6 +4137,10 @@ class TaxType(models.Model):
     ADD, DEDUCT = 'ADD', 'DEDUCT'
     KIND_CHOICES = ((ADD, 'تُضاف على الإجمالي'), (DEDUCT, 'تُخصم من المستحق'))
     VAT, WHT = 'VAT', 'WHT'
+    # the e-invoice tax type is fixed by the kind: an added tax is T1, a deducted one T4 (the document builder
+    # and the VAT close read only these)
+    ETA_TYPE_CHOICES = (('T1', 'T1 — القيمة المضافة'), ('T4', 'T4 — الخصم والإضافة'))
+    ETA_TYPE_OF = {ADD: 'T1', DEDUCT: 'T4'}
 
     code = models.CharField(max_length=20, blank=True, default='', verbose_name='الكود (داخلي)')
     name = models.CharField(max_length=100, verbose_name='الاسم')
@@ -4145,10 +4149,8 @@ class TaxType(models.Model):
     is_active = models.BooleanField(default=True, verbose_name='مفعّل')
     sales_account_code = models.CharField(max_length=20, verbose_name='حساب المبيعات (كود)')
     purchase_account_code = models.CharField(max_length=20, verbose_name='حساب المشتريات (كود)')
-    eta_type = models.CharField(max_length=10, blank=True, default='', verbose_name='نوع الضريبة في الفاتورة الإلكترونية')
-    eta_subtype = models.CharField(
-        max_length=10, blank=True, default='', verbose_name='الكود الفرعي',
-        help_text='فاضي في الخصم والإضافة = من إعدادات الفاتورة الإلكترونية (كود نوع الخصم والإضافة).')
+    eta_type = models.CharField(max_length=10, choices=ETA_TYPE_CHOICES, verbose_name='نوع الضريبة في الفاتورة الإلكترونية')
+    eta_subtype = models.CharField(max_length=10, verbose_name='الكود الفرعي')
     sequence = models.PositiveSmallIntegerField(default=0, verbose_name='الترتيب')
 
     class Meta:
@@ -4159,6 +4161,23 @@ class TaxType(models.Model):
 
     def __str__(self):
         return f'{self.name} ({self.rate.normalize():f}%)'
+
+    def eta_errors(self):
+        """Why its e-invoice codes are refused: an added tax is T1, a deducted one T4; the sub-type is required."""
+        errors = []
+        want = self.ETA_TYPE_OF.get(self.kind)
+        if want and self.eta_type != want:
+            errors.append(f'نوع الضريبة في الفاتورة الإلكترونية لـ«{self.get_kind_display()}» لازم يكون {want}.')
+        if not (self.eta_subtype or '').strip():
+            errors.append('اكتب الكود الفرعي للفاتورة الإلكترونية.')
+        return errors
+
+    def save(self, *args, **kwargs):
+        from django.core.exceptions import ValidationError
+        errors = self.eta_errors()
+        if errors:
+            raise ValidationError(errors)
+        super().save(*args, **kwargs)
 
     def is_used(self):
         """Used = a partner's default withholding (document lines join in phase 3): such a type is stopped, never
