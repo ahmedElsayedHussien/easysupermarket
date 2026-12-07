@@ -1209,9 +1209,9 @@ class VoucherUnlinkShiftView(CustomPermissionRequiredMixin, View):
     def post(self, request, pk):
         from apps.tenant.core.audit import _write
         from apps.tenant.invoicing.models import POSSession
+        get_object_or_404(scope_vouchers(Voucher.objects.all(), request.user), pk=pk)   # his branch's
         with transaction.atomic():
-            voucher = get_object_or_404(scope_vouchers(Voucher.objects.select_for_update(of=('self',)), request.user),
-                                        pk=pk)
+            voucher = Voucher.objects.select_for_update(of=('self',)).select_related('pos_session').get(pk=pk)
             shift = voucher.pos_session
             if voucher.status != Voucher.DRAFT or shift is None or shift.status != POSSession.CLOSED:
                 messages.error(request, 'فك الربط لسند مسودة مربوط بوردية اتقفلت بس.')
