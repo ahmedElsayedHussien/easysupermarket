@@ -286,6 +286,8 @@ def assertInventoryMatchesLedger(test_case=None, max_diff=Decimal('0.01')):
 
 def build_world():
     seed_chart_of_accounts()
+    from apps.tenant.accounting.taxes import ensure_default_tax_types
+    ensure_default_tax_types()          # never rely on the migration's seed (a TransactionTestCase truncates it)
     settings_obj = system_settings()
     branch = make_branch('الفرع الرئيسي', code='MAIN')
     warehouse = make_warehouse(branch, 'المخزن الرئيسي', code='WH-MAIN')

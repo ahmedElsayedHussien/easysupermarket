@@ -19,6 +19,10 @@ def wht(rate):
 
 class SeedTests(TestCase):
 
+    def setUp(self):
+        from apps.tenant.accounting.taxes import ensure_default_tax_types
+        ensure_default_tax_types()                       # the migration's seed (a truncated test db may lack it)
+
     def test_the_list_is_seeded(self):
         self.assertEqual((vat().name, vat().kind, vat().rate, vat().is_active, vat().eta_subtype),
                          ('قيمة مضافة 14%', TaxType.ADD, D('14'), True, 'V009'))

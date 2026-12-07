@@ -61,3 +61,23 @@ def deduct_tax_choice(value):
     if t is None:
         raise ValidationError('الخصم والإضافة المختار مش ضريبة «تُخصم» مفعّلة.')
     return t
+
+
+DEFAULT_TAX_TYPES = (
+    # code, name, kind, rate, active, sales, purchase, eta type, eta sub-type, sequence — the migrations' seed
+    ('VAT', 'قيمة مضافة 14%', 'ADD', Decimal('14'), True, '2130', '1190', 'T1', 'V009', 1),
+    ('WHT', 'خصم وإضافة - توريدات 1%', 'DEDUCT', Decimal('1'), True, '1155', '2120', 'T4', 'W010', 2),
+    ('', 'خصم وإضافة - خدمات 3%', 'DEDUCT', Decimal('3'), False, '1155', '2120', 'T4', 'W002', 3),
+    ('', 'خصم وإضافة - مهن حرة 5%', 'DEDUCT', Decimal('5'), False, '1155', '2120', 'T4', 'W003', 4),
+)
+
+
+def ensure_default_tax_types():
+    """The default list when the table is empty (a test database a TransactionTestCase truncated; the migrations
+    seed it everywhere else). Never touches existing rows."""
+    from .models import TaxType
+    if TaxType.objects.exists():
+        return
+    TaxType.objects.bulk_create([
+        TaxType(code=c, name=n, kind=k, rate=r, is_active=a, sales_account_code=sa, purchase_account_code=pa,
+                eta_type=et, eta_subtype=es, sequence=sq) for c, n, k, r, a, sa, pa, et, es, sq in DEFAULT_TAX_TYPES])
