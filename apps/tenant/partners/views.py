@@ -211,7 +211,9 @@ def partner_create(request):
         else:
             return redirect('partners:customer_list')
             
+    from apps.tenant.accounting.taxes import active_types
     return render(request, 'partners/form.html', {
+        'deduct_taxes': active_types('DEDUCT'),
         'title': 'إضافة شريك جديد',
         'today_date': today_date,
         'sectors': sectors,
@@ -298,7 +300,9 @@ def partner_edit(request, pk):
         else:
             return redirect('partners:customer_list')
             
+    from apps.tenant.accounting.taxes import active_types
     return render(request, 'partners/form.html', {
+        'deduct_taxes': active_types('DEDUCT'),
         'partner': partner,
         'title': 'تعديل الشريك',
         'today_date': today_date,
@@ -1059,7 +1063,13 @@ def aging_report(request):
 
 def _tax_fields(request):
     """The customer's taxes from the form (None when a rate is not a number between 0 and 100)."""
-    out = {'is_taxable': bool(request.POST.get('is_taxable')),
+    from apps.tenant.accounting.taxes import deduct_tax_choice
+    from django.core.exceptions import ValidationError as _VE
+    try:
+        deduct = deduct_tax_choice(request.POST.get('default_deduct_tax'))
+    except _VE:
+        return None
+    out = {'is_taxable': bool(request.POST.get('is_taxable')), 'default_deduct_tax': deduct,
            'subject_to_vat': bool(request.POST.get('subject_to_vat')),
            'subject_to_withholding_tax': bool(request.POST.get('subject_to_withholding_tax'))}
     for field, default in (('vat_rate', '14'), ('wht_rate', '1')):

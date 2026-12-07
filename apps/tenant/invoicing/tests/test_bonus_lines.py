@@ -32,7 +32,7 @@ class BonusBase(TestCase):
     def setUpTestData(cls):
         from apps.tenant.inventory.models import Product
         cls.w = build_world()
-        Product.objects.filter(pk=cls.w.product.pk).update(sale_price=D('100'), tax_rate=D('14'))
+        Product.objects.filter(pk=cls.w.product.pk).update(sale_price=D('100'), is_taxable=True)
         cls.w.product.refresh_from_db()
         make_invoice(cls.w, invoice_type='PURCHASE', lines=[(cls.w.product, 500, 4)], payment_type='CREDIT')
         cls.promo = promos.save_promotion(Promotion(

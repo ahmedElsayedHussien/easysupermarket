@@ -42,10 +42,10 @@
                 </div>
                 <div class="form-group">
                     <label class="form-label">المورد</label>
-                    <select name="supplier_id" id="supplierSelect" class="form-select" required onchange="calculateTotals()">
+                    <select name="supplier_id" id="supplierSelect" class="form-select" required onchange="applySupplierDeduct(); calculateTotals()">
                         <option value="">اختر المورد...</option>
                         {% for sup in suppliers %}
-                        <option value="{{ sup.id }}" data-wht-subject="{{ sup.subject_to_withholding_tax|yesno:'true,false' }}" {% if posted_data.supplier_id == sup.id|stringformat:"s" %}selected{% endif %}>{{ sup.name }}</option>
+                        <option value="{{ sup.id }}" data-wht-subject="true" data-default-deduct="{{ sup.default_deduct_tax_id|default:'' }}" {% if posted_data.supplier_id == sup.id|stringformat:"s" %}selected{% endif %}>{{ sup.name }}</option>
                         {% endfor %}
                     </select>
                 </div>
@@ -192,8 +192,12 @@
                             <span id="vatAmountDisplay" class="text-success">0.00</span>
                         </div>
                         <div class="d-flex justify-between mb-2 align-center">
-                            <span>نسبة الخصم والإضافة (WHT) (%):</span>
-                            <input type="number" name="wht_percentage" id="whtPctInput" class="form-control bg-dark text-white border-secondary w-50" value="{{ posted_data.wht_percentage|default:'' }}" step="0.01" min="0" max="100" placeholder="افتراضي الصنف" onchange="calculateTotals()" onkeyup="calculateTotals()">
+                            <span>الخصم والإضافة:</span>
+                            <select name="deduct_tax_id" id="deductTaxSelect" class="form-select bg-dark text-white border-secondary w-50" onchange="syncDeductRate(); calculateTotals()">
+                                <option value="" data-rate="0">— من غير —</option>
+                                {% for t in deduct_taxes %}<option value="{{ t.pk }}" data-rate="{{ t.rate|stringformat:'s' }}" {% if posted_data.deduct_tax_id == t.pk|stringformat:"s" %}selected{% endif %}>{{ t.name }}</option>{% endfor %}
+                            </select>
+                            <input type="hidden" id="whtPctInput" value="">
                         </div>
                         <div class="d-flex justify-between mb-2">
                             <span>إجمالي الخصم والإضافة (WHT):</span>
@@ -668,6 +672,24 @@ function addLineWithData(productId, qty, price, uomId = null, expiryDate = '') {
     }
 }
 
+// «الخصم والإضافة»: one deducted tax for the invoice — the supplier's default, changeable
+function syncDeductRate() {
+    const sel = document.getElementById('deductTaxSelect');
+    const opt = sel ? sel.options[sel.selectedIndex] : null;
+    const hidden = document.getElementById('whtPctInput');
+    if (hidden) hidden.value = opt ? (opt.dataset.rate || '0') : '0';
+}
+function applySupplierDeduct() {
+    const sup = document.getElementById('supplierSelect');
+    const opt = sup ? sup.options[sup.selectedIndex] : null;
+    const sel = document.getElementById('deductTaxSelect');
+    if (sel && opt) sel.value = opt.dataset.defaultDeduct || '';
+    syncDeductRate();
+}
+document.addEventListener('DOMContentLoaded', function () {
+    const sel = document.getElementById('deductTaxSelect');
+    if (sel && !sel.value) applySupplierDeduct(); else syncDeductRate();
+});
 function calculateTotals() {
     let subtotal = 0;
     let totalTax = 0;

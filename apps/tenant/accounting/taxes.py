@@ -1,7 +1,8 @@
-"""أنواع الضرايب (accounting.TaxType) as the rest of the program reads them.
+"""أنواع الضرايب (accounting.TaxType) as the rest of the program reads them — an open list: «تُضاف» (ADD) taxes
+apply together, ONE «تُخصم» (DEDUCT) per document (the partner's default, changeable).
 
-``tax_type(code)`` — the type, cached for the current request (a page listing many products asks once); outside a
-request (services, tests) it is read each time, so a rate changed in the settings shows at once.
+The active types are cached for the current request (a page listing many products asks once); outside a request
+(services, tests) they are read each time, so a change in the settings shows at once.
 """
 from decimal import Decimal
 
@@ -19,27 +20,44 @@ def _cache():
     return request._tax_types
 
 
-def tax_type(code):
-    """The TaxType ``code`` (VAT / WHT) or None."""
+def active_types(kind):
+    """The active types of ``kind`` (ADD / DEDUCT) in their order."""
     from .models import TaxType
     cache = _cache()
-    if cache is not None and code in cache:
-        return cache[code]
-    found = TaxType.objects.filter(code=code).first()
+    if cache is not None and kind in cache:
+        return cache[kind]
+    found = list(TaxType.objects.filter(kind=kind, is_active=True).order_by('sequence', 'id'))
     if cache is not None:
-        cache[code] = found
+        cache[kind] = found
     return found
 
 
-def active_rate(code):
-    """The rate of the active type ``code``; 0 when it is off or missing."""
-    t = tax_type(code)
-    return t.rate if t is not None and t.is_active else ZERO
+def first_active(kind):
+    types = active_types(kind)
+    return types[0] if types else None
+
+
+def active_rate(kind):
+    """The rate of the first active type of ``kind``; 0 when none (the old per-product fields until phase 3)."""
+    t = first_active(kind)
+    return t.rate if t is not None else ZERO
 
 
 def product_vat_subtype(product):
-    """The ETA VAT sub-type of a product: the VAT type's for a taxable one, else V003 (exempt)."""
+    """The ETA VAT sub-type of a product: the first active added tax's for a taxable one, else V003 (exempt)."""
     if not product.is_taxable:
         return VAT_EXEMPT_SUBTYPE
-    t = tax_type('VAT')
+    t = first_active('ADD')
     return (t.eta_subtype if t is not None else '') or 'V009'
+
+
+def deduct_tax_choice(value):
+    """A «الخصم والإضافة» chosen on a screen: '' = none; else it must be an active «تُخصم» type (ValidationError)."""
+    from django.core.exceptions import ValidationError
+    from .models import TaxType
+    if value in (None, ''):
+        return None
+    t = TaxType.objects.filter(pk=value if str(value).isdigit() else 0, kind=TaxType.DEDUCT, is_active=True).first()
+    if t is None:
+        raise ValidationError('الخصم والإضافة المختار مش ضريبة «تُخصم» مفعّلة.')
+    return t

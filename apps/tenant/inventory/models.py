@@ -254,14 +254,14 @@ class Product(models.Model):
     def tax_rate(self):
         """VAT %: the «القيمة المضافة» type's rate for a taxable product, else 0."""
         from apps.tenant.accounting.taxes import ZERO, active_rate
-        return active_rate('VAT') if self.is_taxable else ZERO
+        return active_rate('ADD') if self.is_taxable else ZERO
 
     @property
     def withholding_tax_rate(self):
         """Withholding %: the «الخصم والإضافة» type's rate for a taxable product, else 0 (the partner side is still
         checked by each screen)."""
         from apps.tenant.accounting.taxes import ZERO, active_rate
-        return active_rate('WHT') if self.is_taxable else ZERO
+        return active_rate('DEDUCT') if self.is_taxable else ZERO
 
     @property
     def eta_tax_subtype(self):

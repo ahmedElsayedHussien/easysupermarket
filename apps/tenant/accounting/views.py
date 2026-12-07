@@ -3436,35 +3436,62 @@ def fixed_asset_register_vs_ledger(request):
 
 @custom_permission_required('accounting.manage_taxes', redirect_url='core:main_screen')
 def tax_types(request):
-    """«أنواع الضرايب» (accounting.manage_taxes, the manager): active, rate and accounts of each tax type. A rate
-    changed applies to new documents; a posted one keeps the rate saved on its lines. Logged (AuditLog)."""
+    """«أنواع الضرايب» (accounting.manage_taxes, the manager): an open list — add, edit, stop / start, delete one never
+    used. A rate changed applies to new documents; a posted one keeps the rate saved on its lines. Logged."""
     from decimal import Decimal, InvalidOperation
     from .models import Account, TaxType
-    types = list(TaxType.objects.all())
     if request.method == 'POST':
+        action = request.POST.get('action') or 'save'
+        t = TaxType.objects.filter(pk=request.POST.get('pk') or 0).first()
+        if action in ('toggle', 'delete') and t is None:
+            messages.error(request, 'الضريبة مش موجودة.')
+            return redirect('accounting:tax_types')
+        if action == 'toggle':
+            t.is_active = not t.is_active
+            t.save()
+            messages.success(request, f'«{t.name}» {"اتفعّلت" if t.is_active else "اتوقفت"}.')
+            return redirect('accounting:tax_types')
+        if action == 'delete':
+            if t.is_used():
+                messages.error(request, f'«{t.name}» مستخدمة — وقّفها بدل ما تمسحها.')
+            else:
+                name = t.name
+                t.delete()
+                messages.success(request, f'اتمسحت «{name}».')
+            return redirect('accounting:tax_types')
+        # add (no pk) / edit
         errors = []
-        for t in types:
-            try:
-                rate = Decimal((request.POST.get(f'rate_{t.pk}') or '').strip())
-            except InvalidOperation:
-                errors.append(f'«{t.name}»: النسبة لازم تكون رقم.')
-                continue
+        name = (request.POST.get('name') or '').strip()
+        kind = request.POST.get('kind')
+        try:
+            rate = Decimal((request.POST.get('rate') or '').strip())
             if not rate.is_finite() or rate < 0 or rate > 100:
-                errors.append(f'«{t.name}»: النسبة بين 0 و 100.')
-                continue
-            sales = (request.POST.get(f'sales_{t.pk}') or '').strip()
-            purchase = (request.POST.get(f'purchase_{t.pk}') or '').strip()
-            missing = [c for c in (sales, purchase) if not Account.objects.filter(code=c).exists()]
-            if missing:
-                errors.append(f'«{t.name}»: مفيش حساب بالكود {"، ".join(missing)}.')
-                continue
-            t.rate, t.sales_account_code, t.purchase_account_code = rate, sales, purchase
-            t.is_active = bool(request.POST.get(f'active_{t.pk}'))
-            t.save()                                         # AuditLog: field by field
+                raise InvalidOperation
+        except InvalidOperation:
+            errors.append('النسبة لازم تكون رقم بين 0 و 100.')
+            rate = None
+        if not name:
+            errors.append('اكتب اسم الضريبة.')
+        if kind not in (TaxType.ADD, TaxType.DEDUCT):
+            errors.append('اختار «تُضاف» أو «تُخصم».')
+        sales = (request.POST.get('sales_account_code') or '').strip()
+        purchase = (request.POST.get('purchase_account_code') or '').strip()
+        missing = [c for c in (sales, purchase) if not c or not Account.objects.filter(code=c).exists()]
+        if missing:
+            errors.append('حساب المبيعات والمشتريات لازم يكونوا أكواد موجودة في الشجرة.')
         if errors:
             for e in errors:
                 messages.error(request, e)
-        else:
-            messages.success(request, 'اتحفظت أنواع الضرايب — النسب الجديدة على المستندات الجديدة بس.')
+            return redirect('accounting:tax_types')
+        t = t or TaxType()
+        t.name, t.kind, t.rate = name, kind, rate
+        t.sales_account_code, t.purchase_account_code = sales, purchase
+        t.eta_type = (request.POST.get('eta_type') or '').strip()[:10]
+        t.eta_subtype = (request.POST.get('eta_subtype') or '').strip()[:10]
+        t.is_active = bool(request.POST.get('is_active')) if t.pk else True
+        t.sequence = int(request.POST.get('sequence') or t.sequence or 0)
+        t.save()                                             # AuditLog: field by field
+        messages.success(request, f'اتحفظت «{t.name}» — النسبة على المستندات الجديدة بس.')
         return redirect('accounting:tax_types')
-    return render(request, 'accounting/tax_types.html', {'title': 'أنواع الضرايب', 'types': types})
+    return render(request, 'accounting/tax_types.html', {'title': 'أنواع الضرايب', 'types': TaxType.objects.all(),
+                                                          'kinds': TaxType.KIND_CHOICES})

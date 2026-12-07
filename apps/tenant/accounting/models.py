@@ -4136,7 +4136,7 @@ class TaxType(models.Model):
     KIND_CHOICES = ((ADD, 'تُضاف على الإجمالي'), (DEDUCT, 'تُخصم من المستحق'))
     VAT, WHT = 'VAT', 'WHT'
 
-    code = models.CharField(max_length=20, unique=True, verbose_name='الكود')
+    code = models.CharField(max_length=20, blank=True, default='', verbose_name='الكود (داخلي)')
     name = models.CharField(max_length=100, verbose_name='الاسم')
     kind = models.CharField(max_length=10, choices=KIND_CHOICES, verbose_name='النوع')
     rate = models.DecimalField(max_digits=5, decimal_places=2, verbose_name='النسبة %')
@@ -4158,12 +4158,17 @@ class TaxType(models.Model):
     def __str__(self):
         return f'{self.name} ({self.rate.normalize():f}%)'
 
+    def is_used(self):
+        """Used = a partner's default withholding (document lines join in phase 3): such a type is stopped, never
+        deleted."""
+        return self.default_for_partners.exists()
+
     @property
     def effective_eta_subtype(self):
-        """The ETA sub-type: its own, else (withholding) the one of the e-invoice settings."""
+        """The ETA sub-type: its own, else (a deducted tax) the one of the e-invoice settings."""
         if self.eta_subtype:
             return self.eta_subtype
-        if self.code == self.WHT:
+        if self.kind == self.DEDUCT:
             from apps.tenant.einvoicing.models import TaxIntegrationSettings
             s = TaxIntegrationSettings.objects.first()
             return ((s.wht_subtype if s else '') or TaxIntegrationSettings._meta.get_field('wht_subtype').default)

@@ -45,6 +45,10 @@ class Partner(models.Model):
     )
     # «خاضع للضريبة»: the tax engine applies the active tax types when both the product and the partner are
     is_taxable = models.BooleanField(default=True, verbose_name='خاضع للضريبة')
+    # «الخصم والإضافة الافتراضي»: the one deducted tax his documents start with (changeable on the document)
+    default_deduct_tax = models.ForeignKey('accounting.TaxType', on_delete=models.PROTECT, null=True, blank=True,
+                                           related_name='default_for_partners', limit_choices_to={'kind': 'DEDUCT'},
+                                           verbose_name='الخصم والإضافة الافتراضي')
     # The customer decides the taxes of his invoices (a sales rep can't switch them off or on).
     subject_to_vat = models.BooleanField(default=True, verbose_name='يخضع لضريبة القيمة المضافة')
     vat_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('14'),

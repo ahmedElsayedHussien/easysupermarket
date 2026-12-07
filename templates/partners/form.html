@@ -110,6 +110,11 @@
                 <div class="col-md-6">
                     <label class="form-check-label" style="display:flex; gap:.4rem; align-items:center;">
                         <input type="checkbox" name="is_taxable" {% if not partner or partner.is_taxable %}checked{% endif %}> خاضع للضريبة</label>
+                    <label class="d-block mt-1">الخصم والإضافة الافتراضي
+                        <select name="default_deduct_tax" class="form-select form-select-sm">
+                            <option value="">— من غير —</option>
+                            {% for t in deduct_taxes %}<option value="{{ t.pk }}" {% if partner.default_deduct_tax_id == t.pk %}selected{% endif %}>{{ t.name }}</option>{% endfor %}
+                        </select></label>
                     <label class="d-block">
                         <input type="checkbox" name="subject_to_vat" {% if not partner or partner.subject_to_vat %}checked{% endif %}> يخضع لضريبة القيمة المضافة</label>
                     <div class="input-group mt-1"><input type="number" name="vat_rate" class="form-control" min="0" max="100" step="0.01"

@@ -542,6 +542,8 @@ def purchase_invoice_view(request):
     bank_accounts = BankAccount.objects.all()
     ewallets = EWallet.objects.all()
     # the expiry column shows when tracking is on, or as soon as one product needs its expiry date
+    from apps.tenant.accounting.taxes import active_types
+    deduct_taxes = active_types('DEDUCT')                 # «الخصم والإضافة»: the active «تُخصم» types
     expiry_tracking_enabled = bool(setting_value('enable_expiry_tracking', False)) or \
         Product.objects.filter(has_expiry=True, is_active=True).exists()
 
@@ -602,6 +604,17 @@ def purchase_invoice_view(request):
             wht_str = request.POST.get('wht_percentage', '')
             vat_percentage = Decimal(vat_str) if vat_str != '' else None
             wht_percentage = Decimal(wht_str) if wht_str != '' else None
+            # «الخصم والإضافة»: ONE deducted tax for the invoice (the supplier's default, changeable) — on its
+            # taxable lines; it must be an active «تُخصم» type
+            deduct_mode = 'deduct_tax_id' in request.POST
+            deduct_tax = None
+            if deduct_mode:
+                from django.core.exceptions import ValidationError as _DVE
+                from apps.tenant.accounting.taxes import deduct_tax_choice
+                try:
+                    deduct_tax = deduct_tax_choice(request.POST.get('deduct_tax_id'))
+                except _DVE as e:
+                    raise ValueError(' '.join(e.messages))
             e_invoice_number = request.POST.get('e_invoice_number', '')
             
             with transaction.atomic():
@@ -709,7 +722,10 @@ def purchase_invoice_view(request):
                         else:
                             tax_r = product.tax_rate or Decimal('0')
 
-                        if wht_percentage is not None:
+                        if deduct_mode:
+                            wht_r = deduct_tax.rate if deduct_tax is not None and product.is_taxable \
+                                and supplier.is_taxable else Decimal('0')
+                        elif wht_percentage is not None:
                             wht_r = wht_percentage
                         else:
                             if getattr(supplier, 'is_withholding_tax_subject', False):
@@ -828,6 +844,7 @@ def purchase_invoice_view(request):
                 'product_stock_info': product_stock_info,
                 'branches': branches,
                 'treasuries': treasuries,
+                'deduct_taxes': deduct_taxes,
                 'bank_accounts': bank_accounts,
                 'ewallets': ewallets,
                 'title': 'إنشاء فاتورة مشتريات',
@@ -846,6 +863,7 @@ def purchase_invoice_view(request):
         'product_stock_info': product_stock_info,
         'branches': branches,
         'treasuries': treasuries,
+        'deduct_taxes': deduct_taxes,
         'bank_accounts': bank_accounts,
         'ewallets': ewallets,
         'is_admin': is_admin,
