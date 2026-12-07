@@ -3432,3 +3432,39 @@ def fixed_asset_register_vs_ledger(request):
         'title': 'سجل الأصول مقابل الأستاذ', 'rows': rows,
         'any_diff': any(r['diff'] for r in rows), 'unbooked': assets_without_opening(),
     })
+
+
+@custom_permission_required('accounting.manage_taxes', redirect_url='core:main_screen')
+def tax_types(request):
+    """«أنواع الضرايب» (accounting.manage_taxes, the manager): active, rate and accounts of each tax type. A rate
+    changed applies to new documents; a posted one keeps the rate saved on its lines. Logged (AuditLog)."""
+    from decimal import Decimal, InvalidOperation
+    from .models import Account, TaxType
+    types = list(TaxType.objects.all())
+    if request.method == 'POST':
+        errors = []
+        for t in types:
+            try:
+                rate = Decimal((request.POST.get(f'rate_{t.pk}') or '').strip())
+            except InvalidOperation:
+                errors.append(f'«{t.name}»: النسبة لازم تكون رقم.')
+                continue
+            if not rate.is_finite() or rate < 0 or rate > 100:
+                errors.append(f'«{t.name}»: النسبة بين 0 و 100.')
+                continue
+            sales = (request.POST.get(f'sales_{t.pk}') or '').strip()
+            purchase = (request.POST.get(f'purchase_{t.pk}') or '').strip()
+            missing = [c for c in (sales, purchase) if not Account.objects.filter(code=c).exists()]
+            if missing:
+                errors.append(f'«{t.name}»: مفيش حساب بالكود {"، ".join(missing)}.')
+                continue
+            t.rate, t.sales_account_code, t.purchase_account_code = rate, sales, purchase
+            t.is_active = bool(request.POST.get(f'active_{t.pk}'))
+            t.save()                                         # AuditLog: field by field
+        if errors:
+            for e in errors:
+                messages.error(request, e)
+        else:
+            messages.success(request, 'اتحفظت أنواع الضرايب — النسب الجديدة على المستندات الجديدة بس.')
+        return redirect('accounting:tax_types')
+    return render(request, 'accounting/tax_types.html', {'title': 'أنواع الضرايب', 'types': types})

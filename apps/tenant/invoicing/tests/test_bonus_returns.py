@@ -153,7 +153,7 @@ class RepReturnBonusTests(VanBase):
     def setUpTestData(cls):
         super().setUpTestData()
         from apps.tenant.inventory.models import Product
-        Product.objects.filter(pk=cls.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
+        Product.objects.filter(pk=cls.w.product.pk).update(sale_price=D('100'), is_taxable=False)
         cls.w.product.refresh_from_db()
         cls.promo = promos.save_promotion(Promotion(
             name='مندوب 10+1', buy_product=cls.w.product, buy_qty=D('10'), free_product=cls.w.product, free_qty=D('1'),
@@ -188,7 +188,7 @@ class PromotionReportTests(BonusBase):
     def test_per_promotion_net_of_returns_equals_the_ledger(self):
         from apps.tenant.core.tests.factories import make_product
         from apps.tenant.pricing.promotion_report import promotion_report
-        other = make_product(self.w.category, 'صنف عرض تاني', sale_price=D('50'), tax_rate=D('0'))
+        other = make_product(self.w.category, 'صنف عرض تاني', sale_price=D('50'), is_taxable=False)
         make_invoice(self.w, invoice_type='PURCHASE', lines=[(other, 100, 2)], payment_type='CREDIT')
         promo2 = promos.save_promotion(Promotion(
             name='5 + 1', buy_product=other, buy_qty=D('5'), free_product=other, free_qty=D('1'), for_office=True,

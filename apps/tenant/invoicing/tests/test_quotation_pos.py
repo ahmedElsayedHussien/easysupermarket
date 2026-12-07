@@ -149,7 +149,7 @@ class CompleteSaleTests(TestCase):
         self.assertFalse(Invoice.objects.exists())
 
     def test_open_price_product_uses_client_price(self):
-        op = make_product(self.w.category, 'سعر مفتوح', sale_price=D('10'), tax_rate=D('0'), is_open_price=True)
+        op = make_product(self.w.category, 'سعر مفتوح', sale_price=D('10'), is_taxable=False, is_open_price=True)
         stock_in(op, self.w.warehouse, 5, '1')
         data = self._sale([self._item(product_id=op.id, unit_price='7.5', quantity=1)]).json()
         self.assertTrue(data['success'], data)

@@ -140,11 +140,11 @@ def make_category(name='بقالة'):
     return Category.objects.create(name=name)
 
 
-def make_product(category=None, name=None, sale_price=D('10'), tax_rate=D('14'), uom_name='قطعة', **kw):
+def make_product(category=None, name=None, sale_price=D('10'), is_taxable=True, uom_name='قطعة', **kw):
     from apps.tenant.inventory.models import Product, ProductUoM, UnitOfMeasure
     category = category or make_category()
     p = Product.objects.create(
-        name=name or _uid('منتج '), category=category, sale_price=sale_price, tax_rate=tax_rate, **kw
+        name=name or _uid('منتج '), category=category, sale_price=sale_price, is_taxable=is_taxable, **kw
     )
     uom, _ = UnitOfMeasure.objects.get_or_create(name=uom_name)
     ProductUoM.objects.create(product=p, uom=uom, is_base=True, conversion_factor=D('1'))
@@ -294,8 +294,8 @@ def build_world():
     cashier = make_user('cashier1', CASHIER_PASSWORD, role='CASHIER', branch=branch,
                         perms=('invoicing.add_invoice', 'invoicing.view_invoice'))
     category = make_category()
-    product = make_product(category, 'أرز 1 كجم', sale_price=D('10'), tax_rate=D('14'))
-    product2 = make_product(category, 'زيت 1 لتر', sale_price=D('50'), tax_rate=D('14'))
+    product = make_product(category, 'أرز 1 كجم', sale_price=D('10'), is_taxable=True)
+    product2 = make_product(category, 'زيت 1 لتر', sale_price=D('50'), is_taxable=True)
     customer = make_partner('شركة السلام', 'CUSTOMER')
     supplier = make_partner('مورد الأرز', 'SUPPLIER')
     return SimpleNamespace(

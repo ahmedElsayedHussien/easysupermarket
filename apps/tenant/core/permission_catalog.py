@@ -147,6 +147,7 @@ SECTIONS = [
         ('accounting.revert_fixedasset', 'تصليح الأصول: إلغاء آخر إهلاك وإلغاء الاستبعاد (بقيد، وبيتسجل)'),
         ('accounting.revert_loaninstallment', 'إلغاء سداد آخر قسط قرض (بقيد عكسي، وبيتسجل)'),
         ('accounting.revert_cheque', 'تصليح الشيك: تراجع عن آخر مرحلة، إلغاء شيك قبض، تحصيل قبل الاستحقاق (بيتسجل)'),
+        ('accounting.manage_taxes', 'أنواع الضرايب: التفعيل والنسبة والحسابات (بتتسجل)'),
         ('accounting.post_to_controlled_accounts', 'قيد يدوي على حسابات بيتحكم فيها السيستم (المخزون، خزن المناديب، الشيكات) — بتحذير وبيتسجل'),
         ('accounting.view_account', 'عرض شجرة الحسابات والميزانية وقائمة الدخل وميزان المراجعة'),
         ('accounting.add_account', 'إضافة حساب في الشجرة'),
@@ -260,7 +261,8 @@ _INVENTORY = ['inventory.view_product', 'inventory.add_product', 'inventory.chan
 # given by hand only, never by a role's defaults
 _NO_DEFAULT = {'accounting.post_to_controlled_accounts'}
 # the manager's (and the admin's) by default, never the accountant's
-_NOT_ACCOUNTANT = {'accounting.revert_cheque', 'accounting.revert_fixedasset', 'accounting.revert_loaninstallment'}
+_NOT_ACCOUNTANT = {'accounting.revert_cheque', 'accounting.revert_fixedasset', 'accounting.revert_loaninstallment',
+                   'accounting.manage_taxes'}
 _ACCOUNTANT = ([p for p in ALL_PERMS if p.startswith('accounting.') and '.delete_' not in p and p not in _NO_DEFAULT
                 and p not in _NOT_ACCOUNTANT]
                + ['invoicing.view_invoice', 'invoicing.change_invoice', 'invoicing.add_office_sale', 'partners.view_partner',

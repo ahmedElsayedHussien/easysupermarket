@@ -57,7 +57,7 @@ class Command(BaseCommand):
                     'category': cat,
                     'unit': 'PIECE',
                     'sale_price': Decimal(str(random.randint(10, 100))),
-                    'tax_rate': Decimal('14.00'),
+                    'is_taxable': True,
                 }
             )
 

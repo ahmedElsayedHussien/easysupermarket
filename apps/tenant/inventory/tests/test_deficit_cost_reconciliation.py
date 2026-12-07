@@ -25,7 +25,7 @@ class DeficitCostReconciliationTests(TestCase):
         cls.w = build_world()
         system_settings(allow_negative_stock=True)
         # Product with estimated purchase price = 50
-        cls.p = make_product(cls.w.category, 'منتج عجز سالب', sale_price=D('100'), tax_rate=D('0'),
+        cls.p = make_product(cls.w.category, 'منتج عجز سالب', sale_price=D('100'), is_taxable=False,
                              last_purchase_price=D('50'))
 
     def test_offset_deficits_posts_cogs_adjustment_when_actual_cost_higher(self):
@@ -54,7 +54,7 @@ class DeficitCostReconciliationTests(TestCase):
 
     def test_offset_deficits_posts_cogs_adjustment_when_actual_cost_lower(self):
         """When purchase cost (35) < estimated cost (50), diff (-15/unit) debits 1140 and credits COGS."""
-        p2 = make_product(self.w.category, 'منتج عجز رخيص', sale_price=D('100'), tax_rate=D('0'),
+        p2 = make_product(self.w.category, 'منتج عجز رخيص', sale_price=D('100'), is_taxable=False,
                           last_purchase_price=D('50'))
 
         # 1. Sell 4 units at negative stock (estimated 50)
@@ -72,7 +72,7 @@ class DeficitCostReconciliationTests(TestCase):
         refused as a whole — never saved with the stock and 1140 apart."""
         import datetime
         from apps.tenant.invoicing.models import Invoice
-        p3 = make_product(self.w.category, 'منتج عجز مقفول', sale_price=D('100'), tax_rate=D('0'),
+        p3 = make_product(self.w.category, 'منتج عجز مقفول', sale_price=D('100'), is_taxable=False,
                           last_purchase_price=D('50'))
         make_invoice(self.w, invoice_type='SALE', lines=[(p3, 3, 100)], partner=self.w.customer)
         today = datetime.date.today()

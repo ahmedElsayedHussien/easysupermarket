@@ -27,7 +27,7 @@ NOISE = {'id', 'created_at', 'updated_at', 'last_login', 'password', 'date_joine
 # model label -> {fields, create, delete, skip(old, new) -> True to ignore an update}
 TRACKED = {
     'inventory.Product': {'fields': ['name', 'barcode', 'sku', 'category', 'product_type', 'sale_price',
-                                     'min_sale_price', 'tax_rate', 'withholding_tax_rate', 'min_stock_level',
+                                     'min_sale_price', 'is_taxable', 'min_stock_level',
                                      'is_active', 'egs_code'], 'create': True, 'delete': True},
     'inventory.ProductUoM': {'fields': ['uom', 'conversion_factor', 'barcode', 'is_base'], 'create': True, 'delete': True},
     'inventory.ProductBarcode': {'fields': ['barcode', 'uom', 'note'], 'create': True, 'delete': True},
@@ -51,7 +51,7 @@ TRACKED = {
     'accounting.Account': {'fields': ['code', 'name', 'parent', 'is_active'], 'create': True, 'delete': True},
     'accounting.Cheque': {'fields': ['status', 'amount', 'due_date'], 'create': True, 'delete': True},
     'partners.Partner': {'fields': ['name', 'partner_type', 'phone', 'mobile', 'credit_limit', 'opening_balance',
-                                    'opening_balance_type', 'sector', 'is_active', 'sales_rep'],
+                                    'opening_balance_type', 'sector', 'is_active', 'sales_rep', 'is_taxable'],
                          'create': True, 'delete': True},
     'pricing.PriceList': {'fields': ALL, 'create': True, 'delete': True},
     'pricing.PriceListItem': {'fields': ALL, 'create': True, 'delete': True},
@@ -83,6 +83,7 @@ TRACKED = {
                                   'vat_amount', 'refund_amount', 'penalty_amount', 'payment_method', 'treasury',
                                   'status'], 'create': True, 'delete': True},
     'hr.EmployeeLoan': {'fields': ['status', 'amount', 'installments_count'], 'create': True, 'delete': True},
+    'accounting.TaxType': {'fields': ALL, 'create': True, 'delete': True},
 }
 
 

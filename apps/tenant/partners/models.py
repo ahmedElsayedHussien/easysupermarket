@@ -43,6 +43,8 @@ class Partner(models.Model):
     tax_id = models.CharField(
         max_length=50, blank=True, verbose_name='الرقم الضريبي'
     )
+    # «خاضع للضريبة»: the tax engine applies the active tax types when both the product and the partner are
+    is_taxable = models.BooleanField(default=True, verbose_name='خاضع للضريبة')
     # The customer decides the taxes of his invoices (a sales rep can't switch them off or on).
     subject_to_vat = models.BooleanField(default=True, verbose_name='يخضع لضريبة القيمة المضافة')
     vat_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('14'),

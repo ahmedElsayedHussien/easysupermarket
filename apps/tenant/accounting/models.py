@@ -4126,3 +4126,45 @@ class PeriodClose(models.Model):
         verbose_name_plural = 'إقفال الفترات'
         ordering = ['-created_at', '-id']
         permissions = [('reopen_periodclose', 'إعادة فتح فترة محاسبية مقفولة')]
+
+
+class TaxType(models.Model):
+    """أنواع الضرايب: the taxes of the sale / purchase documents, set up once — the rate is edited here (a posted
+    document keeps the rate saved on its line). ``code`` is how the system finds a type (VAT / WHT); the accounts are
+    default chart codes resolved through ربط الحسابات (``_get_system_account``), so a remapping follows."""
+    ADD, DEDUCT = 'ADD', 'DEDUCT'
+    KIND_CHOICES = ((ADD, 'تُضاف على الإجمالي'), (DEDUCT, 'تُخصم من المستحق'))
+    VAT, WHT = 'VAT', 'WHT'
+
+    code = models.CharField(max_length=20, unique=True, verbose_name='الكود')
+    name = models.CharField(max_length=100, verbose_name='الاسم')
+    kind = models.CharField(max_length=10, choices=KIND_CHOICES, verbose_name='النوع')
+    rate = models.DecimalField(max_digits=5, decimal_places=2, verbose_name='النسبة %')
+    is_active = models.BooleanField(default=True, verbose_name='مفعّل')
+    sales_account_code = models.CharField(max_length=20, verbose_name='حساب المبيعات (كود)')
+    purchase_account_code = models.CharField(max_length=20, verbose_name='حساب المشتريات (كود)')
+    eta_type = models.CharField(max_length=10, blank=True, default='', verbose_name='نوع الضريبة في الفاتورة الإلكترونية')
+    eta_subtype = models.CharField(
+        max_length=10, blank=True, default='', verbose_name='الكود الفرعي',
+        help_text='فاضي في الخصم والإضافة = من إعدادات الفاتورة الإلكترونية (كود نوع الخصم والإضافة).')
+    sequence = models.PositiveSmallIntegerField(default=0, verbose_name='الترتيب')
+
+    class Meta:
+        verbose_name = 'نوع ضريبة'
+        verbose_name_plural = 'أنواع الضرايب'
+        ordering = ['sequence', 'id']
+        permissions = [('manage_taxes', 'أنواع الضرايب: التفعيل والنسبة والحسابات')]
+
+    def __str__(self):
+        return f'{self.name} ({self.rate.normalize():f}%)'
+
+    @property
+    def effective_eta_subtype(self):
+        """The ETA sub-type: its own, else (withholding) the one of the e-invoice settings."""
+        if self.eta_subtype:
+            return self.eta_subtype
+        if self.code == self.WHT:
+            from apps.tenant.einvoicing.models import TaxIntegrationSettings
+            s = TaxIntegrationSettings.objects.first()
+            return ((s.wht_subtype if s else '') or TaxIntegrationSettings._meta.get_field('wht_subtype').default)
+        return ''

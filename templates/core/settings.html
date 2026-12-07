@@ -331,6 +331,7 @@
                         </div>
 
                         <div class="form-check form-switch mb-3 custom-switch">
+                            {% if perms.accounting.manage_taxes %}<a href="{% url 'accounting:tax_types' %}" class="d-block mb-2" style="color:#ff7300;">🧾 أنواع الضرايب (النسب والحسابات)</a>{% endif %}
                             {{ form.apply_vat_by_default }}
                             <label class="form-check-label ms-2" for="{{ form.apply_vat_by_default.id_for_label }}">تطبيق الضريبة الافتراضي على الفواتير</label>
                             {% if form.apply_vat_by_default.help_text %}<small class="text-muted d-block mt-1 ms-4">{{ form.apply_vat_by_default.help_text }}</small>{% endif %}

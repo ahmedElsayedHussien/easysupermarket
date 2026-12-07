@@ -21,7 +21,7 @@ class _RepAppBonusBase(VanBase):
     def setUpTestData(cls):
         super().setUpTestData()
         from apps.tenant.inventory.models import Product
-        Product.objects.filter(pk=cls.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
+        Product.objects.filter(pk=cls.w.product.pk).update(sale_price=D('100'), is_taxable=False)
         cls.w.product.refresh_from_db()
         cls.promo = promos.save_promotion(Promotion(
             name='عشرة وواحد', buy_product=cls.w.product, buy_qty=D('10'), free_product=cls.w.product,

@@ -41,8 +41,8 @@ class ExtraBarcodeTests(TestCase):
     def post_form(self, extra, extra_uoms=None, barcode='6221000000017'):
         data = {
             'name': self.p.name, 'product_type': self.p.product_type, 'barcode': barcode,
-            'category': self.w.category.id, 'sale_price': '60', 'min_sale_price': '0', 'tax_rate': '14',
-            'withholding_tax_rate': '0', 'min_stock_level': '0', 'max_stock_level': '0', 'is_active': 'on',
+            'category': self.w.category.id, 'sale_price': '60', 'min_sale_price': '0', 'is_taxable': 'on',
+            'min_stock_level': '0', 'max_stock_level': '0', 'is_active': 'on',
             'uoms-TOTAL_FORMS': '0', 'uoms-INITIAL_FORMS': '0', 'uoms-MIN_NUM_FORMS': '0', 'uoms-MAX_NUM_FORMS': '1000',
             'extra_barcode[]': extra, 'extra_barcode_uom[]': extra_uoms or [''] * len(extra),
             'extra_barcode_note[]': [''] * len(extra),

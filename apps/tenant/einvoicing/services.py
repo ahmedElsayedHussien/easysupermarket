@@ -260,7 +260,7 @@ def build_invoice_json(invoice_id):
         total = q5(net_total + t1 - t4)
 
         taxable = [{'taxType': 'T1', 'amount': num(t1),
-                    'subType': (getattr(product, 'eta_tax_subtype', '') or vat_subtype(line.tax_rate)),
+                    'subType': vat_subtype(line.tax_rate),          # from the line's saved rate
                     'rate': num(line.tax_rate)}]
         if t4 > 0:
             taxable.append({'taxType': 'T4', 'amount': num(t4),

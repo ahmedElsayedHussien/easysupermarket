@@ -109,6 +109,8 @@
                     <small class="text-muted d-block">فواتير المندوب بتتحسب ضرايبها من هنا بس — المندوب مش بيقدر يغيّرها. الصنف المعفي (ضريبته 0%) بيفضل معفي.</small></div>
                 <div class="col-md-6">
                     <label class="form-check-label" style="display:flex; gap:.4rem; align-items:center;">
+                        <input type="checkbox" name="is_taxable" {% if not partner or partner.is_taxable %}checked{% endif %}> خاضع للضريبة</label>
+                    <label class="d-block">
                         <input type="checkbox" name="subject_to_vat" {% if not partner or partner.subject_to_vat %}checked{% endif %}> يخضع لضريبة القيمة المضافة</label>
                     <div class="input-group mt-1"><input type="number" name="vat_rate" class="form-control" min="0" max="100" step="0.01"
                         value="{% if partner %}{{ partner.vat_rate|stringformat:'s' }}{% else %}14{% endif %}"><span class="input-group-text">%</span></div>

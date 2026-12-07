@@ -24,7 +24,7 @@ class CancellationSafeguardsTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.w = build_world()
-        cls.p = make_product(cls.w.category, 'منتج فحص الإلغاءات', sale_price=D('100'), tax_rate=D('0'))
+        cls.p = make_product(cls.w.category, 'منتج فحص الإلغاءات', sale_price=D('100'), is_taxable=False)
 
     def test_cancel_purchase_with_consumed_batch_is_rejected(self):
         """Cancelling a purchase invoice whose batch was partially consumed is rejected."""

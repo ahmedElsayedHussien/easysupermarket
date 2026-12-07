@@ -230,14 +230,8 @@ class Product(models.Model):
         max_digits=18, decimal_places=4, default=Decimal('0'),
         verbose_name=_('آخر سعر شراء')
     )
-    tax_rate = models.DecimalField(
-        max_digits=5, decimal_places=2, default=Decimal('14'),
-        verbose_name=_('نسبة الضريبة %')
-    )
-    withholding_tax_rate = models.DecimalField(
-        max_digits=5, decimal_places=2, default=Decimal('0'),
-        verbose_name=_('نسبة ضريبة الخصم والإضافة %')
-    )
+    # «خاضع للضريبة»: the rates are the tax types' (accounting.TaxType — أنواع الضرايب), never typed on the product
+    is_taxable = models.BooleanField(default=True, verbose_name=_('خاضع للضريبة'))
     min_stock_level = models.DecimalField(
         max_digits=18, decimal_places=4, default=Decimal('0'),
         verbose_name=_('حد أدنى للمخزون')
@@ -253,23 +247,28 @@ class Product(models.Model):
     has_expiry = models.BooleanField(
         default=False, verbose_name=_('له تاريخ صلاحية'),
         help_text=_('فاتورة الشراء بتطلب تاريخ الصلاحية، والصرف بيطلّع الأقرب انتهاءً الأول (FEFO).'))
-    ETA_SUBTYPE_CHOICES = [
-        ('', 'تلقائي حسب النسبة (14% = V009 · 0% = V003)'),
-        ('V001', 'V001 — تصدير للخارج'),
-        ('V002', 'V002 — تصدير لمناطق حرة / أخرى'),
-        ('V003', 'V003 — سلعة أو خدمة معفاة'),
-        ('V004', 'V004 — سلعة أو خدمة غير خاضعة'),
-        ('V005', 'V005 — إعفاءات دبلوماسية'),
-        ('V006', 'V006 — إعفاءات دفاع وأمن قومي'),
-        ('V007', 'V007 — إعفاءات اتفاقيات'),
-        ('V008', 'V008 — إعفاءات خاصة وأخرى'),
-        ('V009', 'V009 — سلع عامة (14%)'),
-        ('V010', 'V010 — نسب ضريبة أخرى'),
-    ]
-    eta_tax_subtype = models.CharField(
-        max_length=10, blank=True, default='', choices=ETA_SUBTYPE_CHOICES,
-        verbose_name=_('الكود الفرعي للقيمة المضافة (الفاتورة الإلكترونية)'))
     description = models.TextField(blank=True, verbose_name=_('وصف'))
+
+    # ---- the old per-product tax fields, read-only until every document asks the tax engine (phase 3) ----
+    @property
+    def tax_rate(self):
+        """VAT %: the «القيمة المضافة» type's rate for a taxable product, else 0."""
+        from apps.tenant.accounting.taxes import ZERO, active_rate
+        return active_rate('VAT') if self.is_taxable else ZERO
+
+    @property
+    def withholding_tax_rate(self):
+        """Withholding %: the «الخصم والإضافة» type's rate for a taxable product, else 0 (the partner side is still
+        checked by each screen)."""
+        from apps.tenant.accounting.taxes import ZERO, active_rate
+        return active_rate('WHT') if self.is_taxable else ZERO
+
+    @property
+    def eta_tax_subtype(self):
+        """The ETA VAT sub-type: the VAT type's for a taxable product, else V003."""
+        from apps.tenant.accounting.taxes import product_vat_subtype
+        return product_vat_subtype(self)
+
     image = models.ImageField(
         upload_to='products/', null=True, blank=True, verbose_name=_('صورة')
     )

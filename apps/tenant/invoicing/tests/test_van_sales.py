@@ -451,8 +451,7 @@ class RepSellScreenTests(TestCase):
         cust = self.w.customer
         cust.subject_to_withholding_tax, cust.tax_id = True, '123456789'
         cust.save()
-        self.w.product.withholding_tax_rate = D('1')
-        self.w.product.save()
+        # the product is taxable: withholding at the «الخصم والإضافة» type's rate (1%)
         q = self.post(cart=[{'product_id': self.w.product.id, 'qty': '10'}], partner_id=cust.id, quote=True).json()
         self.assertEqual((q['tax'], q['wht'], q['total']), ('14.00', '1.00', '113.00'))
         sale = self.post(cart=[{'product_id': self.w.product.id, 'qty': '10'}], partner_id=cust.id,
@@ -477,7 +476,7 @@ class RepSellScreenTests(TestCase):
         self.assertEqual((q['tax'], q['wht'], q['total']), ('10.00', '3.00', '107.00'))
         q = self.post(cart=cart, quote=True).json()                          # walk-in: default 14%
         self.assertEqual(q['tax'], '14.00')
-        self.w.product.tax_rate = D('0')                                       # an exempt product stays exempt
+        self.w.product.is_taxable = False                                     # an exempt product stays exempt
         self.w.product.save()
         self.assertEqual(self.post(cart=cart, partner_id=b2b.id, quote=True).json()['tax'], '0.00')
 

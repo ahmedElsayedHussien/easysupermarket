@@ -1,0 +1,29 @@
+{% extends 'base.html' %}
+{% block title %}أنواع الضرايب{% endblock %}
+{% block content %}
+<div class="container-fluid" dir="rtl">
+    <h4 class="mb-2">🧾 أنواع الضرايب</h4>
+    <p class="text-muted">الصنف والعميل/المورد «خاضع للضريبة» أو لأ من الكارت بتاعه، والنسبة من هنا. تغيير النسبة بيسري على المستندات الجديدة بس — المستند المرحّل بيفضل بالنسبة المحفوظة على سطوره.</p>
+    <form method="post">
+        {% csrf_token %}
+        <table class="table table-dark table-sm align-middle">
+            <thead><tr><th>النوع</th><th>بتتعمل إزاي</th><th>مفعّل</th><th>النسبة %</th><th>حساب المبيعات</th><th>حساب المشتريات</th><th>الفاتورة الإلكترونية</th></tr></thead>
+            <tbody>
+            {% for t in types %}
+            <tr>
+                <td>{{ t.name }}</td>
+                <td>{{ t.get_kind_display }}</td>
+                <td><input type="checkbox" name="active_{{ t.pk }}" {% if t.is_active %}checked{% endif %}></td>
+                <td><input type="number" name="rate_{{ t.pk }}" value="{{ t.rate|stringformat:'s' }}" min="0" max="100" step="0.01" class="form-control form-control-sm" style="max-width:110px;"></td>
+                <td><input type="text" name="sales_{{ t.pk }}" value="{{ t.sales_account_code }}" class="form-control form-control-sm" style="max-width:110px;"></td>
+                <td><input type="text" name="purchase_{{ t.pk }}" value="{{ t.purchase_account_code }}" class="form-control form-control-sm" style="max-width:110px;"></td>
+                <td>{{ t.eta_type }} / {{ t.effective_eta_subtype|default:"—" }}</td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        <small class="text-muted d-block mb-2">الحسابات بأكوادها في الشجرة، وبتتبع «ربط الحسابات» لو الكود مربوط بحساب تاني. الكود الفرعي للخصم والإضافة من إعدادات الفاتورة الإلكترونية.</small>
+        <button type="submit" class="btn btn-warning">💾 حفظ</button>
+    </form>
+</div>
+{% endblock %}

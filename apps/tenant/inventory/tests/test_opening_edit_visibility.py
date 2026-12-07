@@ -20,8 +20,8 @@ class OpeningEditVisibilityTests(TestCase):
     def edit(self, qty, cost='50'):
         data = {
             'name': self.p.name, 'product_type': self.p.product_type, 'barcode': '6221000000901',
-            'category': self.w.category.id, 'sale_price': '80', 'min_sale_price': '0', 'tax_rate': '14',
-            'withholding_tax_rate': '0', 'min_stock_level': '0', 'max_stock_level': '0', 'is_active': 'on',
+            'category': self.w.category.id, 'sale_price': '80', 'min_sale_price': '0', 'is_taxable': 'on',
+            'min_stock_level': '0', 'max_stock_level': '0', 'is_active': 'on',
             'uoms-TOTAL_FORMS': '0', 'uoms-INITIAL_FORMS': '0', 'uoms-MIN_NUM_FORMS': '0', 'uoms-MAX_NUM_FORMS': '1000',
             'opening_quantity': qty, 'opening_unit_cost': cost, 'opening_warehouse': self.w.warehouse.id,
         }

@@ -183,7 +183,7 @@ class _VisitsBase(VanBase):
     def setUpTestData(cls):
         super().setUpTestData()
         from apps.tenant.inventory.models import Product
-        Product.objects.filter(pk=cls.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
+        Product.objects.filter(pk=cls.w.product.pk).update(sale_price=D('100'), is_taxable=False)
         cls.w.product.refresh_from_db()
         cls.load(cls, 100, cost=1)
         cls.today = timezone.localdate()
@@ -301,7 +301,7 @@ class AssignedOnlyTests(VanBase):
     def setUpTestData(cls):
         super().setUpTestData()
         from apps.tenant.inventory.models import Product
-        Product.objects.filter(pk=cls.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
+        Product.objects.filter(pk=cls.w.product.pk).update(sale_price=D('100'), is_taxable=False)
         cls.w.product.refresh_from_db()
         cls.load(cls, 100, cost=1)
         cls.other = make_rep(cls.w, 'assigned_other_rep')

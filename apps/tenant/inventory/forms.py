@@ -25,9 +25,9 @@ class ProductForm(BaseGlassForm):
         model = Product
         fields = [
             'name', 'name_en', 'product_type', 'has_imei', 'has_serial', 'barcode', 'sku', 'egs_code', 'gpc_code',
-            'category', 'sale_price', 'min_sale_price', 'tax_rate', 'withholding_tax_rate',
+            'category', 'sale_price', 'min_sale_price', 'is_taxable',
             'min_stock_level', 'max_stock_level', 'is_active',
-            'allow_negative_stock', 'has_expiry', 'eta_tax_subtype', 'description', 'image'
+            'allow_negative_stock', 'has_expiry', 'description', 'image'
         ]
 
     def __init__(self, *args, **kwargs):

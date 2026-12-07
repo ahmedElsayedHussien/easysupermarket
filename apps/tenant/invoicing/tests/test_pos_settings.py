@@ -104,7 +104,7 @@ class PriceMarginTests(_POSBase):
         self.assertTrue(data['success'], data)
 
     def test_open_price_product_exempt(self):
-        p = make_product(self.w.category, 'صنف بسعر مفتوح', sale_price=D('10'), tax_rate=D('0'), is_open_price=True)
+        p = make_product(self.w.category, 'صنف بسعر مفتوح', sale_price=D('10'), is_taxable=False, is_open_price=True)
         stock_in(p, self.w.warehouse, 10, '3')
         data = self._sale([self._item(product=p, unit_price='4')]).json()
         self.assertTrue(data['success'], data)
@@ -143,7 +143,7 @@ class CashRoundingTests(_POSBase):
         system_settings(pos_cash_rounding=D('0.50'))
 
     def _product(self, price):
-        p = make_product(self.w.category, f'صنف {price}', sale_price=D(price), tax_rate=D('0'))
+        p = make_product(self.w.category, f'صنف {price}', sale_price=D(price), is_taxable=False)
         stock_in(p, self.w.warehouse, 10, '1')
         return p
 

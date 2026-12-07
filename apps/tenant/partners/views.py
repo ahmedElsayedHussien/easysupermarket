@@ -1059,7 +1059,8 @@ def aging_report(request):
 
 def _tax_fields(request):
     """The customer's taxes from the form (None when a rate is not a number between 0 and 100)."""
-    out = {'subject_to_vat': bool(request.POST.get('subject_to_vat')),
+    out = {'is_taxable': bool(request.POST.get('is_taxable')),
+           'subject_to_vat': bool(request.POST.get('subject_to_vat')),
            'subject_to_withholding_tax': bool(request.POST.get('subject_to_withholding_tax'))}
     for field, default in (('vat_rate', '14'), ('wht_rate', '1')):
         try:

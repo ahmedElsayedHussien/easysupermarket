@@ -185,7 +185,7 @@ class DueForCollectionTests(VanBase):
         super().setUpTestData()
         from apps.tenant.core.tests.factories import login
         from apps.tenant.inventory.models import Product
-        Product.objects.filter(pk=cls.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
+        Product.objects.filter(pk=cls.w.product.pk).update(sale_price=D('100'), is_taxable=False)
         cls.w.product.refresh_from_db()
         cls.load(cls, 100, cost=1)
 
@@ -288,7 +288,7 @@ class RepAgingTests(VanBase):
         from apps.tenant.inventory.models import Product
         from apps.tenant.invoicing import van_services as van
         from apps.tenant.invoicing.models import SalesRep
-        Product.objects.filter(pk=cls.w.product.pk).update(sale_price=D('100'), tax_rate=D('0'))
+        Product.objects.filter(pk=cls.w.product.pk).update(sale_price=D('100'), is_taxable=False)
         cls.w.product.refresh_from_db()
         cls.load(cls, 100, cost=1)
         user2 = make_user('aging_rep2', role='SALES_REP', branch=cls.w.branch)

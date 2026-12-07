@@ -36,7 +36,7 @@ def service_product(key):
         category = Category.objects.filter(name=SERVICES_CATEGORY, parent=None).first() or \
             Category.objects.create(name=SERVICES_CATEGORY)
         product = Product.objects.create(sku=sku, name=name, category=category, product_type='SERVICE',
-                                         sale_price=ZERO, tax_rate=ZERO)
+                                         sale_price=ZERO, is_taxable=False)
     return product
 
 

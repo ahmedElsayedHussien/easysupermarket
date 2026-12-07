@@ -14,7 +14,7 @@ class PosSplitExactTests(_POSBase):
     def setUp(self):
         super().setUp()
         self.bank = make_bank_account('ماكينة فيزا')
-        self.p = make_product(self.w.category, 'صنف 10.33', sale_price=D('10.33'), tax_rate=D('0'))
+        self.p = make_product(self.w.category, 'صنف 10.33', sale_price=D('10.33'), is_taxable=False)
         stock_in(self.p, self.w.warehouse, 20, D('5'))
 
     def split(self, cash, card):
