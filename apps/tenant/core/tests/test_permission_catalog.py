@@ -11,7 +11,7 @@ from django.urls import reverse
 from apps.tenant.core.permission_catalog import ALL_PERMS, ROLE_DEFAULTS, catalog_permissions
 from apps.tenant.core.tests.factories import build_world, login, make_user
 
-APPS = 'core|accounting|inventory|invoicing|partners|maintenance|einvoicing|hr|rentals|pricing'
+APPS = 'core|accounting|inventory|invoicing|partners|maintenance|einvoicing|hr|rentals|pricing|advanced_reports'
 PERM_RE = re.compile(r"['\"]((?:%s)\.[a-z_]+)['\"]" % APPS)
 
 

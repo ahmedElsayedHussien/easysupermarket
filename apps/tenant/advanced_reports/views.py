@@ -3,6 +3,7 @@ source: the user builds it from the source's own choices — «اعرض حسب»
 figures, a multi-select filter per dimension, the period, the comparison, the sort and top N, the view (table /
 pivot / chart / heatmap). Every choice is in the URL. Drilling down, Excel, print and «احفظ كتقرير مفضل»."""
 import io
+from functools import wraps
 from decimal import Decimal
 from urllib.parse import parse_qs, urlencode
 
@@ -62,6 +63,18 @@ def _dataset(request, key):
     return ds
 
 
+def reports_user(view):
+    """The section is closed to whom may open none of its sources — checked before any lookup (never a 404 that
+    tells an id exists)."""
+    @wraps(view)
+    def wrapper(request, *args, **kwargs):
+        if not any(ds.allowed(request.user) for ds in DATASETS.values()):
+            messages.error(request, 'مالكش صلاحية على أي تقرير متقدم.')
+            return redirect('core:main_screen')
+        return view(request, *args, **kwargs)
+    return login_required(wrapper)
+
+
 def _is_admin(user):
     from apps.tenant.core.access import is_tenant_admin
     return is_tenant_admin(user)
@@ -69,7 +82,7 @@ def _is_admin(user):
 
 # --- the section's page ------------------------------------------------------------------------------------------
 
-@login_required
+@reports_user
 def index(request):
     user = request.user
     groups = {}
@@ -79,16 +92,13 @@ def index(request):
                                                                'url': screen_url(p.selection, preset=p.key)})
     sources = [{'label': ds.label, 'url': reverse('advanced_reports:source', args=[ds.key])}
                for ds in DATASETS.values() if ds.allowed(user)]
-    if not sources:
-        messages.error(request, 'مالكش صلاحية على أي تقرير متقدم.')
-        return redirect('core:main_screen')
     saved = [s for s in SavedReport.visible_to(user).select_related('owner')
              if s.dataset in DATASETS and DATASETS[s.dataset].allowed(user)]
     return render(request, 'advanced_reports/index.html', {
         'title': 'تقارير متقدمة', 'groups': groups, 'sources': sources, 'saved': saved})
 
 
-@login_required
+@reports_user
 def preset(request, key):
     p = PRESETS.get(key)
     if p is None:
@@ -166,7 +176,7 @@ def _chart(result, measure, kind):
             'datasets': [{'label': measure.label, 'data': [float(r['values'].get(measure.key) or 0) for r in rows]}]}
 
 
-@login_required
+@reports_user
 def source(request, dataset):
     ds = _dataset(request, dataset)
     if not ds.allowed(request.user):
@@ -235,7 +245,7 @@ def source(request, dataset):
     return render(request, 'advanced_reports/report.html', ctx)
 
 
-@login_required
+@reports_user
 def options(request, dataset, dim):
     """A big table's options for a filter's search box (at most OPTIONS_LIMIT)."""
     ds = _dataset(request, dataset)
@@ -248,7 +258,7 @@ def options(request, dataset, dim):
 
 # --- saved reports ------------------------------------------------------------------------------------------------
 
-@login_required
+@reports_user
 @require_POST
 def save(request):
     ds = _dataset(request, request.POST.get('dataset', ''))
@@ -270,7 +280,7 @@ def save(request):
     return redirect(screen_url(sel, saved=report.pk))
 
 
-@login_required
+@reports_user
 def saved(request, pk):
     report = get_object_or_404(SavedReport.visible_to(request.user), pk=pk)
     ds = DATASETS.get(report.dataset)
@@ -280,7 +290,7 @@ def saved(request, pk):
     return redirect(screen_url(Selection.from_json(report.selection), saved=report.pk))
 
 
-@login_required
+@reports_user
 @require_POST
 def saved_delete(request, pk):
     report = get_object_or_404(SavedReport, pk=pk)
