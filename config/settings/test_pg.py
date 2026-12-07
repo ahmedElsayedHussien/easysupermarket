@@ -58,3 +58,6 @@ LOGGING = {
     'handlers': {'null': {'class': 'logging.NullHandler'}},
     'root': {'handlers': ['null'], 'level': 'CRITICAL'},
 }
+
+# tax engine phase 2: every screen line checked against the engine; an unexpected difference fails the test
+TAX_ENGINE_STRICT = True

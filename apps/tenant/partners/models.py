@@ -189,7 +189,7 @@ class Partner(models.Model):
         partner = cls.objects.filter(is_cash_customer=True, partner_type__in=[cls.CUSTOMER, cls.BOTH]).order_by('pk').first()
         if partner is None:
             partner = cls.objects.create(name='عميل نقدي', partner_type=cls.CUSTOMER, is_active=True,
-                                         is_cash_customer=True)
+                                         is_cash_customer=True, is_taxable=False)
         return partner
 
 
@@ -257,6 +257,8 @@ class Partner(models.Model):
 
     def save(self, *args, **kwargs):
         created = self._state.adding
+        if self.is_cash_customer or self.is_rep_shortage:
+            self.is_taxable = False                      # the walk-in / the shortage customer is never «خاضع»
         self._guard_card()
         if self.sales_rep_id and self.rep_assignment_error():
             raise ValidationError(self.rep_assignment_error())

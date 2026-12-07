@@ -661,6 +661,8 @@ def price_cart(rep, user, rows, partner=None, invoice_disc=ZERO, invoice_disc_ty
             raise ValidationError(f'"{p.name}": الخصم ({eff:.2f}%) أكبر من المسموح لك ({cap.normalize():f}%).')
         rate = vat_rate if (p.tax_rate or ZERO) > 0 else ZERO
         wht_rate = cust_wht_rate
+        from apps.tenant.accounting.taxes import compare_with_engine
+        compare_with_engine('rep_app', rate, wht_rate, p, customer, 'RETURN_SALE' if returning else 'SALE')
         # the very computation InvoiceLine.save() does with discount_fixed=disc: the rep sees the saved figures
         a = line_amounts(i['qty'], i['price'], discount_fixed=disc, tax_rate=rate, wht_rate=wht_rate)
         disc, sub, tax, wht = a['discount'], a['subtotal'], a['tax'], a['wht']

@@ -109,7 +109,7 @@
                     <small class="text-muted d-block">فواتير المندوب بتتحسب ضرايبها من هنا بس — المندوب مش بيقدر يغيّرها. الصنف المعفي (ضريبته 0%) بيفضل معفي.</small></div>
                 <div class="col-md-6">
                     <label class="form-check-label" style="display:flex; gap:.4rem; align-items:center;">
-                        <input type="checkbox" name="is_taxable" {% if not partner or partner.is_taxable %}checked{% endif %}> خاضع للضريبة</label>
+                        <input type="checkbox" name="is_taxable" {% if partner.is_cash_customer or partner.is_rep_shortage %}disabled{% elif not partner or partner.is_taxable %}checked{% endif %}> خاضع للضريبة{% if partner.is_cash_customer %} <small class="text-muted">(العميل النقدي مش خاضع)</small>{% endif %}</label>
                     <label class="d-block mt-1">الخصم والإضافة الافتراضي
                         <select name="default_deduct_tax" class="form-select form-select-sm">
                             <option value="">— من غير —</option>

@@ -220,6 +220,8 @@ def _lines(user, rows, partner, warehouse, header_pct, quoted=None, quoted_reaso
             raise ValidationError(f'"{p.name}": الخصم لازم يكون بين 0 و 100%.')
         tax_rate = office_line_tax_rate(p)
         wht_rate = (p.withholding_tax_rate or ZERO) if with_wht else ZERO
+        from apps.tenant.accounting.taxes import compare_with_engine
+        compare_with_engine('office', tax_rate, wht_rate, p, partner, 'SALE')     # phase 2 parity (tests only)
 
         if p.product_type == 'SERIALIZED':
             picked = [int(s) for s in (r.get('serial_ids') or []) if str(s).isdigit()]

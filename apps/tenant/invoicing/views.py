@@ -732,6 +732,10 @@ def purchase_invoice_view(request):
                                 wht_r = product.withholding_tax_rate or Decimal('0')
                             else:
                                 wht_r = Decimal('0')
+                        if vat_percentage is None:              # phase 2 parity (tests only)
+                            from apps.tenant.accounting.taxes import DEFAULT, compare_with_engine
+                            compare_with_engine('purchase', tax_r, wht_r, product, supplier, invoice_type,
+                                                deduct_tax=deduct_tax if deduct_mode else DEFAULT)
                         
                         uom_id_val = uom_id if uom_id and uom_id != '' else None
                         
@@ -1732,6 +1736,10 @@ def complete_sale(request):
                     client_wht = _to_decimal(item.get('wht_rate', 0), 'الخصم والإضافة')
                     tax_rate = (product.tax_rate or Decimal('0')) if client_tax > 0 else Decimal('0')
                     wht_rate = (product.withholding_tax_rate or Decimal('0')) if client_wht > 0 else Decimal('0')
+                    from apps.tenant.accounting.taxes import compare_with_engine, first_active
+                    compare_with_engine('pos', tax_rate, wht_rate, product, partner, 'SALE',      # phase 2 parity
+                                        pos_vat_choice=client_tax > 0,
+                                        deduct_tax=first_active('DEDUCT') if client_wht > 0 else None)
 
                     # --- Serial validation ---
                     serial_item = None
