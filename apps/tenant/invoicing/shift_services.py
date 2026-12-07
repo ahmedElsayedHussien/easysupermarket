@@ -240,11 +240,6 @@ def _entry_ids(*querysets):
     return ids
 
 
-# the documents the breakdown of shift_cash_summary covers (their entries are not «other movements»)
-BREAKDOWN_MODELS = {('invoicing', 'invoice'), ('accounting', 'voucher'), ('accounting', 'internaltransfer'),
-                    ('rentals', 'rental'), ('maintenance', 'maintenanceticket'), ('accounting', 'eservicetransaction')}
-
-
 def drawer_ledger(session, covered=frozenset()):
     """(net movement of the drawer's account posted during the shift — entries created between start and end,
     without the shift's own variance entry; the cash drop at close comes after the end —, [the entries of
@@ -270,7 +265,7 @@ def drawer_ledger(session, covered=frozenset()):
     for row in (items.values('entry_id', 'entry__reference', 'entry__description', 'entry__content_type__app_label',
                              'entry__content_type__model')
                 .annotate(d=Sum('debit'), c=Sum('credit')).order_by('entry_id')):
-        if row['entry_id'] in covered or                 (row['entry__content_type__app_label'], row['entry__content_type__model']) in BREAKDOWN_MODELS:
+        if row['entry_id'] in covered:          # the breakdown counted it (a voucher made yesterday is not)
             continue
         others.append({'entry_id': row['entry_id'], 'reference': row['entry__reference'],
                        'description': row['entry__description'], 'amount': (row['d'] or ZERO) - (row['c'] or ZERO)})

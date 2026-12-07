@@ -161,6 +161,15 @@
         <button type="button" onclick="window.print()" class="btn-outline-light">
             <i class="fas fa-print"></i> طباعة السند
         </button>
+        {% if voucher.status == 'DRAFT' and voucher.pos_session and voucher.pos_session.status == 'CLOSED' and perms.accounting.change_voucher %}
+        <form action="{% url 'accounting:voucher_unlink_shift' voucher.pk %}" method="post" style="margin: 0;">
+            {% csrf_token %}
+            <button type="submit" class="btn-outline-light" title="الوردية #{{ voucher.pos_session_id }} اتقفلت — السند مايترحّلش عليها"
+                    onclick="return confirm('فك ربط السند بالوردية المقفولة #{{ voucher.pos_session_id }}؟ بعدها يترحّل عادي.');">
+                <i class="fas fa-unlink"></i> فك الربط بالوردية
+            </button>
+        </form>
+        {% endif %}
         {% if voucher.status == 'DRAFT' %}
         <form action="{% url 'accounting:voucher_confirm' voucher.pk %}" method="post" style="margin: 0;">
             {% csrf_token %}

@@ -1200,6 +1200,29 @@ class VoucherDetailView(CustomPermissionRequiredMixin, DetailView):
             context['create_name'] = 'إضافة سند صرف جديد'
         return context
 
+class VoucherUnlinkShiftView(CustomPermissionRequiredMixin, View):
+    """«فك الربط بالوردية»: a DRAFT voucher left on a shift that has closed is freed from it (a document is never
+    posted on a closed shift), then posted as usual — in the next shift of the same drawer it shows under
+    «حركات تانية على الخزنة». Logged."""
+    permission_required = 'accounting.change_voucher'
+
+    def post(self, request, pk):
+        from apps.tenant.core.audit import _write
+        from apps.tenant.invoicing.models import POSSession
+        with transaction.atomic():
+            voucher = get_object_or_404(scope_vouchers(Voucher.objects.select_for_update(of=('self',)), request.user),
+                                        pk=pk)
+            shift = voucher.pos_session
+            if voucher.status != Voucher.DRAFT or shift is None or shift.status != POSSession.CLOSED:
+                messages.error(request, 'فك الربط لسند مسودة مربوط بوردية اتقفلت بس.')
+                return redirect('accounting:voucher_detail', pk=pk)
+            Voucher.objects.filter(pk=pk).update(pos_session=None)
+            _write('UPDATE', voucher, changes={'فك الربط بالوردية': [f'وردية #{shift.pk}', None]}, user=request.user,
+                   request=request)
+        messages.success(request, f'اتفك ربط السند بالوردية #{shift.pk} — تقدر ترحّله دلوقتي.')
+        return redirect('accounting:voucher_detail', pk=pk)
+
+
 class VoucherConfirmView(CustomPermissionRequiredMixin, View):
     permission_required = 'accounting.change_voucher'
 

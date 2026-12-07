@@ -138,3 +138,43 @@ class ReturnNoInvoiceTests(Base):
         r = self.post(treasury_id=empty.id)
         self.assertContains(r, 'مش مكفي')
         self.assertFalse(self.returns().exists())
+
+
+class UnlinkVoucherTests(Base):
+    """A draft voucher left on a closed shift: «فك الربط بالوردية», then posted; the next shift on the same drawer
+    shows it under «حركات تانية على الخزنة»."""
+
+    def test_unlink_then_post_and_the_next_shift_lists_it(self):
+        from apps.tenant.accounting.models import Voucher
+        from apps.tenant.core.models import AuditLog
+        from apps.tenant.invoicing.shift_services import shift_cash_summary
+        s = self.open_shift()
+        v = Voucher.objects.create(voucher_type=Voucher.RECEIPT, amount=D('40'), partner=self.w.customer,
+                                   account=self.w.customer.receivable_account, payment_method=Voucher.CASH,
+                                   treasury=self.w.treasury, pos_session=s)
+        self.close(s, D('1000'), shown=D('1000'))
+        with self.assertRaisesMessage(ValidationError, 'اتقفلت'):
+            Voucher.objects.get(pk=v.pk).confirm_voucher()
+        login(self.client, self.w.admin)
+        r = self.client.get(reverse('accounting:voucher_detail', args=[v.pk]))
+        self.assertContains(r, 'فك الربط بالوردية')
+        self.client.post(reverse('accounting:voucher_unlink_shift', args=[v.pk]))
+        self.assertIsNone(Voucher.objects.get(pk=v.pk).pos_session_id)
+        self.assertTrue(AuditLog.objects.filter(object_id=str(v.pk), changes__has_key='فك الربط بالوردية').exists())
+        Voucher.objects.filter(pk=v.pk).update(created_at=s.start_time)     # it was made yesterday
+        nxt = self.open_shift()
+        Voucher.objects.get(pk=v.pk).confirm_voucher()
+        summary = shift_cash_summary(nxt)
+        self.assertEqual(summary['expected_balance'], D('1040'))
+        self.assertEqual(summary['total_other_movements'], D('40'))
+        self.assertEqual([r['amount'] for r in summary['other_movements']], [D('40')])
+
+    def test_only_a_draft_on_a_closed_shift(self):
+        from apps.tenant.accounting.models import Voucher
+        s = self.open_shift()
+        v = Voucher.objects.create(voucher_type=Voucher.RECEIPT, amount=D('5'), partner=self.w.customer,
+                                   account=self.w.customer.receivable_account, payment_method=Voucher.CASH,
+                                   treasury=self.w.treasury, pos_session=s)
+        login(self.client, self.w.admin)
+        self.client.post(reverse('accounting:voucher_unlink_shift', args=[v.pk]))
+        self.assertEqual(Voucher.objects.get(pk=v.pk).pos_session_id, s.pk)       # the shift is still open

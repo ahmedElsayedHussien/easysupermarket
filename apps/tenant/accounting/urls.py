@@ -72,6 +72,7 @@ urlpatterns = [
     path('vouchers/<int:pk>/', views.VoucherDetailView.as_view(), name='voucher_detail'),
     path('vouchers/<int:pk>/update/', views.VoucherUpdateView.as_view(), name='voucher_update'),
     path('vouchers/<int:pk>/confirm/', views.VoucherConfirmView.as_view(), name='voucher_confirm'),
+    path('vouchers/<int:pk>/unlink-shift/', views.VoucherUnlinkShiftView.as_view(), name='voucher_unlink_shift'),
     path('vouchers/<int:pk>/cancel/', views.VoucherCancelView.as_view(), name='voucher_cancel'),
 
     # POS Machines (ماكينات الدفع الإلكتروني)
