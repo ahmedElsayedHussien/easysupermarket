@@ -27,6 +27,8 @@
                     <span class="badge" style="background: rgba(239, 68, 68, 0.15); color: #ef4444; padding: 8px 16px; font-size: 1rem; border-radius: 8px; font-weight: bold; border: 1px solid rgba(239, 68, 68, 0.4); display: flex; align-items: center; justify-content: center; gap: 8px;">
                         <i class="fas fa-check-circle"></i> مرتجعة بالكامل
                     </span>
+                    {% elif return_refusal %}
+                    <span class="badge" style="background: rgba(245,158,11,.15); color:#f59e0b; padding:8px 12px; border-radius:8px;">{{ return_refusal }}</span>
                     {% else %}
                     <button class="btn" onclick="openReturnModal()" style="background: linear-gradient(135deg, #ff7300, #ff9500); color: white; font-weight: bold; border: none; box-shadow: 0 4px 10px rgba(255, 115, 0, 0.3); border-radius: 8px;">🔄 إرجاع أصناف</button>
                     {% endif %}

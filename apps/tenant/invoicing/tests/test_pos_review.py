@@ -172,3 +172,45 @@ class CashCustomerFlagTests(Base):
         importlib.import_module('apps.tenant.partners.migrations.0013_is_cash_customer').flag(apps, None)
         self.assertTrue(Partner.objects.get(pk=walk_in.pk).is_cash_customer)
         self.assertFalse(Partner.objects.get(pk=real.pk).is_cash_customer)
+
+
+class ReturnBranchTests(Base):
+    """6) a return is made in the invoice's own branch; an admin may (logged)."""
+
+    def setUp(self):
+        super().setUp()
+        from django.contrib.auth import get_user_model
+        from apps.tenant.core.tests.factories import add_perms
+        add_perms(self.w.cashier, 'invoicing.add_sales_return')
+        self.w.cashier = get_user_model().objects.get(pk=self.w.cashier.pk)       # fresh permission cache
+
+    def other_branch_sale(self):
+        from apps.tenant.core.tests.factories import make_warehouse
+        b = make_branch('فرع ب', code='BB')
+        wh = make_warehouse(b, 'مخزن ب')
+        stock_in(self.w.product, wh, 10, '4')
+        return make_invoice(self.w, lines=[(self.w.product, 3, 10)], payment_type='CREDIT', branch=b, warehouse=wh)
+
+    def test_a_cashier_cannot_return_another_branchs_invoice(self):
+        sale = self.other_branch_sale()
+        self.open_shift(self.w.cashier)                                   # his shift: branch A
+        login(self.client, self.w.cashier)
+        r = self.ret(sale, 1, 'CREDIT')
+        self.assertEqual(r['status'], 'error')
+        self.assertIn('المرتجع من نفس الفرع بس', r['message'])
+        self.assertFalse(Invoice.objects.filter(invoice_type=Invoice.RETURN_SALE).exists())
+
+    def test_an_admin_may_and_it_is_logged(self):
+        from apps.tenant.core.models import AuditLog
+        sale = self.other_branch_sale()
+        r = self.ret(sale, 1, 'CREDIT')
+        self.assertEqual(r['status'], 'success', r)
+        log = AuditLog.objects.filter(changes__has_key='مرتجع من فرع تاني').latest('id')
+        self.assertEqual(log.user, self.w.admin)
+        self.assertIn(sale.invoice_number, ' '.join(log.changes['مرتجع من فرع تاني']))
+
+    def test_the_same_branch_is_fine_for_the_cashier(self):
+        sale = make_invoice(self.w, lines=[(self.w.product, 3, 10)], payment_type='CREDIT')
+        self.open_shift(self.w.cashier)
+        login(self.client, self.w.cashier)
+        self.assertEqual(self.ret(sale, 1, 'CREDIT')['status'], 'success')

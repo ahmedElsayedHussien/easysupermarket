@@ -959,6 +959,7 @@ def invoice_detail(request, invoice_id):
     return_treasuries = scoped_treasuries(request.user)
     open_session = POSSession.objects.filter(user=request.user, status=POSSession.OPEN).select_related('treasury').first()
     money_allowance = None
+    return_refusal = return_branch_refusal(request, invoice) if not is_admin_user(request.user) else None
     if invoice.status == Invoice.POSTED and invoice.invoice_type in (Invoice.SALE, Invoice.PURCHASE):
         from apps.tenant.invoicing.return_rules import money_refund_allowance
         money_allowance = money_refund_allowance(invoice)
@@ -971,6 +972,7 @@ def invoice_detail(request, invoice_id):
     context = {
         'invoice': invoice,
         'lines': lines,
+        'return_refusal': return_refusal,
         'invoice_has_bonus': invoice.lines.filter(is_bonus=True).exists(),
         'is_fully_returned': is_fully_returned,
         'has_returns': has_returns,
@@ -1947,6 +1949,16 @@ RECEIPT_TITLES = {
 
 @login_required
 @require_POST
+def return_branch_refusal(request, invoice):
+    """Why ``invoice`` may not be returned here, or None: a return is made in the invoice's own branch — the
+    branch of the user's open shift, else his working branch. (An admin may still do it, logged.)"""
+    session = POSSession.objects.filter(user=request.user, status=POSSession.OPEN).select_related('branch').first()
+    here = session.branch if session is not None and session.branch_id else get_working_branch(request)
+    if here is None or invoice.branch_id == here.id:
+        return None
+    return f'الفاتورة دي من فرع «{invoice.branch}» — المرتجع من نفس الفرع بس.'
+
+
 def process_invoice_return(request, invoice_id):
     """Return items of a posted invoice — THE way to make a return: a sales return needs
     invoicing.add_sales_return, a purchase return invoicing.add_purchase_invoice."""
@@ -1965,6 +1977,9 @@ def process_invoice_return(request, invoice_id):
         
         if original_invoice.invoice_type not in [Invoice.SALE, Invoice.PURCHASE]:
             return JsonResponse({'status': 'error', 'message': 'لا يمكن إرجاع هذه الفاتورة.'})
+        other_branch = return_branch_refusal(request, original_invoice)
+        if other_branch and not is_admin_user(request.user):
+            return JsonResponse({'status': 'error', 'message': other_branch}, status=403)
             
         return_type = Invoice.RETURN_SALE if original_invoice.invoice_type == Invoice.SALE else Invoice.RETURN_PURCHASE
         
@@ -2164,7 +2179,12 @@ def process_invoice_return(request, invoice_id):
             # Confirm
             from apps.tenant.services.invoice_service import confirm_invoice
             confirmed_return = confirm_invoice(return_invoice.id)
-            
+            if other_branch:                    # an admin returning another branch's invoice: logged
+                from apps.tenant.core.audit import _write
+                _write('CREATE', confirmed_return, changes={'مرتجع من فرع تاني': [
+                    f'الفاتورة {original_invoice.invoice_number} ({original_invoice.branch})',
+                    f'المرتجع {confirmed_return.invoice_number}']}, user=request.user, request=request)
+
             return JsonResponse({'status': 'success', 'invoice_id': confirmed_return.id})
             
     except Exception as e:
