@@ -51,12 +51,12 @@ def _rental_document_lines(rental):
     return [(service_product('RENT'), rental.days_rented, rental.daily_rate, None)]
 
 
-def _vat_account():
-    """The added tax's sales account (the first active «تُضاف» type — the rent's tax), through ربط الحسابات."""
-    from apps.tenant.accounting.taxes import first_active
-    from apps.tenant.services.journal_service import _get_system_account
-    t = first_active('ADD')
-    return _get_system_account(t.sales_account_code if t is not None else '2130')
+def _tax_lines(document, desc, credit):
+    """The entry lines of ``document``'s added taxes, one per tax account (line_taxes.document_tax_postings):
+    credited on the contract / the penalty, debited on the refund."""
+    from apps.tenant.invoicing.line_taxes import document_tax_postings
+    return [(acc, ZERO if credit else amount, amount if credit else ZERO, f'{"، ".join(names)} - {desc}')
+            for acc, amount, names in document_tax_postings(document)]
 
 
 def _money_account(treasury, ewallet):
@@ -295,8 +295,7 @@ class Rental(models.Model):
             gross = total + self.vat_amount                   # the customer pays the VAT on top of the (net) rent
             desc = f'إثبات إيراد تأجير المعدة ({equipment.name}) للعميل {self.customer.name}'
             lines = [(customer_account, gross, ZERO, desc), (revenue_account, ZERO, total, desc)]
-            if self.vat_amount > 0:
-                lines.append((_vat_account(), ZERO, self.vat_amount, f'ضريبة قيمة مضافة - {desc}'))
+            lines += _tax_lines(self.service_invoice, desc, credit=True)
             self.accrual_journal_entry = self._post('ACR', desc, lines, user, date=self.start_date)
             if payment_account is not None:
                 desc = f'سداد إيجار المعدة ({equipment.name}) نقداً من العميل {self.customer.name}'
@@ -357,6 +356,7 @@ class Rental(models.Model):
                     lines=[(service_product('RENT_PENALTY'), 1, penalty_amount, None)],
                     notes=f'غرامة عقد إيجار #{self.pk}',
                     original_lines=list(locked.service_invoice.lines.all()[:1]))
+            from apps.tenant.invoicing.line_taxes import check_document_postings
             refund_vat = docs['refund_invoice'].tax_amount if docs.get('refund_invoice') else ZERO
             penalty_vat = docs['penalty_invoice'].tax_amount if docs.get('penalty_invoice') else ZERO
             net_amount = (refund_amount + refund_vat) - (penalty_amount + penalty_vat)
@@ -377,17 +377,17 @@ class Rental(models.Model):
                 desc = f'غرامة تأخير/تلف معدة ({name}) على العميل {self.customer.name} | مبلغ الغرامة: {penalty_amount} ج.م'
                 lines = [(customer_account, penalty_amount + penalty_vat, ZERO, desc),
                          (penalty_revenue_acc, ZERO, penalty_amount, desc)]
-                if penalty_vat > 0:
-                    lines.append((_vat_account(), ZERO, penalty_vat, f'ضريبة قيمة مضافة - {desc}'))
+                lines += _tax_lines(docs.get('penalty_invoice'), desc, credit=True)
                 fields['penalty_journal_entry'] = self._post('PEN', desc, lines, user)
+                check_document_postings(docs.get('penalty_invoice'), fields['penalty_journal_entry'])
             if refund_amount > 0:
                 desc = (f'تسوية إيراد مبكر وإرجاع معدة ({name}) للعميل {self.customer.name} | '
                         f'مبلغ المرتجع: {refund_amount} ج.م')
                 lines = [(revenue_account, refund_amount, ZERO, desc),
                          (customer_account, ZERO, refund_amount + refund_vat, desc)]
-                if refund_vat > 0:
-                    lines.append((_vat_account(), refund_vat, ZERO, f'ضريبة قيمة مضافة - {desc}'))
+                lines += _tax_lines(docs.get('refund_invoice'), desc, credit=False)
                 fields['refund_journal_entry'] = self._post('REF', desc, lines, user)
+                check_document_postings(docs.get('refund_invoice'), fields['refund_journal_entry'])
             if payment_account is not None:
                 if net_amount > 0:
                     desc = f'سداد صافي مستحقات إرجاع معدة ({name}) للعميل {self.customer.name} | الصافي: {net_amount} ج.م'

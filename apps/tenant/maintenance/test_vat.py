@@ -176,3 +176,57 @@ class TicketPageTaxRowsTests(Base):
         self.assertNotIn(TaxType.objects.get(code='VAT').name, html)
         self.assertNotIn('الضرايب (تقديري', html)
         assertInventoryMatchesLedger(self)
+
+
+class TwoAddedTaxesTests(Base):
+    """Two «تُضاف» taxes (14% and 5%) on two accounts: the contract, its refund and penalty, and a ticket each book
+    every tax on its own account — from their service documents' tax lines."""
+
+    def setUp(self):
+        from apps.tenant.accounting.models import Account
+        vat_out = Account.objects.get(code='2130')
+        Account.objects.create(code='2138', name='ضريبة الجدول - مبيعات', account_type=vat_out.account_type,
+                               parent=vat_out.parent)
+        vat_in = Account.objects.get(code='1190')
+        Account.objects.create(code='1198', name='ضريبة الجدول - مشتريات', account_type=vat_in.account_type,
+                               parent=vat_in.parent)
+        TaxType.objects.create(name='ضريبة جدول 5%', kind=TaxType.ADD, rate=D('5'), sales_account_code='2138',
+                               purchase_account_code='1198', eta_type='T2', eta_subtype='Tbl01', sequence=5)
+        self.eq = Equipment.objects.create(name='خلاطة', code=f'EQ2-{Equipment.objects.count() + 1}',
+                                           daily_rate=D('100'))
+
+    def net(self, entry, code):
+        agg = entry.items.filter(account=account(code)).aggregate(d=Sum('debit'), c=Sum('credit'))
+        return (agg['d'] or D('0')) - (agg['c'] or D('0'))
+
+    def test_the_rental_its_refund_and_penalty_book_each_tax_on_its_account(self):
+        r = Rental.objects.create(equipment=self.eq, customer=self.w.customer, days_rented=2,
+                                  payment_method=Rental.PAYMENT_CREDIT, created_by=self.w.admin)
+        r.post_rental(user=self.w.admin)
+        r = Rental.objects.get(pk=r.pk)                                    # rent 200: 28 + 10
+        self.assertEqual(r.vat_amount, D('38'))
+        e = r.accrual_journal_entry
+        self.assertEqual((self.net(e, '2130'), self.net(e, '2138')), (D('-28'), D('-10')))
+        self.assertEqual(sorted(t['amount'] for t in r.service_invoice.tax_rows), [D('10'), D('28')])
+        self.fund('300')
+        r.return_equipment(refund_amount=D('50'), penalty_amount=D('20'), refund_method='account_balance',
+                           user=self.w.admin)
+        r = Rental.objects.get(pk=r.pk)
+        e = r.refund_journal_entry                                         # refund 50: 7 + 2.50 back
+        self.assertEqual((self.net(e, '2130'), self.net(e, '2138')), (D('7'), D('2.50')))
+        e = r.penalty_journal_entry                                        # penalty 20: 2.80 + 1
+        self.assertEqual((self.net(e, '2130'), self.net(e, '2138')), (D('-2.80'), D('-1')))
+        self.assertEqual((r.refund_invoice.tax_amount, r.penalty_invoice.tax_amount), (D('9.50'), D('3.80')))
+
+    def test_a_ticket_books_each_tax_on_its_account(self):
+        t = MaintenanceTicket.objects.create(branch=self.w.branch, customer=self.w.customer, device_model='موبايل',
+                                             issue_description='شاشة', labor_cost=D('100'))
+        TicketPart(ticket=t, product=self.w.product, warehouse=self.w.warehouse, quantity=D('2'),
+                   selling_price=D('50')).save()
+        t = MaintenanceTicket.objects.get(pk=t.pk)
+        t.deliver(self.w.admin, payment_method=MaintenanceTicket.PAYMENT_CREDIT)
+        t = MaintenanceTicket.objects.get(pk=t.pk)                         # 200: 28 + 10
+        self.assertEqual((t.vat_amount, t.service_invoice.tax_amount), (D('38'), D('38')))
+        e = t.journal_entry
+        self.assertEqual((self.net(e, '2130'), self.net(e, '2138')), (D('-28'), D('-10')))
+        assertInventoryMatchesLedger(self)

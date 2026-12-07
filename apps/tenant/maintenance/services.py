@@ -120,10 +120,10 @@ def post_maintenance_journal(ticket, user) -> JournalEntry:
         lines.append((acc_revenue_m, Decimal('0'), labor, 'إيرادات المصنعية'))
     if parts_s > 0:
         lines.append((acc_revenue_s, Decimal('0'), parts_s, 'إيرادات بيع قطع الغيار'))
-    if vat > 0:                                   # each added tax on its type's account (the tax engine)
-        from apps.tenant.maintenance.models import ticket_tax_postings
-        for code, amount, names in ticket_tax_postings(ticket):
-            lines.append((_get_system_account(code), Decimal('0'), amount, f'{"، ".join(names)} - صيانة #{ticket.id}'))
+    # each added tax on its own account — from its service document's tax lines (none without one)
+    from apps.tenant.invoicing.line_taxes import document_tax_postings
+    for acc, amount, names in document_tax_postings(ticket.service_invoice if ticket.service_invoice_id else None):
+        lines.append((acc, Decimal('0'), amount, f'{"، ".join(names)} - صيانة #{ticket.id}'))
     if wip_cost > 0:
         lines.append((_get_system_account('1146'), Decimal('0'), wip_cost, 'قطع الغيار من «تحت التنفيذ»'))
     if stock_cost > 0:

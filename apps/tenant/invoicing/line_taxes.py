@@ -62,16 +62,33 @@ def write_service_summary(owner):
     return owner.vat_amount
 
 
+def document_tax_postings(invoice):
+    """[(account, amount, names)] of a document's «تُضاف» taxes — its InvoiceLineTax rows grouped by each type's
+    account (as saved on the row), through ربط الحسابات: what a ticket's / a contract's entries book, one line per
+    tax account. Empty for no document."""
+    from collections import OrderedDict
+    from apps.tenant.services.journal_service import _get_system_account
+    from .models import InvoiceLineTax
+    if invoice is None:
+        return []
+    groups = OrderedDict()
+    for t in (InvoiceLineTax.objects.filter(line__invoice=invoice, kind='ADD').select_related('tax_type')
+              .order_by('tax_type__sequence', 'tax_type_id', 'id')):
+        g = groups.setdefault(t.account_code, [ZERO, []])
+        g[0] += t.amount
+        if t.tax_type.name not in g[1]:
+            g[1].append(t.tax_type.name)
+    return [(_get_system_account(code), amount, names) for code, (amount, names) in groups.items() if amount]
+
+
 def check_service_summary(owner, entry, preview=None):
     """Test-only (settings.TAX_POSTING_STRICT): the ticket's / contract's vat_amount is the sum of its service
-    document's «تُضاف» tax lines, what the screen showed before (``preview``), and what ``entry`` booked on the added
-    taxes' accounts."""
+    document's «تُضاف» tax lines and what the screen showed before (``preview``); ``entry`` booked, account by account,
+    exactly its document's taxes of that account (check_document_postings)."""
     from django.conf import settings
     if not getattr(settings, 'TAX_POSTING_STRICT', False):
         return
     from django.db.models import Sum
-    from apps.tenant.accounting.models import TaxType
-    from apps.tenant.services.journal_service import _get_system_account
     from .models import InvoiceLineTax
     doc_add = ZERO
     if owner.service_invoice_id:
@@ -79,13 +96,26 @@ def check_service_summary(owner, entry, preview=None):
             s=Sum('amount'))['s'] or ZERO
     if owner.vat_amount != doc_add or (preview is not None and preview != doc_add):
         raise AssertionError(f'{owner}: vat_amount {owner.vat_amount} / preview {preview} != service document {doc_add}')
-    if entry is not None:
-        accounts = {_get_system_account(c).pk for c in
-                    TaxType.objects.filter(kind=TaxType.ADD).values_list('sales_account_code', flat=True)}
-        got = entry.items.filter(account_id__in=accounts).aggregate(d=Sum('debit'), c=Sum('credit'))
+    check_document_postings(owner.service_invoice if owner.service_invoice_id else None, entry)
+
+
+def check_document_postings(invoice, entry):
+    """Test-only (settings.TAX_POSTING_STRICT): on every added tax's account, ``entry`` booked exactly ``invoice``'s
+    tax lines of that account (nothing when there is no document)."""
+    from django.conf import settings
+    if not getattr(settings, 'TAX_POSTING_STRICT', False) or entry is None:
+        return
+    from django.db.models import Sum
+    from apps.tenant.accounting.models import TaxType
+    from apps.tenant.services.journal_service import _get_system_account
+    expected = {acc.pk: amount for acc, amount, _n in document_tax_postings(invoice)}
+    for code in set(TaxType.objects.filter(kind=TaxType.ADD).values_list('sales_account_code', flat=True)):
+        acc = _get_system_account(code)
+        got = entry.items.filter(account=acc).aggregate(d=Sum('debit'), c=Sum('credit'))
         booked = abs((got['d'] or ZERO) - (got['c'] or ZERO))
-        if booked != doc_add:
-            raise AssertionError(f'{owner}: journal VAT {booked} != service document {doc_add}')
+        if booked != expected.get(acc.pk, ZERO):
+            raise AssertionError(f'{entry.reference}: account {code} booked {booked}, '
+                                 f'document {expected.get(acc.pk, ZERO)}')
 
 
 def resolve_deduct(partner, deduct_tax, pos):
