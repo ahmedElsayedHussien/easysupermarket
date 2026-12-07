@@ -60,7 +60,13 @@ class ReturnBoxTests(Base):
         self.assertIn('مش موجود', r['message'])
 
     def test_the_chosen_wallet_is_used(self):
+        from apps.tenant.accounting.models import JournalEntry, JournalItem
+        from apps.tenant.core.tests.factories import account
         wallet = make_ewallet('فودافون')
+        e = JournalEntry.objects.create(reference='FUND-W', description='رصيد المحفظة', date='2026-01-01')
+        JournalItem.objects.create(entry=e, account=wallet.account, debit=D('100'), credit=0)
+        JournalItem.objects.create(entry=e, account=account('3100'), debit=0, credit=D('100'))
+        e.post()                                                            # a refund never empties a box below 0
         sale = make_invoice(self.w, lines=[(self.w.product, 3, 10)], payment_type='CASH')
         r = self.ret(sale, 1, 'EWALLET', ewallet_id=wallet.id)
         self.assertEqual(r['status'], 'success', r)
@@ -87,3 +93,47 @@ class SaleBoxTests(Base):
         self.open_shift(self.w.admin)
         r = self.sale(payment_type='CARD', bank_account_id=bank.id)
         self.assertTrue(r.json().get('success'), r.json())
+
+
+class VanWarehouseTests(Base):
+    """3) the shop never sells from a rep's van."""
+
+    def test_a_sale_from_a_van_is_refused(self):
+        from apps.tenant.inventory.models import Warehouse
+        from apps.tenant.invoicing.models import SalesRep
+        from apps.tenant.core.tests.factories import make_user
+        van = Warehouse.objects.create(name='عربية 1', branch=self.w.branch)
+        rep_user = make_user(role='SALES_REP', branch=self.w.branch)
+        SalesRep.objects.create(employee=rep_user.employee_profile, van_warehouse=van)
+        self.open_shift(self.w.admin)
+        r = self.sale(warehouse_id=van.id)
+        self.assertFalse(r.json()['success'])
+        self.assertIn('عربية مندوب', r.json()['error'])
+        self.assertFalse(Invoice.objects.filter(warehouse=van).exists())
+
+
+class RefundMoneyOutTests(Base):
+    """4) a refund never takes its box below zero — checked when the return is posted (confirm_invoice)."""
+
+    def test_a_cash_refund_bigger_than_the_drawer_is_refused(self):
+        empty = make_treasury(self.w.branch, 'درج فاضي')
+        sale = make_invoice(self.w, lines=[(self.w.product, 3, 10)], payment_type='CASH')   # cash into the main
+        r = self.ret(sale, 2, 'CASH', treasury_id=empty.id)
+        self.assertEqual(r['status'], 'error')
+        self.assertIn('مش مكفي', r['message'])
+        self.assertFalse(Invoice.objects.filter(invoice_type=Invoice.RETURN_SALE, status=Invoice.POSTED).exists())
+        sale.lines.first().refresh_from_db()
+        self.assertEqual(sale.lines.first().returned_quantity, D('0'))
+        r = self.ret(sale, 2, 'CASH', treasury_id=self.w.treasury.id)        # the drawer that holds it: fine
+        self.assertEqual(r['status'], 'success', r)
+
+    def test_the_guard_is_in_confirm_invoice_itself(self):
+        from django.core.exceptions import ValidationError
+        from apps.tenant.services.invoice_service import confirm_invoice
+        empty = make_treasury(self.w.branch, 'درج فاضي 2')
+        sale = make_invoice(self.w, lines=[(self.w.product, 3, 10)], payment_type='CASH')
+        ret = make_invoice(self.w, invoice_type='RETURN_SALE', lines=[(self.w.product, 1, 10)], payment_type='CASH',
+                           treasury=empty, parent_invoice=sale, confirm=False)
+        with self.assertRaisesMessage(ValidationError, 'مش مكفي'):
+            confirm_invoice(ret.id)
+        self.assertEqual(Invoice.objects.get(pk=ret.pk).status, Invoice.DRAFT)

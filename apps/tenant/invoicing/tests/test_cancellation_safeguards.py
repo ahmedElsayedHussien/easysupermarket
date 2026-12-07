@@ -92,7 +92,9 @@ class CancellationSafeguardsTests(TestCase):
 
     def test_cancel_return_sale_with_resold_stock_is_rejected(self):
         """Cancelling a customer sales return whose stock was resold is rejected."""
-        # 1. Customer returns 5 units
+        # 1. Customer returns 5 units (refunded in cash: the drawer holds it — a refund never empties it below 0)
+        from apps.tenant.invoicing.tests.test_shift_drawer import put_cash
+        put_cash(self.w.treasury, D('500'))
         ret_sale = make_invoice(
             self.w, invoice_type='RETURN_SALE', lines=[(self.p, 5, 100)], partner=self.w.customer
         )

@@ -1019,9 +1019,22 @@ def confirm_invoice(invoice_id: int):
     """Post a DRAFT invoice (see _confirm_invoice_core), then queue it for the e-invoice system."""
     from django.db import transaction
     with transaction.atomic():
-        invoice = _confirm_invoice_core(invoice_id)
+        invoice = _guarded_refund(invoice_id, lambda: _confirm_invoice_core(invoice_id))
         _queue_einvoice(invoice)
     return invoice
+
+
+def _guarded_refund(invoice_id, operation):
+    """A sales return pays money out (cash / card / bank / wallet): the box it comes from never goes below zero
+    (guard_money_out — locked, so two refunds at once are counted in turn). Any other invoice: just run it."""
+    from apps.tenant.accounting.models import guard_money_out
+    from apps.tenant.invoicing.models import Invoice
+    row = (Invoice.objects.filter(pk=invoice_id, invoice_type=Invoice.RETURN_SALE)
+           .values('treasury__account_id', 'bank_account__account_id', 'insta_bank_account__account_id',
+                   'ewallet__account_id').first())
+    if row is None:
+        return operation()
+    return guard_money_out(list(row.values()), operation)
 
 
 def cancel_invoice(invoice_id: int, user=None):

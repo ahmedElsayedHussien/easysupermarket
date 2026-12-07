@@ -15,6 +15,15 @@ from apps.tenant.invoicing.models import Invoice, POSSession
 from apps.tenant.invoicing.return_rules import money_refund_allowance
 
 
+def _fund(acc, amount):
+    from apps.tenant.accounting.models import JournalEntry, JournalItem
+    from apps.tenant.core.tests.factories import account
+    e = JournalEntry.objects.create(reference=f'FUND-{acc.pk}', description='رصيد', date='2026-01-01')
+    JournalItem.objects.create(entry=e, account=acc, debit=amount, credit=0)
+    JournalItem.objects.create(entry=e, account=account('3100'), debit=0, credit=amount)
+    e.post()
+
+
 class ReturnRefundTests(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -44,6 +53,7 @@ class ReturnRefundTests(TestCase):
     # --- refund method different from the sale ------------------------------
     def test_cash_sale_refunded_to_ewallet(self):
         wallet = make_ewallet('فودافون كاش')
+        _fund(wallet.account, D('100'))                      # a refund never takes its box below zero
         sale = make_invoice(self.w, lines=[(self.w.product, 5, 10, 14)], payment_type='CASH')
         ret = self._ret(self._return(sale, 2, 'EWALLET', ewallet_id=wallet.id))   # 2 x 10 + 14% = 22.80
         je = ret.journal_entry
@@ -119,7 +129,9 @@ class ReturnRefundTests(TestCase):
         self.assertIsNone(ret.pos_session_id)
 
     def test_cash_refund_from_open_shift_drawer(self):
+        from apps.tenant.invoicing.tests.test_shift_drawer import put_cash
         drawer = make_treasury(self.w.branch, 'درج 2')
+        put_cash(drawer, D('100'))                            # the drawer holds the refund
         POSSession.objects.create(branch=self.w.branch, treasury=drawer, user=self.w.admin)
         sale = make_invoice(self.w, lines=[(self.w.product, 5, 10)], payment_type='CASH')
         ret = self._ret(self._return(sale, 1, 'CASH', treasury_id=self.w.treasury.id))

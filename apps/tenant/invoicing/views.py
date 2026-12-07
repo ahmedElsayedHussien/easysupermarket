@@ -75,7 +75,9 @@ def pos_view(request):
         return redirect('invoicing:pos_open_shift')
 
     products = Product.objects.filter(is_active=True).select_related('category').prefetch_related('uoms__uom')
-    warehouses = Warehouse.objects.filter(is_active=True, is_damaged=False)    # never sell from damaged goods
+    from apps.tenant.inventory.models import van_warehouse_ids
+    warehouses = (Warehouse.objects.filter(is_active=True, is_damaged=False)    # never sell from damaged goods
+                  .exclude(pk__in=van_warehouse_ids()))                         # nor from a rep's van
     
     customers = Partner.objects.filter(partner_type__in=['CUSTOMER', 'BOTH'], is_active=True)
     
@@ -1455,6 +1457,9 @@ def complete_sale(request):
                     raise _SaleAbort('المستودع المحدد غير صالح أو غير نشط', status=200)
                 if warehouse.is_damaged:
                     raise _SaleAbort('مينفعش البيع من مخزن التوالف.', status=200)
+                from apps.tenant.inventory.models import van_warehouse_ids
+                if warehouse.pk in van_warehouse_ids():
+                    raise _SaleAbort('ده مخزن عربية مندوب — البيع منه من تطبيق المندوب بس.', status=200)
                 if warehouse.branch_id and warehouse.branch_id != branch.id:
                     raise _SaleAbort('المستودع المختار لا يتبع الفرع الحالي', status=200)
 
