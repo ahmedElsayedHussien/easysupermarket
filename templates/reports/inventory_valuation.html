@@ -49,6 +49,15 @@
     </div>
 </div>
 
+{% if ledger_check %}
+<div class="card" style="margin-bottom: 1.5rem; display:flex; gap:2rem; flex-wrap:wrap; align-items:center; {% if ledger_check.gap %}border-color:#ef4444;{% endif %}">
+    <div><div style="color: var(--text-muted); font-size: .85rem;">رصيد حساب المخزون (1140)</div><div style="font-size:1.3rem; font-weight:bold;">{{ ledger_check.ledger|floatformat:"2" }}</div></div>
+    <div><div style="color: var(--text-muted); font-size: .85rem;">قيمة الدفعات</div><div style="font-size:1.3rem; font-weight:bold;">{{ ledger_check.batches|floatformat:"2" }}</div></div>
+    <div><div style="color: var(--text-muted); font-size: .85rem;">الفرق</div><div style="font-size:1.3rem; font-weight:bold; color:{% if ledger_check.gap %}#f87171{% else %}#34d399{% endif %};">{{ ledger_check.gap|floatformat:"2" }}</div></div>
+    <small class="text-muted" style="flex-basis:100%;">للشركة كلها (من غير فلتر فرع).</small>
+</div>
+{% endif %}
+
 <!-- Table Data -->
 <div class="card">
     <div class="table-container">
@@ -68,9 +77,9 @@
                     <td style="font-family: monospace;">{{ product.barcode|default:"-" }}</td>
                     <td style="font-weight: bold;">{{ product.name }}</td>
                     <td style="text-align: center;">
-                        <span class="badge badge-primary" style="font-size: 1rem;">
-                            {{ product.current_stock|floatformat:"-2" }}
-                        </span>
+                        <span class="badge {% if product.current_stock < 0 %}badge-danger{% else %}badge-primary{% endif %}" style="font-size: 1rem;" {% if product.current_stock < 0 %}title="رصيد سالب"{% endif %}>
+                            {% if product.current_stock < 0 %}⚠️ {% endif %}{{ product.current_stock|floatformat:"-2" }}
+                        </span>{% if not product.is_active %} <small class="text-muted">(موقوف)</small>{% endif %}
                     </td>
                     <td style="text-align: center; font-family: monospace;">{{ product.avg_cost|floatformat:"-2" }}</td>
                     <td style="text-align: center; color: var(--neon-cyan); font-weight: bold;">{{ product.total_value|floatformat:"-2" }} ج.م</td>

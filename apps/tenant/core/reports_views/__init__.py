@@ -38,9 +38,13 @@ from .inventory import (
 )
 from .income import (
     _get_operating_expense_account_ids,
-    IncomeStatementReportView,
-    IncomeStatementDetailView,
+    SalesAnalysisReportView,
     ExpenseReportView,
+)
+from .statements import (
+    IncomeStatementReportView,
+    BalanceSheetReportView,
+    TrialBalanceReportView,
 )
 from .treasury import (
     _scope_treasuries,
@@ -60,7 +64,6 @@ from .shift_export import (
     export_shift_detail_excel,
 )
 from .ledger import (
-    TrialBalanceReportView,
     _ledger_quick_ranges,
     GeneralLedgerReportView,
 )
@@ -104,7 +107,8 @@ __all__ = [
     'SlowMovingReportView',
     '_get_operating_expense_account_ids',
     'IncomeStatementReportView',
-    'IncomeStatementDetailView',
+    'BalanceSheetReportView',
+    'SalesAnalysisReportView',
     'ExpenseReportView',
     '_scope_treasuries',
     'TreasuryStatementReportView',

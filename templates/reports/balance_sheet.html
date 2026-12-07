@@ -5,8 +5,15 @@
 <div class="container-fluid">
     <div class="d-flex justify-between align-center mb-4">
         <h2 class="text-neon-gold">{{ title }} (Balance Sheet)</h2>
-        <button class="btn btn-ghost" onclick="window.print()">طباعة</button>
+        <div><a href="{% url 'core:reports_index' %}" class="btn btn-ghost">⬅️ التقارير</a>
+        <button class="btn btn-ghost" onclick="window.print()">طباعة</button></div>
     </div>
+    <form method="get" class="card p-3 mb-3 d-flex flex-wrap gap-2 align-items-end" style="flex-direction:row;">
+        <div><label class="form-label mb-1">في تاريخ</label><input type="date" name="as_of" class="form-control" value="{{ as_of|date:'Y-m-d' }}"></div>
+        <button type="submit" class="btn btn-orange">عرض</button>
+        <small class="text-muted" style="flex-basis:100%;">الأرصدة من القيود المرحّلة لحد التاريخ ده. اضغط على أي حساب يفتح دفتر الأستاذ بتاعه.</small>
+    </form>
+    {% if not is_balanced %}<div class="card p-3 mb-3" style="border:1px solid #ef4444; color:#fca5a5;">⚠️ الميزانية مش متوازنة — الفرق {{ difference|floatformat:"2u" }}. راجع القيود.</div>{% endif %}
 
     <div class="row">
         <!-- Assets Column -->
@@ -114,7 +121,7 @@
                         {% include 'accounting/_report_section_summary.html' with summary=equity_summary %}
                         <tr>
                             <td class="en">-</td>
-                            <td>صافي الدخل (الفترة الحالية)</td>
+                            <td>ربح الفترة المفتوحة{% if open_period_from %} (بعد إقفال {{ open_period_from|date:'Y' }}){% endif %}</td>
                             <td class="en">{{ net_income|floatformat:"2u" }}</td>
                         </tr>
                     </tbody>

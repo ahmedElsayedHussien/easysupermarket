@@ -1,0 +1,194 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block content %}
+<div class="content-header">
+    <div class="content-title">
+        <h1>📊 {{ title }}</h1>
+        <p>المبيعات والخصومات والمرتجعات وتكلفتها، من الفواتير المرحّلة</p>
+    </div>
+    <div class="content-actions">
+        <a href="{% url 'core:reports_index' %}" class="btn btn-orange" style="background:#ff7300; border-color:#ff7300; color:#fff; font-weight:700; box-shadow: 0 4px 15px rgba(255, 115, 0, 0.4);">
+            ⬅️ العودة للتقارير
+        </a>
+        <button onclick="window.print()" class="btn btn-secondary">
+            🖨️ طباعة
+        </button>
+    </div>
+</div>
+
+<!-- Filters -->
+<div class="card" style="margin-bottom: 1.5rem;">
+    <form method="get" style="display: flex; gap: 1rem; flex-wrap: wrap; align-items: flex-end;">
+        <div class="form-group" style="flex: 1; min-width: 200px;">
+            <label class="form-label">من تاريخ</label>
+            <input type="date" name="date_from" class="form-control" value="{{ date_from|date:'Y-m-d' }}">
+        </div>
+        <div class="form-group" style="flex: 1; min-width: 200px;">
+            <label class="form-label">إلى تاريخ</label>
+            <input type="date" name="date_to" class="form-control" value="{{ date_to|date:'Y-m-d' }}">
+        </div>
+        <div style="display: flex; gap: 0.5rem; flex-wrap: nowrap; margin-bottom: 0.5rem;">
+            <button type="submit" class="btn btn-orange" style="background:#ff7300; border-color:#ff7300; color:#fff; font-weight:700; box-shadow: 0 4px 15px rgba(255, 115, 0, 0.4);">
+                تحديث التقرير
+            </button>
+        </div>
+    </form>
+</div>
+
+<div class="card" style="margin-bottom: 1.5rem; padding: 0.85rem 1.25rem; border-right: 4px solid #ffb800; background: rgba(255, 184, 0, 0.08);">
+    <strong>من الفواتير، للتحليل — الأرقام المحاسبية في <a href="{% url 'core:report_income_statement' %}?date_from={{ date_from|date:'Y-m-d' }}&date_to={{ date_to|date:'Y-m-d' }}" style="color:#ffb800;">قايمة الدخل</a>.</strong>
+</div>
+
+<div class="statement-container">
+    <div class="card section-card">
+        <h3 class="section-title text-success">💰 1. المبيعات ({{ invoices_count }} فاتورة)</h3>
+        <div class="statement-row"><span>إجمالي المبيعات (قبل الخصم)</span><span class="row-value">{{ gross_sales|floatformat:"-2" }}</span></div>
+        <div class="statement-row text-danger"><span>خصومات المبيعات</span><span class="row-value">({{ sales_discount|floatformat:"-2" }})</span></div>
+        <div class="statement-row"><span style="font-weight: 600;">صافي المبيعات</span><span class="row-value" style="font-weight: bold;">{{ net_sales|floatformat:"-2" }}</span></div>
+        <div class="statement-row text-danger"><span>مردودات المبيعات (المرتجعات)</span><span class="row-value">({{ net_returns|floatformat:"-2" }})</span></div>
+        <div class="statement-row total-row"><span>صافي الإيرادات</span><span class="row-value">{{ net_revenue|floatformat:"-2" }}</span></div>
+    </div>
+
+    <div class="card section-card">
+        <h3 class="section-title text-warning">📦 2. تكلفة البضاعة المباعة</h3>
+        <div class="statement-row text-danger"><span>تكلفة البضاعة المباعة (بعد المرتجعات)</span><span class="row-value">({{ net_cogs|floatformat:"-2" }})</span></div>
+        <div class="statement-row total-row">
+            <span>مجمل الربح</span>
+            <span class="{% if gross_profit >= 0 %}text-success{% else %}text-danger{% endif %}">{{ gross_profit|floatformat:"-2" }}</span>
+        </div>
+    </div>
+</div>
+
+<style>
+    .statement-container {
+        display: flex;
+        flex-direction: column;
+        gap: 1.5rem;
+        max-width: 900px;
+        margin: 0 auto;
+    }
+    .section-card {
+        padding: 1.5rem;
+        border-radius: 10px;
+        background: var(--bg-secondary);
+        border: 1px solid var(--border-default);
+    }
+    .section-title {
+        margin-top: 0;
+        margin-bottom: 1.5rem;
+        padding-bottom: 1rem;
+        border-bottom: 1px solid var(--border-default);
+        font-size: 1.25rem;
+    }
+    .statement-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 0.85rem 0.75rem;
+        border-bottom: 1px dashed rgba(255,255,255,0.07);
+        font-size: 1.05rem;
+        border-radius: 6px;
+    }
+    .statement-row:last-child {
+        border-bottom: none;
+    }
+    .drilldown-row {
+        text-decoration: none;
+        color: inherit;
+        cursor: pointer;
+        transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    .drilldown-row:hover {
+        background: rgba(255, 115, 0, 0.08);
+        border-color: rgba(255, 115, 0, 0.3);
+        transform: translateX(-4px);
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
+    }
+    .row-label {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+    }
+    .drilldown-badge {
+        font-size: 0.75rem;
+        padding: 2px 8px;
+        border-radius: 4px;
+        background: rgba(255, 115, 0, 0.15);
+        color: #ff7300;
+        border: 1px solid rgba(255, 115, 0, 0.3);
+        opacity: 0.25;
+        transition: opacity 0.2s ease, background 0.2s ease;
+        font-weight: normal;
+        white-space: nowrap;
+    }
+    .drilldown-row:hover .drilldown-badge {
+        opacity: 1;
+        background: rgba(255, 115, 0, 0.25);
+    }
+    .row-value {
+        font-family: monospace;
+        font-size: 1.1rem;
+    }
+    .total-row {
+        font-weight: bold;
+        font-size: 1.2rem;
+        border-top: 2px solid var(--border-default);
+        border-bottom: none;
+        padding-top: 1rem;
+        margin-top: 0.5rem;
+    }
+    
+    .text-success { color: var(--neon-green) !important; }
+    .text-danger { color: var(--neon-red) !important; }
+    .text-warning { color: var(--neon-gold) !important; }
+    .text-muted { color: var(--text-muted) !important; }
+    
+    .net-profit-card {
+        padding: 2rem;
+        border-radius: 12px;
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 1rem;
+    }
+    .net-profit-card.profit {
+        background: rgba(0, 230, 118, 0.1);
+        border: 2px solid var(--neon-green);
+        box-shadow: 0 0 20px rgba(0, 230, 118, 0.1);
+    }
+    .net-profit-card.loss {
+        background: rgba(255, 23, 68, 0.1);
+        border: 2px solid var(--neon-red);
+        box-shadow: 0 0 20px rgba(255, 23, 68, 0.1);
+    }
+    .profit-title {
+        font-size: 1.5rem;
+        font-weight: bold;
+        color: var(--text-primary);
+    }
+    .profit-amount {
+        font-size: 3rem;
+        font-weight: 800;
+        font-family: monospace;
+    }
+    .profit .profit-amount { color: var(--neon-green); }
+    .loss .profit-amount { color: var(--neon-red); }
+
+    @media print {
+        body { background: white !important; color: black !important; }
+        .sidebar, .navbar, .content-actions, form, .drilldown-notice, .drilldown-badge { display: none !important; }
+        .card { box-shadow: none !important; border: 1px solid #ddd !important; }
+        .drilldown-row:hover { background: none !important; transform: none !important; }
+        .net-profit-card.profit, .net-profit-card.loss {
+            background: white !important;
+            border: 2px solid black !important;
+            color: black !important;
+        }
+        .profit .profit-amount, .loss .profit-amount { color: black !important; }
+        .text-success, .text-danger, .text-warning { color: black !important; }
+    }
+</style>
+{% endblock %}

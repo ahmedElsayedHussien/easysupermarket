@@ -157,7 +157,7 @@ class BonusDoesNotCountTests(BonusBase):
         r = self.client.get(reverse('core:report_income_statement'),
                             {'date_from': (today - datetime.timedelta(days=1)).isoformat(),
                              'date_to': (today + datetime.timedelta(days=1)).isoformat()})
-        self.assertEqual(D(str(r.context['net_cogs'])), balance('5100'))     # bonus cost not in it
+        self.assertEqual(D(str(r.context['total_cogs'])), balance('5100'))     # bonus cost not in it
         self.assertEqual(balance('5260'), D('12'))                            # 3 bonus units × 4
         assertInventoryMatchesLedger(self)
 

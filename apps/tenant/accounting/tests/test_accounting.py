@@ -153,14 +153,14 @@ class AccountingReportTests(TestCase):
             self.assertTrue(je.is_balanced(), je.reference)
 
     def test_trial_balance_view_balanced(self):
-        resp = self.client.get(reverse('accounting:trial_balance'))
+        resp = self.client.get(reverse('core:report_trial_balance'))
         self.assertEqual(resp.status_code, 200)
         self.assertTrue(resp.context['is_balanced'])
         self.assertEqual(resp.context['total_debit'], resp.context['total_credit'])
         self.assertGreater(resp.context['total_debit'], 0)
 
     def test_income_statement_net_sales_subtracts_returns(self):
-        resp = self.client.get(reverse('accounting:income_statement'))
+        resp = self.client.get(reverse('core:report_income_statement'))
         self.assertEqual(resp.status_code, 200)
         ctx = resp.context
         self.assertEqual(ctx['total_sales'], D('120.00'))
@@ -171,7 +171,7 @@ class AccountingReportTests(TestCase):
         self.assertEqual(ctx['net_income'], D('100.00') - D('50.00') - D('40.00'))
 
     def test_balance_sheet_balances(self):
-        resp = self.client.get(reverse('accounting:balance_sheet'))
+        resp = self.client.get(reverse('core:report_balance_sheet'))
         self.assertEqual(resp.status_code, 200)
         ctx = resp.context
         self.assertEqual(ctx['total_assets'], ctx['total_liabilities_and_equity'])

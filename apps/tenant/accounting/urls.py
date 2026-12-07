@@ -1,4 +1,5 @@
 from django.urls import path
+from django.views.generic import RedirectView
 from . import intermediary_views
 from . import views
 from . import liquidity_views
@@ -22,9 +23,13 @@ urlpatterns = [
     path('accounts/create/', views.AccountCreateView.as_view(), name='account_create'),
     path('accounts/<int:pk>/update/', views.AccountUpdateView.as_view(), name='account_update'),
     path('setup-default-accounts/', views.setup_default_accounts, name='setup_default_accounts'),
-    path('trial-balance/', views.trial_balance, name='trial_balance'),
-    path('income-statement/', views.income_statement, name='income_statement'),
-    path('balance-sheet/', views.balance_sheet, name='balance_sheet'),
+    # one screen per statement: the reports' (accounting.statements), the date filter kept
+    path('trial-balance/', RedirectView.as_view(pattern_name='core:report_trial_balance', query_string=True),
+         name='trial_balance'),
+    path('income-statement/', RedirectView.as_view(pattern_name='core:report_income_statement', query_string=True),
+         name='income_statement'),
+    path('balance-sheet/', RedirectView.as_view(pattern_name='core:report_balance_sheet', query_string=True),
+         name='balance_sheet'),
     
 
     # Payment Methods

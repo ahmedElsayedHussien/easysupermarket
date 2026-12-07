@@ -25,7 +25,7 @@ OLD_NAMES = [
     'UserPurchasesReportView', 'PurchaseReturnsReportView', 'LowStockReportView', 'OverstockReportView',
     'ProductExpiryReportView', 'InventoryValuationReportView', 'WarehouseStockReportView', 'ItemMovementReportView',
     'SlowMovingReportView', '_get_operating_expense_account_ids', 'IncomeStatementReportView',
-    'IncomeStatementDetailView', 'ExpenseReportView', 'TreasuryStatementReportView', 'LiquidityPositionReportView',
+    'SalesAnalysisReportView', 'BalanceSheetReportView', 'ExpenseReportView', 'TreasuryStatementReportView', 'LiquidityPositionReportView',
     'CashVouchersReportView', 'InternalTransfersReportView', 'get_pos_session_details', 'ShiftReportView',
     'ShiftDetailView', 'shift_detail_api', 'TrialBalanceReportView', '_ledger_quick_ranges', 'GeneralLedgerReportView',
     'TaxReportView', 'EInvoicingReportView', 'export_shift_detail_excel', 'FixedAssetReportView', 'LoanReportView',

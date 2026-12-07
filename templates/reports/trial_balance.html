@@ -58,7 +58,7 @@
                 {% for acc in accounts %}
                 <tr>
                     <td class="en">{{ acc.code }}</td>
-                    <td style="font-weight: 600;">{{ acc.name }}</td>
+                    <td style="font-weight: 600;"><a href="{% url 'core:report_general_ledger' %}?account_id={{ acc.id }}&start_date={{ start_date }}&end_date={{ end_date }}" title="دفتر الأستاذ للفترة">{{ acc.name }}</a></td>
                     <td style="text-align: center;">{{ acc.type }}</td>
                     <td class="en" style="text-align: center;">{% if acc.opening_debit > 0 %}{{ acc.opening_debit|floatformat:2 }}{% else %}-{% endif %}</td>
                     <td class="en" style="text-align: center;">{% if acc.opening_credit > 0 %}{{ acc.opening_credit|floatformat:2 }}{% else %}-{% endif %}</td>

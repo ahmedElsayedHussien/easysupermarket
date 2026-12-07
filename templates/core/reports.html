@@ -52,6 +52,14 @@
                     </div>
                 </div>
                 <div class="report-card">
+                    <div class="report-icon">🧮</div>
+                    <div class="report-info">
+                        <h4>تحليل المبيعات</h4>
+                        <p>المبيعات والخصومات والمرتجعات وتكلفتها من الفواتير — للتحليل (الأرقام المحاسبية في قائمة الدخل).</p>
+                        <a href="{% url 'core:report_sales_analysis' %}" class="btn btn-sm btn-orange">عرض التقرير</a>
+                    </div>
+                </div>
+                <div class="report-card">
                     <div class="report-icon">💰</div>
                     <div class="report-info">
                         <h4>ربحية الأصناف</h4>
@@ -303,7 +311,7 @@
                     <div class="report-info">
                         <h4 style="color: var(--neon-gold);">الميزانية العمومية (المركز المالي)</h4>
                         <p>عرض إجمالي الأصول، الخصوم، وحقوق الملكية وتأكيد اتزان الميزانية العمومية للشركة.</p>
-                        <a href="{% url 'accounting:balance_sheet' %}" class="btn btn-sm btn-orange">عرض الميزانية</a>
+                        <a href="{% url 'core:report_balance_sheet' %}" class="btn btn-sm btn-orange">عرض الميزانية</a>
                     </div>
                 </div>
                 <div class="report-card" style="border: 1px solid rgba(255, 115, 0, 0.4); background: linear-gradient(135deg, rgba(255, 115, 0, 0.08), rgba(0,0,0,0.2));">
@@ -350,7 +358,7 @@
                     <div class="report-icon">📉</div>
                     <div class="report-info">
                         <h4>قائمة الدخل (الأرباح والخسائر)</h4>
-                        <p>بيان شامل بصافي المبيعات وتكلفة البضاعة والمصروفات لاستنتاج صافي الربح.</p>
+                        <p>من القيود المرحّلة: الإيرادات والتكلفة والمصروفات وصافي الربح، وكل حساب لينك على دفتر الأستاذ.</p>
                         <a href="{% url 'core:report_income_statement' %}" class="btn btn-sm btn-orange">عرض التقرير</a>
                     </div>
                 </div>

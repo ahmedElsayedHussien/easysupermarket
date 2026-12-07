@@ -40,9 +40,9 @@
     <div class="lq-group"><h4>الدفاتر والتقارير</h4><div class="lq-actions">
       <a class="lq-btn" href="{% url 'accounting:journal_list' %}">📒 قيود اليومية</a>
       <a class="lq-btn" href="{% url 'accounting:chart_of_accounts' %}">📊 دليل الحسابات</a>
-      <a class="lq-btn" href="{% url 'accounting:trial_balance' %}">⚖️ ميزان المراجعة</a>
-      <a class="lq-btn" href="{% url 'accounting:income_statement' %}">📈 قائمة الدخل</a>
-      <a class="lq-btn" href="{% url 'accounting:balance_sheet' %}">🧮 الميزانية</a>
+      <a class="lq-btn" href="{% url 'core:report_trial_balance' %}">⚖️ ميزان المراجعة</a>
+      <a class="lq-btn" href="{% url 'core:report_income_statement' %}">📈 قائمة الدخل</a>
+      <a class="lq-btn" href="{% url 'core:report_balance_sheet' %}">🧮 الميزانية</a>
       <a class="lq-btn" href="{% url 'core:report_general_ledger' %}">📄 الأستاذ العام</a>
     </div></div>
   </div>
@@ -77,11 +77,11 @@
     <a class="lq-alert st-warning{% if not assets_pending_dep %} is-zero{% endif %}" href="{% url 'accounting:fixed_asset_list' %}">
       <div class="k">⚙️ إهلاك {{ prev_month_label }} لم يُسجل</div><div class="v">{{ assets_pending_dep }}</div><div class="s">أصل نشط</div></a>
     {% if ledger_diff %}
-    <a class="lq-alert st-critical" href="{% url 'accounting:trial_balance' %}">
+    <a class="lq-alert st-critical" href="{% url 'core:report_trial_balance' %}">
       <div class="k">❗ ميزان المراجعة غير متوازن</div><div class="v"><bdi dir="ltr">{{ ledger_diff|money }}</bdi></div><div class="s">راجع القيود فوراً</div></a>
     {% endif %}
     {% if inventory_diff %}
-    <a class="lq-alert st-critical" href="{% url 'accounting:trial_balance' %}">
+    <a class="lq-alert st-critical" href="{% url 'core:report_trial_balance' %}">
       <div class="k">❗ فارق بين المخزون وحساب 1140</div><div class="v"><bdi dir="ltr">{{ inventory_diff|money }}</bdi></div><div class="s">راجع الدفعات والقيود</div></a>
     {% endif %}
   </div>

@@ -1,79 +1,10 @@
-"""ميزان المراجعة والأستاذ العام."""
+"""الأستاذ العام (ميزان المراجعة: reports_views.statements)."""
 from decimal import Decimal
 from apps.tenant.core.mixins import CustomPermissionRequiredMixin
 from django.utils import timezone
 from django.views.generic import TemplateView
 
 from ._common import BranchRestrictedDenyMixin, CsvExportMixin, _date_param
-
-
-class TrialBalanceReportView(BranchRestrictedDenyMixin, CsvExportMixin, CustomPermissionRequiredMixin, TemplateView):
-    permission_required = 'core.view_accounting_reports'
-    template_name = 'reports/trial_balance.html'
-    csv_filename = "trial_balance_report.csv"
-
-    def get_csv_headers(self):
-        return ['كود الحساب', 'اسم الحساب', 'النوع', 'افتتاحي مدين', 'افتتاحي دائن',
-                'حركة مدين', 'حركة دائن', 'رصيد مدين', 'رصيد دائن']
-
-    def get_csv_row(self, obj):
-        return [obj['code'], obj['name'], obj['type'], obj['opening_debit'], obj['opening_credit'],
-                obj['debit'], obj['credit'], obj['net_debit'], obj['net_credit']]
-
-    def get_context_data(self, **kwargs):
-        """
-        ميزان مجاميع وأرصدة: رصيد أول المدة (قبل «من») + حركة الفترة = الرصيد في آخر يوم «إلى».
-        كل ده في استعلام تجميعي واحد (Sum بـ filter)، والقيود المرحّلة بس.
-        """
-        context = super().get_context_data(**kwargs)
-        start_date = _date_param(self.request, 'start_date')
-        end_date = _date_param(self.request, 'end_date')
-
-        from apps.tenant.accounting.models import Account, JournalItem
-        from django.db.models import Q, Sum
-
-        items = JournalItem.objects.filter(entry__status='POSTED')
-        if end_date:
-            items = items.filter(entry__date__lte=end_date)
-        if start_date:
-            before, inside = Q(entry__date__lt=start_date), Q(entry__date__gte=start_date)
-        else:
-            before, inside = Q(pk__in=[]), Q()
-
-        rows = items.values('account__id', 'account__code', 'account__name', 'account__account_type').annotate(
-            op_d=Sum('debit', filter=before), op_c=Sum('credit', filter=before),
-            per_d=Sum('debit', filter=inside), per_c=Sum('credit', filter=inside),
-        ).order_by('account__code')
-
-        zero = Decimal('0')
-        types = dict(Account.ACCOUNT_TYPES)
-        accounts_list = []
-        for r in rows:
-            op = (r['op_d'] or zero) - (r['op_c'] or zero)
-            td, tc = r['per_d'] or zero, r['per_c'] or zero
-            close = op + td - tc
-            if not (op or td or tc or close):
-                continue
-            accounts_list.append({
-                'code': r['account__code'], 'name': r['account__name'],
-                'type': types.get(r['account__account_type'], r['account__account_type']),
-                'opening_debit': op if op > 0 else zero, 'opening_credit': -op if op < 0 else zero,
-                'debit': td, 'credit': tc,
-                'net_debit': close if close > 0 else zero, 'net_credit': -close if close < 0 else zero,
-            })
-
-        def total(key):
-            return sum((acc[key] for acc in accounts_list), zero)
-        context.update({
-            'accounts': accounts_list, 'object_list': accounts_list,
-            'total_opening_debit': total('opening_debit'), 'total_opening_credit': total('opening_credit'),
-            'total_debit': total('debit'), 'total_credit': total('credit'),
-            'total_net_debit': total('net_debit'), 'total_net_credit': total('net_credit'),
-            'start_date': start_date, 'end_date': end_date, 'title': 'ميزان المراجعة',
-        })
-        context['is_balanced'] = (context['total_debit'] == context['total_credit']
-                                  and context['total_net_debit'] == context['total_net_credit'])
-        return context
 
 
 def _ledger_quick_ranges():

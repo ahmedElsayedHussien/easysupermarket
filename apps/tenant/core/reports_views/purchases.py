@@ -38,74 +38,38 @@ class ProductPurchasesReportView(CsvExportMixin, CustomPermissionRequiredMixin, 
         ]
 
     def get_queryset(self):
-        qs = InvoiceLine.objects.filter(is_bonus=False, 
-            invoice__invoice_type=Invoice.PURCHASE,
-            invoice__status=Invoice.POSTED
-        )
+        # purchases and their returns: one queryset of the lines of both, split by the invoice type (the same period
+        # and branch for both — as the product sales report)
+        qs = InvoiceLine.objects.filter(
+            is_bonus=False, invoice__invoice_type__in=(Invoice.PURCHASE, Invoice.RETURN_PURCHASE),
+            invoice__status=Invoice.POSTED)
         qs = filter_by_branch(qs, self.request, 'invoice__branch')
-        
         start_date = _date_param(self.request, 'start_date')
         end_date = _date_param(self.request, 'end_date')
         search_query = self.request.GET.get('search_query')
-        
         if start_date:
             qs = qs.filter(invoice__date__gte=start_date)
         if end_date:
             qs = qs.filter(invoice__date__lte=end_date)
-            
         if search_query:
-            qs = qs.filter(
-                Q(product__name__icontains=search_query) |
-                Q(product__barcode__icontains=search_query)
-            )
-            
-        _ret_branch = get_branch_scope(self.request)
-        _ret_extra = {'product__invoice_lines__invoice__branch': _ret_branch} if _ret_branch is not None else {}
-        aggregated = qs.values(
-            'product__id', 
-            'product__name', 
-            'product__barcode'
-        ).annotate(
-            purchased_qty=Sum('quantity'),
-            purchased_total=Sum('total_amount'),
-            
-            returned_qty=Sum(
-                'quantity', 
-                filter=Q(product__invoice_lines__invoice__invoice_type=Invoice.RETURN_PURCHASE, 
-                         product__invoice_lines__invoice__status=Invoice.POSTED,
-                         product__invoice_lines__invoice__date__gte=start_date if start_date else '2000-01-01',
-                         product__invoice_lines__invoice__date__lte=end_date if end_date else '2100-01-01',
-                         **_ret_extra)
-            ),
-            returned_total=Sum(
-                'total_amount', 
-                filter=Q(product__invoice_lines__invoice__invoice_type=Invoice.RETURN_PURCHASE, 
-                         product__invoice_lines__invoice__status=Invoice.POSTED,
-                         product__invoice_lines__invoice__date__gte=start_date if start_date else '2000-01-01',
-                         product__invoice_lines__invoice__date__lte=end_date if end_date else '2100-01-01',
-                         **_ret_extra)
-            )
+            qs = qs.filter(Q(product__name__icontains=search_query) | Q(product__barcode__icontains=search_query))
+        bought, returned = Q(invoice__invoice_type=Invoice.PURCHASE), Q(invoice__invoice_type=Invoice.RETURN_PURCHASE)
+        aggregated = qs.values('product__id', 'product__name', 'product__barcode').annotate(
+            purchased_qty=Sum('quantity', filter=bought), purchased_total=Sum('total_amount', filter=bought),
+            returned_qty=Sum('quantity', filter=returned), returned_total=Sum('total_amount', filter=returned),
         )
-        
         final_data = []
         for item in aggregated:
-            p_qty = item['purchased_qty'] or 0
-            p_tot = item['purchased_total'] or Decimal('0.00')
-            r_qty = item['returned_qty'] or 0
-            r_tot = item['returned_total'] or Decimal('0.00')
-            
-            net_qty = p_qty - r_qty
-            net_total = p_tot - r_tot
-            
+            p_qty, r_qty = item['purchased_qty'] or 0, item['returned_qty'] or 0
+            p_tot, r_tot = item['purchased_total'] or Decimal('0.00'), item['returned_total'] or Decimal('0.00')
             final_data.append({
                 'product__barcode': item['product__barcode'],
                 'product__name': item['product__name'],
                 'purchased_qty': p_qty,
                 'returned_qty': r_qty,
-                'net_qty': net_qty,
-                'net_total': net_total,
+                'net_qty': p_qty - r_qty,
+                'net_total': p_tot - r_tot,
             })
-            
         return sorted(final_data, key=lambda x: x['net_total'], reverse=True)
 
 

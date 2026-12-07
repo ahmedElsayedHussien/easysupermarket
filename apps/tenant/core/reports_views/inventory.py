@@ -246,10 +246,14 @@ class InventoryValuationReportView(CsvExportMixin, CustomPermissionRequiredMixin
             total_cost_val=Sum(ExpressionWrapper(F('quantity_remaining') * F('unit_cost'), output_field=DecimalField()))
         ).values('total_cost_val')
 
-        qs = Product.objects.filter(is_active=True).annotate(
+        # every product with a batch not at zero (in the branch scope) — a stopped product's stock is still stock,
+        # and a negative balance shows (marked)
+        held = filter_by_branch(InventoryBatch.objects.exclude(quantity_remaining=0), self.request,
+                                'warehouse__branch').values('product_id')
+        qs = Product.objects.filter(pk__in=held).annotate(
             current_stock=Coalesce(Subquery(stock_subquery), Value(0), output_field=DecimalField()),
             total_val=Coalesce(Subquery(cost_subquery), Value(0), output_field=DecimalField())
-        ).filter(current_stock__gt=0).order_by('-total_val')
+        ).order_by('-total_val')
 
         search_query = self.request.GET.get('search_query')
         if search_query:
@@ -273,12 +277,18 @@ class InventoryValuationReportView(CsvExportMixin, CustomPermissionRequiredMixin
             'total_qty': totals['total_qty'],
             'total_value': totals['total_value']
         }
+        from apps.tenant.core.access import get_branch_scope
+        if get_branch_scope(self.request) is None:
+            # the whole company (never a branch's): the batches against the inventory account 1140
+            from apps.tenant.accounting.periods import inventory_gap
+            stock, ledger, gap = inventory_gap()
+            context['ledger_check'] = {'batches': stock, 'ledger': ledger, 'gap': gap}
 
         # Decorate ONLY the products on the current paginated page (lazy evaluation):
         page_products = context.get('products') or context.get('page_obj') or []
         for product in page_products:
             product.total_value = product.total_val
-            product.avg_cost = round(product.total_val / product.current_stock, 4) if product.current_stock > 0 else 0
+            product.avg_cost = round(product.total_val / product.current_stock, 4) if product.current_stock else 0
 
         return context
 
