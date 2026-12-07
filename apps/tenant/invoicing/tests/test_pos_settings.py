@@ -122,7 +122,8 @@ class LargeAmountCustomerTests(_POSBase):
         self.assertFalse(Invoice.objects.exists())
 
     def test_large_sale_to_generic_cash_customer_rejected(self):
-        cash_customer = make_partner('عميل نقدي', 'CUSTOMER')
+        from apps.tenant.partners.models import Partner
+        cash_customer = Partner.cash_customer()                          # known by its flag, not its name
         resp = self._sale([self._item()], partner_id=cash_customer.id)
         self.assertFalse(resp.json()['success'])
         self.assertFalse(Invoice.objects.exists())

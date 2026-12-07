@@ -47,7 +47,7 @@ class AssignmentTests(TestCase):
     def test_only_real_customers_get_a_rep(self):
         from apps.tenant.partners.models import Partner, rep_shortage_partner
         for p, words in ((make_partner('مورد', partner_type='SUPPLIER'), 'مش عميل'),
-                         (make_partner('عميل نقدي'), 'عميل نقدي'),
+                         (Partner.cash_customer(), 'عميل نقدي'),
                          (rep_shortage_partner(), 'عجز مبيعات')):
             with self.subTest(p.name), self.assertRaisesMessage(ValidationError, words):
                 svc.transfer_customers([p], self.a)

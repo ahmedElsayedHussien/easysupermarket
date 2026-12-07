@@ -137,3 +137,38 @@ class RefundMoneyOutTests(Base):
         with self.assertRaisesMessage(ValidationError, 'مش مكفي'):
             confirm_invoice(ret.id)
         self.assertEqual(Invoice.objects.get(pk=ret.pk).status, Invoice.DRAFT)
+
+
+class CashCustomerFlagTests(Base):
+    """5) «عميل نقدي» is known by Partner.is_cash_customer, never by its name."""
+
+    def credit_sale(self, partner):
+        self.open_shift(self.w.admin) if not POSSession.objects.filter(user=self.w.admin, status='OPEN').exists() else None
+        return self.sale(payment_type='CREDIT', partner_id=partner.id).json()
+
+    def test_a_renamed_cash_customer_still_refuses_credit(self):
+        from apps.tenant.partners.models import Partner
+        cash = Partner.cash_customer()
+        self.assertTrue(cash.is_cash_customer)
+        Partner.objects.filter(pk=cash.pk).update(name='زبون المحل')
+        r = self.credit_sale(Partner.objects.get(pk=cash.pk))
+        self.assertFalse(r['success'])
+        self.assertIn('عميل نقدي', r['error'])
+        self.assertEqual(Partner.cash_customer().pk, cash.pk)            # found by the flag, not recreated
+
+    def test_a_customer_with_cash_in_its_name_may_buy_on_credit(self):
+        from apps.tenant.partners.models import Partner
+        restaurant = Partner.objects.create(name='مطعم النقدي', partner_type=Partner.CUSTOMER)
+        r = self.credit_sale(restaurant)
+        self.assertTrue(r['success'], r)
+        self.assertIsNone(restaurant.rep_assignment_error())
+
+    def test_the_migration_flags_the_walk_in_names_exactly(self):
+        import importlib
+        from django.apps import apps
+        from apps.tenant.partners.models import Partner
+        walk_in = Partner.objects.create(name=' طياري ', partner_type=Partner.CUSTOMER)
+        real = Partner.objects.create(name='عميل نقدي جملة', partner_type=Partner.CUSTOMER)
+        importlib.import_module('apps.tenant.partners.migrations.0013_is_cash_customer').flag(apps, None)
+        self.assertTrue(Partner.objects.get(pk=walk_in.pk).is_cash_customer)
+        self.assertFalse(Partner.objects.get(pk=real.pk).is_cash_customer)

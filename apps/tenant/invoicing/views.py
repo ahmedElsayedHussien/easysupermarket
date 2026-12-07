@@ -590,7 +590,7 @@ def purchase_invoice_view(request):
                 warehouse = Warehouse.objects.get(id=warehouse_id)
                 
                 if payment_type == 'CREDIT':
-                    if not supplier or 'مورد نقدي' in supplier.name or supplier.name.strip() in ['مورد نقدي', 'نقدي', 'طياري', 'عميل نقدي']:
+                    if _is_generic_cash_customer(supplier):
                         raise ValueError('لا يمكن إنشاء فاتورة مشتريات (آجلة) لمورد نقدي. يرجى اختيار مورد آخر مخصص للآجل.')
 
                 if is_admin:
@@ -1340,15 +1340,10 @@ def _pos_unit_price(product, puom, partner, branch, quantity):
     return unit(price), unit(min_price)
 
 
-GENERIC_CASH_CUSTOMER_NAMES = ('عميل نقدي', 'نقدي', 'طياري')
-
-
 def _is_generic_cash_customer(partner):
-    """True when there is no real customer: no partner, or the generic walk-in "عميل نقدي"."""
-    if partner is None:
-        return True
-    name = (partner.name or '').strip()
-    return not name or name in GENERIC_CASH_CUSTOMER_NAMES or 'عميل نقدي' in name
+    """True when there is no real customer: no partner, or the walk-in «عميل نقدي» (Partner.is_cash_customer)."""
+    from apps.tenant.partners.models import is_generic_cash_partner
+    return is_generic_cash_partner(partner)
 
 
 def _sale_json_response(confirmed_invoice, deduplicated=False):
@@ -1468,10 +1463,7 @@ def complete_sale(request):
                     if not partner:
                         raise _SaleAbort('العميل المحدد غير موجود.')
                 else:
-                    partner, _ = Partner.objects.get_or_create(
-                        name="عميل نقدي",
-                        defaults={'partner_type': 'CUSTOMER', 'is_active': True}
-                    )
+                    partner = Partner.cash_customer()
 
                 open_session = POSSession.objects.filter(user=request.user, status=POSSession.OPEN).first()
                 if not open_session:
@@ -1510,7 +1502,7 @@ def complete_sale(request):
                 if has_credit:
                     if not partner_id:
                         raise _SaleAbort('يجب اختيار عميل لتسجيل بيع آجل.')
-                    if partner and ('عميل نقدي' in partner.name or partner.name.strip() in ['عميل نقدي', 'نقدي', 'طياري', 'مورد نقدي']):
+                    if _is_generic_cash_customer(partner):
                         raise _SaleAbort('لا يمكن تسجيل بيع آجل لـ (عميل نقدي). يرجى اختيار أو إضافة حساب العميل أولاً.')
 
                 visa_bank_account_id = payments.get('visa_bank_id') if payment_type == 'SPLIT' else None
@@ -2124,7 +2116,7 @@ def process_invoice_return(request, invoice_id):
             total_amount = return_invoice.total_amount
 
             # Set Paid Breakdown
-            is_cash_partner = not original_invoice.partner or 'عميل نقدي' in original_invoice.partner.name or 'مورد نقدي' in original_invoice.partner.name or original_invoice.partner.name.strip() in ['عميل نقدي', 'نقدي', 'طياري', 'مورد نقدي']
+            is_cash_partner = _is_generic_cash_customer(original_invoice.partner)
             if payment_type == Invoice.SPLIT:
                 paid_cash = money(split_data.get('cash', 0) or 0)
                 paid_card = money(split_data.get('card', 0) or 0)

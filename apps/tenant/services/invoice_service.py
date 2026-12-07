@@ -588,7 +588,8 @@ def update_invoice_payment_method(
     # Protection Guard: Credit Payment requires an explicit, non-cash partner
     if payment_type == 'CREDIT' or (payment_type == 'SPLIT' and paid_credit > 0):
         curr_partner = invoice.partner
-        if not curr_partner or 'عميل نقدي' in curr_partner.name or curr_partner.name.strip() in ['عميل نقدي', 'نقدي', 'طياري', 'مورد نقدي']:
+        from apps.tenant.partners.models import is_generic_cash_partner
+        if is_generic_cash_partner(curr_partner):
             raise ValueError('لا يمكن تغيير طريقة السداد إلى (آجل) لـ "عميل نقدي". يرجى اختيار عميل/مورد آخر مخصص للآجل.')
 
     # Split payment: the legs add up to the invoice total EXACTLY (the screen checks this in the browser,

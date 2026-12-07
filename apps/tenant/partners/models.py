@@ -60,6 +60,8 @@ class Partner(models.Model):
     # it, the money becomes the rep's to hand over). Never deleted, the flag never removed; its invoices never
     # count in a rep's sales, commission or target. See rep_shortage_partner().
     is_rep_shortage = models.BooleanField(default=False, db_index=True, verbose_name='عميل عجز المناديب')
+    # the generic walk-in «عميل نقدي» (or cash supplier): no credit, no rep — known by this flag, never by its name
+    is_cash_customer = models.BooleanField(default=False, db_index=True, verbose_name='عميل / مورد نقدي (عام)')
     # the rep responsible for this customer (route, «زيارات النهارده»); changed through
     # invoicing.route_services.transfer_customers so his route stops move with him
     sales_rep = models.ForeignKey('invoicing.SalesRep', on_delete=models.SET_NULL, null=True, blank=True,
@@ -171,10 +173,19 @@ class Partner(models.Model):
             return f'"{self.name}" مش عميل — المندوب المسؤول للعملاء بس.'
         if self.is_rep_shortage:
             return '«عجز مبيعات» مالوش مندوب مسؤول.'
-        name = (self.name or '').strip()
-        if not name or name in ('عميل نقدي', 'نقدي', 'طياري') or 'عميل نقدي' in name:
+        if self.is_cash_customer:
             return '«عميل نقدي» مالوش مندوب مسؤول.'
         return None
+
+    @classmethod
+    def cash_customer(cls):
+        """The walk-in «عميل نقدي» (created, flagged, on first use)."""
+        partner = cls.objects.filter(is_cash_customer=True, partner_type__in=[cls.CUSTOMER, cls.BOTH]).order_by('pk').first()
+        if partner is None:
+            partner = cls.objects.create(name='عميل نقدي', partner_type=cls.CUSTOMER, is_active=True,
+                                         is_cash_customer=True)
+        return partner
+
 
     def _guard_card(self):
         """An existing partner: the opening balance (amount / side / date) is locked — only adjust_opening_balance
@@ -669,3 +680,8 @@ def adjust_partner_opening_balance(partner, amount, side, date, user, reason):
             before, f'{amount:,.2f} {p.get_opening_balance_type_display()} ({p.opening_balance_date}) — السبب: {reason}']},
             user=user)
         return p
+
+
+def is_generic_cash_partner(partner):
+    """No real customer / supplier: none, or the flagged walk-in one."""
+    return partner is None or bool(getattr(partner, 'is_cash_customer', False))

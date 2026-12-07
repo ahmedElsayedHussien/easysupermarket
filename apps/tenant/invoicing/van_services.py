@@ -584,9 +584,7 @@ def cancel_unloading(order, user=None):
 
 def _cash_customer():
     from apps.tenant.partners.models import Partner
-    partner, _ = Partner.objects.get_or_create(name='عميل نقدي',
-                                               defaults={'partner_type': 'CUSTOMER', 'is_active': True})
-    return partner
+    return Partner.cash_customer()
 
 
 def price_cart(rep, user, rows, partner=None, invoice_disc=ZERO, invoice_disc_type='pct', returning=False, bonus=None):

@@ -297,7 +297,7 @@ def customers(request):
         messages.success(request, f'اتضاف العميل {p.name}.')
         return redirect('invoicing:rep_app_customer', pk=p.pk)
     q = (request.GET.get('q') or '').strip()
-    qs = Partner.objects.filter(is_active=True, partner_type__in=['CUSTOMER', 'BOTH']).exclude(name='عميل نقدي')
+    qs = Partner.objects.filter(is_active=True, partner_type__in=['CUSTOMER', 'BOTH']).exclude(is_cash_customer=True)
     if q:
         qs = qs.filter(Q(name__icontains=q) | Q(mobile__icontains=q) | Q(phone__icontains=q))
     # his customers first, then the unassigned ones, then (setting off) the other reps' customers; with

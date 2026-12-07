@@ -30,8 +30,7 @@ def assignable_customers():
     """Customers that may have a responsible rep: active customers, not the walk-in nor the shortage customer."""
     from apps.tenant.partners.models import Partner
     return (Partner.objects.filter(is_active=True, partner_type__in=[Partner.CUSTOMER, Partner.BOTH],
-                                   is_rep_shortage=False)
-            .exclude(name__in=['عميل نقدي', 'نقدي', 'طياري']).exclude(name__contains='عميل نقدي'))
+                                   is_rep_shortage=False, is_cash_customer=False))
 
 
 def _audit(partner, old_rep, new_rep, user):
