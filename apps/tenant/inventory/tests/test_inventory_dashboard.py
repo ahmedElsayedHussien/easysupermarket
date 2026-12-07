@@ -134,9 +134,9 @@ class InventoryDashboardSettingsTests(TestCase):
         self._set_expiry(self.w.product, 20)
         c = login(self.client, self.w.admin)
         system_settings(expiry_warning_days=10)
-        self.assertEqual(len(c.get('/inventory/expiry-report/').context['batches']), 0)
+        self.assertEqual(len(c.get('/inventory/expiry-report/', follow=True).context['batches']), 0)
         system_settings(expiry_warning_days=25)
-        self.assertEqual(len(c.get('/inventory/expiry-report/').context['batches']), 1)
+        self.assertEqual(len(c.get('/inventory/expiry-report/', follow=True).context['batches']), 1)
 
 
 class OpeningStockExpiryTests(TestCase):

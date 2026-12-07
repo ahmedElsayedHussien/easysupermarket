@@ -1,4 +1,5 @@
 from django.urls import path
+from django.views.generic import RedirectView
 from . import views
 from . import dashboard_views
 from . import stock_transfer_views
@@ -21,8 +22,12 @@ urlpatterns = [
     path('api/stock-level/', views.api_stock_level, name='api_stock_level'),
     path('api/warehouse-stock/', stock_transfer_views.warehouse_stock_api, name='api_warehouse_stock'),
     path('api/products/', views.api_products, name='api_products'),
-    path('valuation-report/', views.valuation_report, name='valuation_report'),
-    path('expiry-report/', views.expiry_report, name='expiry_report'),
+    # one report each, in the reports section (the batches of every balance ≠ 0 and the check against 1140;
+    # the expiry by branch): the old addresses lead there
+    path('valuation-report/', RedirectView.as_view(pattern_name='core:report_inventory_valuation', query_string=True),
+         name='valuation_report'),
+    path('expiry-report/', RedirectView.as_view(pattern_name='core:report_product_expiry', query_string=True),
+         name='expiry_report'),
     
     path('warehouses/', views.WarehouseListView.as_view(), name='warehouse_list'),
     path('warehouses/create/', views.WarehouseCreateView.as_view(), name='warehouse_create'),

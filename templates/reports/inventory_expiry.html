@@ -22,11 +22,7 @@
         <div class="form-group" style="flex: 1; min-width: 200px;">
             <label class="form-label">⏳ الأصناف التي تنتهي خلال</label>
             <select name="days" class="form-control">
-                <option value="15" {% if days == '15' %}selected{% endif %}>15 يوماً القادمة</option>
-                <option value="30" {% if days == '30' %}selected{% endif %}>30 يوماً القادمة</option>
-                <option value="60" {% if days == '60' %}selected{% endif %}>60 يوماً القادمة</option>
-                <option value="90" {% if days == '90' %}selected{% endif %}>90 يوماً القادمة</option>
-                <option value="365" {% if days == '365' %}selected{% endif %}>سنة كاملة</option>
+                {% for d in day_options %}<option value="{{ d }}" {% if d == days %}selected{% endif %}>{% if d == 365 %}سنة كاملة{% else %}{{ d }} يوماً القادمة{% endif %}</option>{% endfor %}
             </select>
         </div>
         <div style="display: flex; gap: 0.5rem; flex-wrap: nowrap;">

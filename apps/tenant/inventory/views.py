@@ -129,34 +129,6 @@ def api_stock_level(request):
         return JsonResponse({'error': 'الصنف غير موجود.'}, status=404)
     return JsonResponse({'stock': str(product.get_stock(wh))})
 
-@login_required
-@custom_permission_required('inventory.view_inventorybatch', redirect_url='core:main_screen')
-def valuation_report(request):
-    from django.db.models import Sum, F
-    from django.db.models.functions import Coalesce
-    from decimal import Decimal
-
-    batches_qs = InventoryBatch.objects.filter(quantity_remaining__gt=0).select_related('product', 'warehouse')
-    total_value = batches_qs.aggregate(
-        val=Coalesce(Sum(F('quantity_remaining') * F('unit_cost')), Decimal('0.00'))
-    )['val']
-
-    context = {'batches': batches_qs, 'total_value': total_value, 'title': 'تقرير تقييم المخزون'}
-    return render(request, 'inventory/valuation_report.html', context)
-
-@login_required
-@custom_permission_required('inventory.view_inventorybatch', redirect_url='core:main_screen')
-def expiry_report(request):
-    import datetime
-    today = timezone.localdate()
-    from apps.tenant.core.settings_helpers import setting
-    warning_days = int(setting('expiry_warning_days', 30) or 30)
-    warning_date = today + datetime.timedelta(days=warning_days)
-    batches = InventoryBatch.objects.filter(quantity_remaining__gt=0, expiry_date__lte=warning_date).select_related('product', 'warehouse').order_by('expiry_date')
-    context = {'batches': batches, 'title': 'تقرير الصلاحية والتوالف', 'warning_days': warning_days}
-    return render(request, 'inventory/expiry_report.html', context)
-
-
 from django.views.generic import ListView, CreateView, UpdateView
 from django.urls import reverse_lazy
 from django.contrib.auth.mixins import LoginRequiredMixin

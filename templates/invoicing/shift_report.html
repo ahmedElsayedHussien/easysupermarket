@@ -7,29 +7,59 @@
         <h2 class="text-neon-cyan">{{ title }}</h2>
     </div>
 
+    {% if not session_obj %}
+    <div class="card p-3 text-center">مفيش وردية ليك لسه — افتح وردية من نقطة البيع.</div>
+    {% else %}
+    <p style="color: var(--text-muted);">
+        وردية #{{ session_obj.id }} — {{ session_obj.get_status_display }} — من {{ session_obj.start_time|date:"Y-m-d H:i" }}{% if session_obj.end_time %} لحد {{ session_obj.end_time|date:"Y-m-d H:i" }}{% endif %}.
+        نفس أرقام ملخص الوردية وشاشة القفل.
+    </p>
+
     <div class="row">
         <div class="col-md-3">
             <div class="card p-3 text-center mb-4">
-                <h4>إجمالي المبيعات</h4>
-                <h3 class="text-neon-cyan">{{ total_amount|floatformat:2 }} ج.م</h3>
+                <h4>صافي المبيعات</h4>
+                <h3 class="text-neon-cyan">{{ summary.net_sales_amount|floatformat:2 }} ج.م</h3>
+                <small>مبيعات {{ summary.total_gross_sales|floatformat:2 }} − مرتجعات {{ summary.total_returns_amount|floatformat:2 }}</small>
             </div>
         </div>
         <div class="col-md-3">
             <div class="card p-3 text-center mb-4">
-                <h4>مبيعات نقدية</h4>
-                <h3 class="text-neon-green">{{ total_cash|floatformat:2 }} ج.م</h3>
+                <h4>نقدي (بعد المرتجع)</h4>
+                <h3 class="text-neon-green">{{ cash_net|floatformat:2 }} ج.م</h3>
             </div>
         </div>
         <div class="col-md-3">
             <div class="card p-3 text-center mb-4">
-                <h4>مبيعات بطاقة</h4>
-                <h3 class="text-neon-purple">{{ total_card|floatformat:2 }} ج.م</h3>
+                <h4>بطاقة</h4>
+                <h3 class="text-neon-purple">{{ summary.total_card_sales|floatformat:2 }} ج.م</h3>
             </div>
         </div>
         <div class="col-md-3">
             <div class="card p-3 text-center mb-4">
-                <h4>مبيعات آجلة</h4>
-                <h3 class="text-neon-pink">{{ total_credit|floatformat:2 }} ج.م</h3>
+                <h4>آجل</h4>
+                <h3 class="text-neon-pink">{{ summary.total_credit_sales|floatformat:2 }} ج.م</h3>
+            </div>
+        </div>
+    </div>
+    <div class="row">
+        <div class="col-md-3">
+            <div class="card p-3 text-center mb-4">
+                <h4>محفظة</h4>
+                <h3>{{ summary.total_ewallet_sales|floatformat:2 }} ج.م</h3>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card p-3 text-center mb-4">
+                <h4>تحويل بنكي</h4>
+                <h3>{{ summary.total_bank_sales|floatformat:2 }} ج.م</h3>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="card p-3 text-center mb-4">
+                <h4>النقدية المتوقعة في الدرج</h4>
+                <h3 class="text-neon-gold">{{ summary.expected_balance|floatformat:2 }} ج.م</h3>
+                <small>عهدة البداية {{ session_obj.opening_balance|floatformat:2 }} + كل حركات الخزنة في الوردية</small>
             </div>
         </div>
     </div>
@@ -38,6 +68,7 @@
         <thead>
             <tr>
                 <th>رقم الفاتورة</th>
+                <th>النوع</th>
                 <th>طريقة الدفع</th>
                 <th>الإجمالي</th>
                 <th>الوقت</th>
@@ -47,16 +78,18 @@
             {% for inv in invoices %}
             <tr>
                 <td>{{ inv.invoice_number }}</td>
+                <td>{{ inv.get_invoice_type_display }}</td>
                 <td>{{ inv.get_payment_type_display }}</td>
-                <td>{{ inv.total_amount|floatformat:2 }} ج.م</td>
+                <td>{% if inv.invoice_type == 'RETURN_SALE' %}-{% endif %}{{ inv.total_amount|floatformat:2 }} ج.م</td>
                 <td>{{ inv.created_at|date:"H:i:s" }}</td>
             </tr>
             {% empty %}
             <tr>
-                <td colspan="4" class="text-center">لا توجد مبيعات في هذه الوردية</td>
+                <td colspan="5" class="text-center">لا توجد فواتير في هذه الوردية</td>
             </tr>
             {% endfor %}
         </tbody>
     </table>
+    {% endif %}
 </div>
 {% endblock %}

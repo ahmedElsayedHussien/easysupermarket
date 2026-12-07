@@ -46,8 +46,8 @@
       <a class="lq-btn" href="{% url 'inventory:uom_list' %}">📐 وحدات القياس</a>
     </div></div>
     <div class="lq-group"><h4>التقارير</h4><div class="lq-actions">
-      <a class="lq-btn" href="{% url 'inventory:valuation_report' %}">💰 تقييم المخزون</a>
-      {% if expiry_tracking %}<a class="lq-btn" href="{% url 'inventory:expiry_report' %}">⏳ الصلاحية</a>{% endif %}
+      <a class="lq-btn" href="{% url 'core:report_inventory_valuation' %}">💰 تقييم المخزون</a>
+      {% if expiry_tracking %}<a class="lq-btn" href="{% url 'core:report_product_expiry' %}">⏳ الصلاحية</a>{% endif %}
     </div></div>
   </div>
 
@@ -76,9 +76,9 @@
     <a class="lq-alert st-critical{% if not negative_count %} is-zero{% endif %}" href="#inv-negative">
       <div class="k">❗ رصيد بالسالب</div><div class="v">{{ negative_count }}</div><div class="s">يحتاج جرد / تسوية</div></a>
     {% if expiry_tracking %}
-    <a class="lq-alert st-critical{% if not expired_count %} is-zero{% endif %}" href="{% url 'inventory:expiry_report' %}">
+    <a class="lq-alert st-critical{% if not expired_count %} is-zero{% endif %}" href="{% url 'core:report_product_expiry' %}">
       <div class="k">☠️ منتهي الصلاحية</div><div class="v">{{ expired_count }}</div><div class="s">دفعة · <bdi dir="ltr">{{ expired_value|money }}</bdi></div></a>
-    <a class="lq-alert st-warning{% if not expiring_soon_count %} is-zero{% endif %}" href="{% url 'inventory:expiry_report' %}">
+    <a class="lq-alert st-warning{% if not expiring_soon_count %} is-zero{% endif %}" href="{% url 'core:report_product_expiry' %}">
       <div class="k">⏳ ينتهي خلال {{ expiry_days }} يوم</div><div class="v">{{ expiring_soon_count }}</div><div class="s">دفعة · <bdi dir="ltr">{{ expiring_soon_value|money }}</bdi></div></a>
     {% endif %}
     <a class="lq-alert st-warning{% if not stagnant_count %} is-zero{% endif %}" href="#inv-top">

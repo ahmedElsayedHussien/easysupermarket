@@ -63,7 +63,7 @@ SECTIONS = [
         ('inventory.sell_expired_batch', 'بيع دفعات منتهية الصلاحية (من غير الصلاحية دي المنتهي ميتباعش)'),
         ('inventory.add_product', 'إضافة أصناف واستيرادها من إكسيل'),
         ('inventory.change_product', 'تعديل الأصناف وإدخال أرصدة أول المدة'),
-        ('inventory.view_inventorybatch', 'عرض أرصدة المخزون والتحويلات المخزنية وتقارير التقييم والصلاحية'),
+        ('inventory.view_inventorybatch', 'عرض أرصدة المخزون والتحويلات المخزنية'),
         ('inventory.change_inventorybatch', 'عمل تحويل مخزني بين المخازن'),
         ('inventory.view_stockadjustment', 'عرض تسويات الجرد'),
         ('inventory.add_stockadjustment', 'إنشاء تسوية جرد'),

@@ -2235,30 +2235,18 @@ def process_invoice_return(request, invoice_id):
 
 @login_required
 def shift_report(request):
-    import datetime
-    from django.db.models import Sum, Q
-    from django.db.models.functions import Coalesce
-    from decimal import Decimal
-
-    today = timezone.localdate()
-    invoices = Invoice.objects.filter(date=today, status='POSTED', cashier=request.user)
-    agg = invoices.aggregate(
-        total_cash=Coalesce(Sum('total_amount', filter=Q(payment_type='CASH')), Decimal('0.00')),
-        total_card=Coalesce(Sum('total_amount', filter=Q(payment_type='CARD')), Decimal('0.00')),
-        total_credit=Coalesce(Sum('total_amount', filter=Q(payment_type='CREDIT')), Decimal('0.00')),
-        total_amount=Coalesce(Sum('total_amount'), Decimal('0.00')),
-    )
-    
-    context = {
-        'invoices': invoices,
-        'total_cash': agg['total_cash'],
-        'total_card': agg['total_card'],
-        'total_credit': agg['total_credit'],
-        'total_amount': agg['total_amount'],
-        'title': 'تقرير الوردية (اليوم)'
-    }
+    """«تقرير ورديتي»: the user's own shift (the open one, else the last one) from shift_cash_summary — THE
+    arithmetic of the close screen and the shift report (cash / card / wallet / bank / credit legs, returns
+    subtracted, the drawer's expected cash from its ledger), so the cashier and the manager see one figure."""
+    from apps.tenant.invoicing.shift_services import shift_cash_summary
+    session = (POSSession.objects.filter(user=request.user, status=POSSession.OPEN).order_by('-start_time').first()
+               or POSSession.objects.filter(user=request.user).order_by('-start_time').first())
+    context = {'title': 'تقرير ورديتي', 'session_obj': session}
+    if session is not None:
+        summary = shift_cash_summary(session)
+        context.update(summary=summary, invoices=summary['posted_invoices'].order_by('-created_at'),
+                       cash_net=summary['total_cash_sales'] - summary['total_cash_refunds'])
     return render(request, 'invoicing/shift_report.html', context)
-
 
 
 @login_required

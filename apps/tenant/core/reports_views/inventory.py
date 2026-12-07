@@ -154,6 +154,15 @@ class ProductExpiryReportView(CsvExportMixin, CustomPermissionRequiredMixin, Lis
     paginate_by = 50
     csv_filename = "product_expiry_report.csv"
 
+    def days(self):
+        """The batches expiring within these days: ?days=, else the expiry warning days of the settings."""
+        from apps.tenant.core.settings_helpers import setting
+        default = int(setting('expiry_warning_days', 30) or 30)
+        try:
+            return int(self.request.GET.get('days') or default)
+        except ValueError:
+            return default
+
     def get_csv_headers(self):
         return ['الباركود', 'اسم الصنف', 'تاريخ الصلاحية', 'المخزن', 'الكمية المتبقية', 'الحالة']
 
@@ -177,14 +186,7 @@ class ProductExpiryReportView(CsvExportMixin, CustomPermissionRequiredMixin, Lis
         ).select_related('product', 'warehouse')
         qs = filter_by_branch(qs, self.request, 'warehouse__branch')
 
-        # Filter by days to expire
-        days = self.request.GET.get('days', '30')
-        try:
-            days_int = int(days)
-        except ValueError:
-            days_int = 30
-            
-        target_date = timezone.localdate() + timedelta(days=days_int)
+        target_date = timezone.localdate() + timedelta(days=self.days())
         qs = qs.filter(expiry_date__lte=target_date).order_by('expiry_date')
 
         search_query = self.request.GET.get('search_query')
@@ -197,7 +199,8 @@ class ProductExpiryReportView(CsvExportMixin, CustomPermissionRequiredMixin, Lis
         context = super().get_context_data(**kwargs)
         context['title'] = 'تقرير صلاحيات المنتجات'
         context['search_query'] = self.request.GET.get('search_query', '')
-        context['days'] = self.request.GET.get('days', '30')
+        context['days'] = self.days()
+        context['day_options'] = sorted({15, 30, 60, 90, 365, context['days']})
         context['today'] = timezone.localdate()
         return context
 

@@ -85,7 +85,7 @@ OPEN_TO_ANY_USER = {
     'my_portal': '«بوابتي» — بيانات الموظف نفسه (طلبات الإجازة والسلف ومستنداته)',
     'attendance_dashboard': 'الحضور — تسجيل حضور الموظف نفسه',
     'api_attendance_check': 'تسجيل الحضور بالموقع — للموظف نفسه',
-    'shift_report': 'تقرير ورديتي — فواتير المستخدم نفسه النهارده بس (cashier=request.user)',
+    'shift_report': 'تقرير ورديتي — وردية المستخدم نفسه بس (POSSession.user=request.user)',
 }
 
 class NoPermissionUserIsShutOutTests(TestCase):
