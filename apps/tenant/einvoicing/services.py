@@ -657,9 +657,16 @@ def found_at_eta(log, settings_obj=None, sleep=None):
     internalId = the invoice number)? Found — the log takes its uuid, long id, submission and status; True."""
     today = timezone.localdate()
     number = log.invoice.invoice_number
-    for doc in search_sent_documents(today - datetime.timedelta(days=1), today, settings_obj, sleep):
-        if (doc.get('internalId') or '') != number:
-            continue
+    matches = [d for d in search_sent_documents(today - datetime.timedelta(days=1), today, settings_obj, sleep)
+               if (d.get('internalId') or '') == number]
+    if not matches:
+        return False
+    # several with one number (a resend after Invalid): Valid / Submitted first, then the newest; an Invalid one
+    # only when there is nothing else
+    rank = {'valid': 0, 'submitted': 0, 'invalid': 2}
+    matches.sort(key=lambda d: d.get('dateTimeReceived') or d.get('dateTimeIssued') or '', reverse=True)
+    matches.sort(key=lambda d: rank.get((d.get('status') or '').lower(), 1))
+    for doc in matches[:1]:
         log.uuid = doc.get('uuid') or log.uuid
         log.long_id = doc.get('longId') or log.long_id
         log.submission_id = doc.get('submissionUUID') or log.submission_id

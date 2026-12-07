@@ -3500,4 +3500,6 @@ def tax_types(request):
         return redirect('accounting:tax_types')
     return render(request, 'accounting/tax_types.html', {'title': 'أنواع الضرايب', 'types': TaxType.objects.all(),
                                                           'kinds': TaxType.KIND_CHOICES,
-                                                          'eta_types': TaxType.ETA_TYPE_CHOICES})
+                                                          'eta_types': TaxType.ETA_TYPE_CHOICES,
+                                                          'eta_subtypes': [(t, c, n) for t, rows in TaxType.ETA_SUBTYPES.items()
+                                                                           for c, n in rows]})

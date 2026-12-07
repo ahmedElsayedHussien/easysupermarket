@@ -15,7 +15,7 @@
             <td><input type="number" name="rate" value="{{ t.rate|stringformat:'s' }}" min="0" max="100" step="0.01" class="form-control form-control-sm" style="max-width:90px;"></td>
             <td><input name="sales_account_code" value="{{ t.sales_account_code }}" class="form-control form-control-sm" style="max-width:90px;"></td>
             <td><input name="purchase_account_code" value="{{ t.purchase_account_code }}" class="form-control form-control-sm" style="max-width:90px;"></td>
-            <td class="d-flex gap-1"><select name="eta_type" class="form-select form-select-sm" style="max-width:90px;">{% for v, label in eta_types %}<option value="{{ v }}" title="{{ label }}" {% if t.eta_type == v %}selected{% endif %}>{{ v }}</option>{% endfor %}</select><input name="eta_subtype" value="{{ t.eta_subtype }}" placeholder="{{ t.effective_eta_subtype }}" class="form-control form-control-sm" style="max-width:70px;" required></td>
+            <td class="d-flex gap-1"><select name="eta_type" class="form-select form-select-sm" style="max-width:90px;">{% for v, label in eta_types %}<option value="{{ v }}" title="{{ label }}" {% if t.eta_type == v %}selected{% endif %}>{{ v }}</option>{% endfor %}</select><select name="eta_subtype" class="form-select form-select-sm js-eta-sub" style="max-width:220px;" required><option value="">الكود الفرعي…</option>{% for et, c, n in eta_subtypes %}<option value="{{ c }}" data-eta="{{ et }}" {% if t.eta_subtype == c %}selected{% endif %}>{{ c }} — {{ n }}</option>{% endfor %}</select></td>
             <td><input type="number" name="sequence" value="{{ t.sequence }}" class="form-control form-control-sm" style="max-width:60px;"></td>
             <td><input type="checkbox" name="is_active" {% if t.is_active %}checked{% endif %}></td>
             <td class="text-nowrap">
@@ -36,9 +36,33 @@
         <input name="sales_account_code" placeholder="حساب المبيعات" class="form-control form-control-sm" style="max-width:120px;" required>
         <input name="purchase_account_code" placeholder="حساب المشتريات" class="form-control form-control-sm" style="max-width:120px;" required>
         <select name="eta_type" class="form-select form-select-sm" style="max-width:190px;" title="«تُضاف» = T1، «تُخصم» = T4">{% for v, label in eta_types %}<option value="{{ v }}">{{ label }}</option>{% endfor %}</select>
-        <input name="eta_subtype" placeholder="الكود الفرعي" class="form-control form-control-sm" style="max-width:100px;" required>
+        <select name="eta_subtype" class="form-select form-select-sm js-eta-sub" style="max-width:260px;" required><option value="">الكود الفرعي…</option>{% for et, c, n in eta_subtypes %}<option value="{{ c }}" data-eta="{{ et }}">{{ c }} — {{ n }}</option>{% endfor %}</select>
         <button class="btn btn-sm btn-warning">إضافة</button>
     </form>
-    <small class="text-muted d-block mt-2">الحسابات بأكوادها في الشجرة، وبتتبع «ربط الحسابات». الكود الفرعي للفاتورة الإلكترونية: راجعه مع المحاسب.</small>
+    <small class="text-muted d-block mt-2">الحسابات بأكوادها في الشجرة، وبتتبع «ربط الحسابات». الكود الفرعي من قايمة منظومة الضرايب حسب النوع («تُضاف» = T1 / V..، «تُخصم» = T4 / W..) — راجعه مع المحاسب.</small>
 </div>
+<script>
+// «تُضاف» → T1 and its V.. sub-types, «تُخصم» → T4 and its W.. sub-types
+(function () {
+    var etaOf = {ADD: 'T1', DEDUCT: 'T4'};
+    function sync(form) {
+        // form.elements, not querySelector: a row's form sits in a <tr>, its fields are only linked to it
+        var kind = form.elements['kind'], type = form.elements['eta_type'], sub = form.elements['eta_subtype'];
+        if (!kind || !type || !sub || !sub.options) return;
+        var want = etaOf[kind.value];
+        type.value = want;
+        Array.prototype.forEach.call(sub.options, function (o) {
+            if (!o.dataset.eta) return;
+            var ok = o.dataset.eta === want;
+            o.hidden = !ok; o.disabled = !ok;
+            if (!ok && o.selected) sub.value = '';
+        });
+    }
+    document.querySelectorAll('select[name=kind]').forEach(function (kind) {
+        if (!kind.form) return;
+        kind.addEventListener('change', function () { sync(kind.form); });
+        sync(kind.form);
+    });
+})();
+</script>
 {% endblock %}

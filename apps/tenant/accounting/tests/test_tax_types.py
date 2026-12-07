@@ -28,8 +28,22 @@ class SeedTests(TestCase):
                          ('قيمة مضافة 14%', TaxType.ADD, D('14'), True, 'V009'))
         self.assertEqual([(t.rate, t.is_active, t.eta_subtype) for t in
                           TaxType.objects.filter(kind=TaxType.DEDUCT).order_by('sequence')],
-                         [(D('1'), True, 'W010'), (D('3'), False, 'W002'), (D('5'), False, 'W003')])
+                         [(D('1'), True, 'W002'), (D('3'), False, 'W004'), (D('5'), False, 'W010')])
         self.assertIn('توريدات', wht('1').name)
+
+    def test_the_migration_fixes_only_the_old_wrong_codes(self):
+        import importlib
+        from django.apps import apps
+        fix = importlib.import_module('apps.tenant.accounting.migrations.0057_fix_wht_subtypes').fix
+        TaxType.objects.filter(pk=wht('1').pk).update(eta_subtype='W010')        # the old wrong seed
+        TaxType.objects.filter(pk=wht('3').pk).update(eta_subtype='W002')
+        TaxType.objects.filter(pk=wht('5').pk).update(eta_subtype='W006')        # changed by hand: left alone
+        fix(apps, None)
+        self.assertEqual([wht(r).eta_subtype for r in ('1', '3', '5')], ['W002', 'W004', 'W006'])
+        TaxType.objects.filter(pk=wht('5').pk).update(eta_subtype='W003')
+        fix(apps, None)                                                           # twice: no harm
+        self.assertEqual([wht(r).eta_subtype for r in ('1', '3', '5')], ['W002', 'W004', 'W010'])
+        self.assertEqual(vat().eta_subtype, 'V009')
 
     def test_a_blank_sub_type_comes_from_the_e_invoice_settings(self):
         from apps.tenant.einvoicing.models import TaxIntegrationSettings
@@ -130,6 +144,18 @@ class TaxTypesScreenTests(TestCase):
         with self.assertRaises(ValidationError):                                    # and on the model itself
             TaxType.objects.create(name='جدول', kind=TaxType.ADD, rate=D('5'), sales_account_code='2130',
                                    purchase_account_code='1190', eta_type='T2', eta_subtype='Tbl01')
+        self.save(name='خصم بكود غلط', eta_subtype='V009')
+        self.assertFalse(TaxType.objects.filter(name='خصم بكود غلط').exists())     # a T4 sub-type is W..
+        r = self.save(name='مضافة بكود خصم', kind=TaxType.ADD, rate='2', sales_account_code='2130',
+                      purchase_account_code='1190', eta_type='T1', eta_subtype='W001')
+        self.assertContains(r, 'مش من أكواد T1')
+        self.assertFalse(TaxType.objects.filter(name='مضافة بكود خصم').exists())
+        with self.assertRaises(ValidationError):
+            TaxType.objects.create(name='مضافة W001', kind=TaxType.ADD, rate=D('2'), sales_account_code='2130',
+                                   purchase_account_code='1190', eta_type='T1', eta_subtype='W001')
+        r = self.client.get(reverse('accounting:tax_types'))
+        self.assertContains(r, 'data-eta="T4"')
+        self.assertContains(r, 'W016')
         self.save(name='رسم 2%', kind=TaxType.ADD, rate='2', sales_account_code='2130', purchase_account_code='1190',
                   eta_type='T1', eta_subtype='V001')
         self.assertTrue(TaxType.objects.filter(name='رسم 2%', eta_type='T1').exists())

@@ -348,6 +348,28 @@ class ResendTests(ETATestBase):
         self.assertEqual(log.submission_id, 'S-F')
         self.assertEqual(log.status, 'VALID')
 
+    def test_several_with_one_number_the_valid_one_is_taken(self):
+        log = self._log('ERROR', signed_payload={'d': 1}, eta_response={'connection_error': True})
+        n = log.invoice.invoice_number
+        docs = [{'internalId': n, 'uuid': 'U-NEW-BAD', 'status': 'Invalid', 'dateTimeReceived': '2026-12-07T10:00:00Z'},
+                {'internalId': n, 'uuid': 'U-VALID', 'status': 'Valid', 'dateTimeReceived': '2026-12-07T09:00:00Z'},
+                {'internalId': n, 'uuid': 'U-OLD-BAD', 'status': 'Invalid', 'dateTimeReceived': '2026-12-06T09:00:00Z'}]
+        with mock.patch('apps.tenant.einvoicing.services.search_sent_documents', return_value=iter(docs)):
+            self._resend(log)
+        log.refresh_from_db()
+        self.assertEqual((log.uuid, log.status), ('U-VALID', 'VALID'))
+
+    def test_only_invalid_ones_the_newest_is_taken(self):
+        from apps.tenant.einvoicing.services import found_at_eta
+        log = self._log('ERROR', eta_response={'connection_error': True})
+        n = log.invoice.invoice_number
+        docs = [{'internalId': n, 'uuid': 'U-OLD', 'status': 'Invalid', 'dateTimeReceived': '2026-12-06T09:00:00Z'},
+                {'internalId': n, 'uuid': 'U-NEW', 'status': 'Invalid', 'dateTimeReceived': '2026-12-07T09:00:00Z'}]
+        with mock.patch('apps.tenant.einvoicing.services.search_sent_documents', return_value=iter(docs)):
+            self.assertTrue(found_at_eta(log))
+        log.refresh_from_db()
+        self.assertEqual((log.uuid, log.status), ('U-NEW', 'INVALID'))
+
     def test_after_connection_error_not_found_is_resent(self):
         log = self._log('ERROR', signed_payload={'d': 1}, eta_response={'connection_error': True})
         other = {'internalId': 'OTHER-1', 'uuid': 'U-O', 'status': 'Valid'}

@@ -4141,6 +4141,39 @@ class TaxType(models.Model):
     # and the VAT close read only these)
     ETA_TYPE_CHOICES = (('T1', 'T1 — القيمة المضافة'), ('T4', 'T4 — الخصم والإضافة'))
     ETA_TYPE_OF = {ADD: 'T1', DEDUCT: 'T4'}
+    # the sub-types of each, from the ETA code list
+    ETA_SUBTYPES = {
+        'T1': (
+            ('V001', 'تصدير للخارج'),
+            ('V002', 'تصدير لمناطق حرة وأخرى'),
+            ('V003', 'سلعة أو خدمة معفاة'),
+            ('V004', 'سلعة أو خدمة غير خاضعة للضريبة'),
+            ('V005', 'إعفاءات الدبلوماسيين والقنصليات والسفارات'),
+            ('V006', 'إعفاءات الدفاع والأمن القومي'),
+            ('V007', 'إعفاءات الجهات المعفاة'),
+            ('V008', 'إعفاءات بموجب اتفاقيات خاصة'),
+            ('V009', 'سلع عامة'),
+            ('V010', 'نسب ضريبة أخرى'),
+        ),
+        'T4': (
+            ('W001', 'المقاولات'),
+            ('W002', 'التوريدات'),
+            ('W003', 'المشتريات'),
+            ('W004', 'الخدمات'),
+            ('W005', 'المبالغ اللي بتدفعها الجمعيات التعاونية للنقل بالسيارات لأعضائها'),
+            ('W006', 'الوكالة بالعمولة والسمسرة'),
+            ('W007', 'الخصومات والمنح والحوافز الاستثنائية من شركات الدخان والأسمنت'),
+            ('W008', 'الخصومات والمنح والعمولات من شركات البترول والاتصالات وغيرها'),
+            ('W009', 'مساندة دعم الصادرات'),
+            ('W010', 'أتعاب مهنية'),
+            ('W011', 'العمولة والسمسرة (م 57)'),
+            ('W012', 'تحصيل المستشفيات من الأطباء'),
+            ('W013', 'الإتاوات'),
+            ('W014', 'التخليص الجمركي'),
+            ('W015', 'إعفاء'),
+            ('W016', 'دفعات مقدمة'),
+        ),
+    }
 
     code = models.CharField(max_length=20, blank=True, default='', verbose_name='الكود (داخلي)')
     name = models.CharField(max_length=100, verbose_name='الاسم')
@@ -4163,13 +4196,17 @@ class TaxType(models.Model):
         return f'{self.name} ({self.rate.normalize():f}%)'
 
     def eta_errors(self):
-        """Why its e-invoice codes are refused: an added tax is T1, a deducted one T4; the sub-type is required."""
+        """Why its e-invoice codes are refused: an added tax is T1, a deducted one T4; the sub-type is one of its
+        type's (ETA_SUBTYPES)."""
         errors = []
         want = self.ETA_TYPE_OF.get(self.kind)
         if want and self.eta_type != want:
             errors.append(f'نوع الضريبة في الفاتورة الإلكترونية لـ«{self.get_kind_display()}» لازم يكون {want}.')
-        if not (self.eta_subtype or '').strip():
-            errors.append('اكتب الكود الفرعي للفاتورة الإلكترونية.')
+        sub = (self.eta_subtype or '').strip()
+        if not sub:
+            errors.append('اختار الكود الفرعي للفاتورة الإلكترونية.')
+        elif want and sub not in dict(self.ETA_SUBTYPES[want]):
+            errors.append(f'الكود الفرعي {sub} مش من أكواد {want} — اختاره من القايمة.')
         return errors
 
     def save(self, *args, **kwargs):

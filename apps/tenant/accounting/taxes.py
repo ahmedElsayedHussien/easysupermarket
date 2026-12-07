@@ -68,9 +68,9 @@ def deduct_tax_choice(value):
 DEFAULT_TAX_TYPES = (
     # code, name, kind, rate, active, sales, purchase, eta type, eta sub-type, sequence — the migrations' seed
     ('VAT', 'قيمة مضافة 14%', 'ADD', Decimal('14'), True, '2130', '1190', 'T1', 'V009', 1),
-    ('WHT', 'خصم وإضافة - توريدات 1%', 'DEDUCT', Decimal('1'), True, '1155', '2120', 'T4', 'W010', 2),
-    ('', 'خصم وإضافة - خدمات 3%', 'DEDUCT', Decimal('3'), False, '1155', '2120', 'T4', 'W002', 3),
-    ('', 'خصم وإضافة - مهن حرة 5%', 'DEDUCT', Decimal('5'), False, '1155', '2120', 'T4', 'W003', 4),
+    ('WHT', 'خصم وإضافة - توريدات 1%', 'DEDUCT', Decimal('1'), True, '1155', '2120', 'T4', 'W002', 2),
+    ('', 'خصم وإضافة - خدمات 3%', 'DEDUCT', Decimal('3'), False, '1155', '2120', 'T4', 'W004', 3),
+    ('', 'خصم وإضافة - مهن حرة 5%', 'DEDUCT', Decimal('5'), False, '1155', '2120', 'T4', 'W010', 4),
 )
 
 
