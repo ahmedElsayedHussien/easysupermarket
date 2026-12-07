@@ -53,6 +53,41 @@ def write_summary(document):
     return document
 
 
+def write_service_summary(owner):
+    """THE writer of a maintenance ticket's / a rental contract's vat_amount: its service document's (SRV) added
+    taxes — 0 without one (the customer not «خاضع»). Returns it."""
+    doc = owner.service_invoice if owner.service_invoice_id else None
+    owner.vat_amount = (doc.tax_amount or ZERO) if doc is not None else ZERO
+    type(owner).objects.filter(pk=owner.pk).update(vat_amount=owner.vat_amount)
+    return owner.vat_amount
+
+
+def check_service_summary(owner, entry, preview=None):
+    """Test-only (settings.TAX_POSTING_STRICT): the ticket's / contract's vat_amount is the sum of its service
+    document's «تُضاف» tax lines, what the screen showed before (``preview``), and what ``entry`` booked on the added
+    taxes' accounts."""
+    from django.conf import settings
+    if not getattr(settings, 'TAX_POSTING_STRICT', False):
+        return
+    from django.db.models import Sum
+    from apps.tenant.accounting.models import TaxType
+    from apps.tenant.services.journal_service import _get_system_account
+    from .models import InvoiceLineTax
+    doc_add = ZERO
+    if owner.service_invoice_id:
+        doc_add = InvoiceLineTax.objects.filter(line__invoice_id=owner.service_invoice_id, kind='ADD').aggregate(
+            s=Sum('amount'))['s'] or ZERO
+    if owner.vat_amount != doc_add or (preview is not None and preview != doc_add):
+        raise AssertionError(f'{owner}: vat_amount {owner.vat_amount} / preview {preview} != service document {doc_add}')
+    if entry is not None:
+        accounts = {_get_system_account(c).pk for c in
+                    TaxType.objects.filter(kind=TaxType.ADD).values_list('sales_account_code', flat=True)}
+        got = entry.items.filter(account_id__in=accounts).aggregate(d=Sum('debit'), c=Sum('credit'))
+        booked = abs((got['d'] or ZERO) - (got['c'] or ZERO))
+        if booked != doc_add:
+            raise AssertionError(f'{owner}: journal VAT {booked} != service document {doc_add}')
+
+
 def resolve_deduct(partner, deduct_tax, pos):
     """The document's deducted tax: the one given (None = none); not given — none at the POS, else the partner's
     default."""

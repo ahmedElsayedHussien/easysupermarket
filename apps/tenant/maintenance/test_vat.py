@@ -1,4 +1,5 @@
 """ضريبة القيمة المضافة على الخدمات (الصيانة والإيجار): الأسعار من غير ضريبة، الضريبة فوقها على 2130."""
+import re
 from decimal import Decimal as D
 
 from django.db.models import Sum
@@ -49,7 +50,8 @@ class MaintenanceVatTests(Base):
         before_box, before_vat = box.current_balance, bal('2130')
         t.deliver(self.w.admin, treasury=self.w.treasury)
         t = MaintenanceTicket.objects.get(pk=t.pk)
-        self.assertEqual((t.vat_rate, t.vat_amount, t.paid_amount), (D('14'), D('28'), D('228')))
+        self.assertEqual((t.vat_amount, t.paid_amount), (D('28'), D('228')))
+        self.assertEqual(t.vat_amount, t.service_invoice.tax_amount)          # the summary of its SRV document
         box.refresh_from_db()
         self.assertEqual(box.current_balance - before_box, D('228'))
         self.assertEqual(bal('2130') - before_vat, D('-28'))                  # a credit on the liability
@@ -57,7 +59,7 @@ class MaintenanceVatTests(Base):
         # the rate is fixed at delivery: a later change of the tax type does not move it
         TaxType.objects.filter(code='VAT').update(rate=D('5'))
         t = MaintenanceTicket.objects.get(pk=t.pk)
-        self.assertEqual((t.current_vat_rate(), t.grand_total), (D('14'), D('228')))
+        self.assertEqual((t.vat_due, t.grand_total), (D('28'), D('228')))
         assertInventoryMatchesLedger(self)
 
     def test_credit_and_split_carry_the_vat_on_the_customer(self):
@@ -83,7 +85,7 @@ class MaintenanceVatTests(Base):
         t.deliver(self.w.admin, treasury=self.w.treasury)
         MaintenanceTicket.objects.get(pk=t.pk).revert_delivery(self.w.admin, 'غلط')
         t = MaintenanceTicket.objects.get(pk=t.pk)
-        self.assertEqual((t.vat_rate, t.vat_amount), (D('0'), D('0')))
+        self.assertEqual((t.vat_amount, t.service_invoice_id), (D('0'), None))
         self.assertEqual(bal('2130'), before)
         assertInventoryMatchesLedger(self)
 
@@ -114,7 +116,7 @@ class RentalVatTests(Base):
     def test_cash_rental_collects_the_rent_and_its_vat(self):
         before = bal('2130')
         r = self.rent()
-        self.assertEqual((r.vat_rate, r.vat_amount), (D('14'), D('28')))
+        self.assertEqual((r.vat_amount, r.service_invoice.tax_amount), (D('28'), D('28')))
         self.assertEqual(r.accrual_journal_entry.get_totals(), (D('228'), D('228')))
         self.assertEqual(r.payment_journal_entry.get_totals(), (D('228'), D('228')))
         self.assertEqual(bal('2130') - before, D('-28'))
@@ -141,3 +143,36 @@ class RentalVatTests(Base):
         self.rent()
         self.assertEqual(shift_cash_summary(session)['total_cash_rentals'], D('228'))
 
+
+
+class TicketPageTaxRowsTests(Base):
+    """The ticket's page shows its taxes one row per tax, from its service document (SRV) — none without one."""
+
+    ticket = MaintenanceVatTests.ticket
+
+    def page(self, t):
+        from django.urls import reverse
+        from apps.tenant.core.tests.factories import login
+        login(self.client, self.w.admin)
+        return self.client.get(reverse('maintenance:ticket_detail', args=[t.pk])).content.decode()
+
+    def test_a_taxable_customer_shows_the_vat_row_of_its_service_document(self):
+        t = self.ticket()
+        t.deliver(self.w.admin, treasury=self.w.treasury)
+        t = MaintenanceTicket.objects.get(pk=t.pk)
+        vat = t.service_invoice.tax_rows[0]
+        self.assertEqual((vat['name'], vat['amount']), (TaxType.objects.get(code='VAT').name, D('28.00')))
+        self.assertRegex(self.page(t), re.escape(f"+ {vat['name']} (14%): ") + r'28[.,]00')
+        assertInventoryMatchesLedger(self)
+
+    def test_a_customer_not_taxable_shows_no_tax_row(self):
+        type(self.w.customer).objects.filter(pk=self.w.customer.pk).update(is_taxable=False)
+        self.w.customer.is_taxable = False
+        t = self.ticket()
+        t.deliver(self.w.admin, treasury=self.w.treasury)
+        t = MaintenanceTicket.objects.get(pk=t.pk)
+        html = self.page(t)
+        self.assertIsNone(t.service_invoice)
+        self.assertNotIn(TaxType.objects.get(code='VAT').name, html)
+        self.assertNotIn('الضرايب (تقديري', html)
+        assertInventoryMatchesLedger(self)

@@ -284,7 +284,7 @@
           <hr class="border-secondary">
           <div class="d-flex justify-between py-1">
             <span class="text-muted fw-bold">إجمالي الإيراد</span>
-            <span class="fw-bold text-info fs-5">{{ ticket.total_revenue }} ج.م</span><small class="d-block text-muted">+ ضريبة {{ ticket.current_vat_rate|floatformat:"-2" }}%: {{ ticket.vat_due }} ج.م — الإجمالي <strong class="text-warning">{{ ticket.grand_total }} ج.م</strong></small>
+            <span class="fw-bold text-info fs-5">{{ ticket.total_revenue }} ج.م</span><small class="d-block text-muted">{% if ticket.service_invoice %}{% for t in ticket.service_invoice.tax_rows %}+ {{ t.name }} ({{ t.rate|floatformat:"-2" }}%): {{ t.amount|floatformat:2 }} ج.م — {% endfor %}{% elif ticket.status != 'DELIVERED' and ticket.vat_due %}+ الضرايب (تقديري لحد التسليم): {{ ticket.vat_due }} ج.م — {% endif %}الإجمالي <strong class="text-warning">{{ ticket.grand_total }} ج.م</strong></small>
           </div>
           <div class="d-flex justify-between py-1">
             <span class="text-muted">صافي الربح</span>

@@ -34,6 +34,15 @@ class TaxEngineGuardTests(SimpleTestCase):
                     found.append(f'{rel}:{n}: {line.strip()}')
         self.assertEqual(found, [], 'the tax summary written outside line_taxes.write_summary')
 
+    def test_only_line_taxes_writes_the_vat_of_a_ticket_or_a_contract(self):
+        """A maintenance ticket's / a rental contract's vat_amount is its service document's — written by
+        line_taxes.write_service_summary only."""
+        writes = re.compile(r'vat_amount\s*=(?!=)(?!\s*models\.)')
+        found = [f'{rel}:{n}: {line.strip()}' for rel, text in source_files()
+                 if rel.startswith(('tenant/maintenance/', 'tenant/rentals/'))
+                 for n, line in enumerate(text.splitlines(), 1) if writes.search(line)]
+        self.assertEqual(found, [], 'vat_amount written outside line_taxes.write_service_summary')
+
     def test_no_tax_is_computed_outside_the_engine(self):
         """A rate divided by 100 is the engine's (accounting.taxes.tax_at_rate) — or the ETA's own official formula,
         or not a tax at all (payroll, commission, depreciation)."""
@@ -50,10 +59,13 @@ class TaxEngineGuardTests(SimpleTestCase):
         from apps.tenant.core.models import SystemSetting
         from apps.tenant.inventory.models import Product
         from apps.tenant.invoicing.models import Invoice, InvoiceLine, Quotation, QuotationLine
+        from apps.tenant.maintenance.models import MaintenanceTicket
         from apps.tenant.partners.models import Partner
+        from apps.tenant.rentals.models import Rental
         gone = {Invoice: ('vat_percentage', 'wht_percentage'), Quotation: ('vat_percentage', 'wht_percentage'),
                 InvoiceLine: ('tax_rate', 'wht_rate'), QuotationLine: ('tax_rate', 'wht_rate'),
                 Partner: ('vat_rate', 'wht_rate', 'subject_to_vat', 'subject_to_withholding_tax'),
+                MaintenanceTicket: ('vat_rate',), Rental: ('vat_rate',),
                 SystemSetting: ('apply_vat_by_default', 'services_vat_rate'),
                 Product: ('tax_rate', 'withholding_tax_rate', 'eta_tax_subtype')}
         for model, names in gone.items():

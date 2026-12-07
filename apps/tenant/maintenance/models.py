@@ -26,8 +26,8 @@ User = settings.AUTH_USER_MODEL
 # ---------------------------------------------------------------------------
 # MaintenanceTicket
 # ---------------------------------------------------------------------------
-def ticket_lines(ticket, rate=None):
-    """[(product, quantity, unit_price, rate)] of the ticket's tax document: the labor, then each part (the rate is
+def ticket_lines(ticket):
+    """[(product, quantity, unit_price, None)] of the ticket's tax document: the labor, then each part (the rate is
     the engine's — line_taxes)."""
     from apps.tenant.einvoicing.service_documents import service_product
     lines = []
@@ -38,18 +38,17 @@ def ticket_lines(ticket, rate=None):
     return lines
 
 
-def ticket_vat(ticket, rate=None):
-    """(the added taxes' rate, the ticket's VAT): the tax engine's on each line (the labor and each part, money once
-    each) for its customer — nothing unless he is «خاضع» — the same figures as its tax document."""
+def ticket_vat(ticket):
+    """The ticket's VAT before delivery (a preview): the tax engine's on each line (the labor and each part, money
+    once each) for its customer — nothing unless he is «خاضع». Once delivered, its vat_amount is its service
+    document's (line_taxes.write_service_summary)."""
     from apps.tenant.core.money import line_amounts
     from apps.tenant.invoicing.line_taxes import engine_amounts
-    total, rates = Decimal('0'), Decimal('0')
+    total = Decimal('0')
     for product, qty, price, _r in ticket_lines(ticket):
         net = line_amounts(qty, price)['subtotal']
-        r, tax, _dr, _d = engine_amounts(product, ticket.customer, 'SALE', net, deduct_tax=None)
-        total += tax
-        rates = max(rates, r)
-    return rates, total
+        total += engine_amounts(product, ticket.customer, 'SALE', net, deduct_tax=None)[1]
+    return total
 
 
 def ticket_tax_postings(ticket):
@@ -73,11 +72,9 @@ def issue_ticket_document(ticket):
     from django.utils import timezone as tz
     from apps.tenant.einvoicing.service_documents import issue, payment_type_of
     from apps.tenant.invoicing.models import Invoice
-    if not ticket.vat_amount:
-        return None
     first_part = ticket.parts.select_related('warehouse').order_by('id').first()
     return issue(invoice_type=Invoice.SERVICE, partner=ticket.customer, branch=ticket.branch, date=tz.localdate(),
-                 lines=ticket_lines(ticket, ticket.vat_rate), notes=f'تذكرة صيانة #{ticket.id}',
+                 lines=ticket_lines(ticket), notes=f'تذكرة صيانة #{ticket.id}',
                  payment_type=payment_type_of(ticket.paid_amount, ticket.remaining_amount),
                  warehouse=first_part.warehouse if first_part else None)
 
@@ -208,7 +205,6 @@ class MaintenanceTicket(models.Model):
         related_name='maintenance_tickets', verbose_name=_('وردية الكاشير')
     )
     # VAT on the service (labor + parts at selling price — prices are net), fixed at delivery
-    vat_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0'), verbose_name=_('نسبة الضريبة %'))
     vat_amount = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal('0'),
                                      verbose_name=_('ضريبة القيمة المضافة'))
     # its tax document for the e-invoice system (einvoicing.service_documents), issued at delivery
@@ -253,18 +249,12 @@ class MaintenanceTicket(models.Model):
         """صافي الربح = المصنعية + (سعر بيع القطع - تكلفة القطع)."""
         return self.labor_cost + (self.parts_selling_total - self.parts_cost_total)
 
-    def current_vat_rate(self):
-        """The rate of this ticket: its own once delivered, else the tax engine's for its customer."""
-        if self.status == self.STATUS_DELIVERED:
-            return self.vat_rate or Decimal('0')
-        return ticket_vat(self)[0]
-
     @property
     def vat_due(self):
-        from apps.tenant.core.money import money
+        """Delivered: its vat_amount (its service document's taxes); before: the engine's preview."""
         if self.status == self.STATUS_DELIVERED:
             return self.vat_amount or Decimal('0')
-        return ticket_vat(self)[1]
+        return ticket_vat(self)
 
     @property
     def grand_total(self):
@@ -329,11 +319,9 @@ class MaintenanceTicket(models.Model):
             self.ewallet = ewallet
             self.pos_session = pos_session
 
-            from apps.tenant.core.money import money
-            # the tax engine's, fixed on the ticket (per line, as on its tax document; none unless the customer is
-            # «خاضع»)
-            self.vat_rate, self.vat_amount = ticket_vat(self)
-            total = self.total_revenue + self.vat_amount             # the customer pays the VAT on top
+            # the tax engine's preview for the payment; its tax document (SRV) then writes vat_amount
+            preview = ticket_vat(self)
+            total = self.total_revenue + preview                     # the customer pays the VAT on top
             if payment_method == self.PAYMENT_SPLIT:
                 p_amt = Decimal(str(paid_amount or '0'))
                 self.paid_amount = max(Decimal('0'), min(p_amt, total))
@@ -345,12 +333,16 @@ class MaintenanceTicket(models.Model):
                 self.paid_amount = total
                 self.remaining_amount = Decimal('0')
 
+            from apps.tenant.invoicing.line_taxes import check_service_summary, write_service_summary
+            self.service_invoice = issue_ticket_document(self)       # none unless the customer is «خاضع»
+            type(self).objects.filter(pk=self.pk).update(service_invoice=self.service_invoice)
+            write_service_summary(self)                              # vat_amount = its document's taxes
             from apps.tenant.maintenance.services import check_ticket_credit
             check_ticket_credit(self, user)
             je = post_maintenance_journal(self, user)
             self.journal_entry = je
-            self.service_invoice = issue_ticket_document(self)
             self.save()
+            check_service_summary(self, je, preview)
 
     def revert_delivery(self, user, reason):
         """«إلغاء التسليم» (maintenance.revert_ticket, the manager): the delivery entry is reversed and the ticket is
@@ -377,7 +369,10 @@ class MaintenanceTicket(models.Model):
             type(self).objects.filter(pk=self.pk).update(
                 status=self.STATUS_DONE, delivered_at=None, delivered_by=None, journal_entry=None,
                 paid_amount=Decimal('0'), remaining_amount=Decimal('0'), pos_session=None,
-                vat_rate=Decimal('0'), vat_amount=Decimal('0'), service_invoice=None, updated_at=timezone.now())
+                service_invoice=None, updated_at=timezone.now())
+            self.service_invoice = None
+            from apps.tenant.invoicing.line_taxes import write_service_summary
+            write_service_summary(self)                              # no document: no VAT
             if locked.technician_id and delivered_day:
                 from apps.tenant.maintenance.commission_models import CommissionRecord
                 CommissionRecord.objects.filter(user_id=locked.technician_id, period_start__lte=delivered_day,

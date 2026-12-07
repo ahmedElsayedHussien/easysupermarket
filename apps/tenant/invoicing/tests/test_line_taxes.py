@@ -188,7 +188,7 @@ class ServicesTests(Base):
         t = self.ticket(self.taxable)
         t.deliver(self.w.admin, payment_method=MaintenanceTicket.PAYMENT_CREDIT)
         t = MaintenanceTicket.objects.get(pk=t.pk)
-        self.assertEqual((t.vat_rate, t.vat_amount), (D('14'), D('14.00')))
+        self.assertEqual((t.vat_amount, t.service_invoice.tax_amount), (D('14.00'), D('14.00')))
         self.assertEqual(taxes(t.service_invoice), [('ADD', D('14'), D('14.00'), '2130')])
         from apps.tenant.invoicing.tests.test_shift_drawer import put_cash
         put_cash(self.w.treasury, D('10'))
