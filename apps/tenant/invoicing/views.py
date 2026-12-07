@@ -2487,6 +2487,7 @@ def _get_quotation_products():
     """Products for the quotation form, rendered with |json_script (never |safe)."""
     products = Product.objects.filter(is_active=True).prefetch_related('uoms__uom')
     products_dict = {}
+    from .office_sale import office_line_tax_rate
     for p in products:
         base_unit_name = p.get_unit_display()
         p_uoms = [{'id': '', 'name': f"{base_unit_name} (أساسية)", 'factor': 1.0}]
@@ -2499,7 +2500,7 @@ def _get_quotation_products():
         products_dict[str(p.id)] = {
             'name': p.name,
             'sale_price': float(p.sale_price or 0),
-            'tax_rate': float(p.tax_rate or 0),
+            'tax_rate': float(office_line_tax_rate(p)),            # the office invoice's rate (one function)
             'wht_rate': float(p.withholding_tax_rate or 0),
             'base_unit': base_unit_name,
             'uoms': p_uoms

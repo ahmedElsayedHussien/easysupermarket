@@ -104,7 +104,8 @@ class QuotationLineForm(BaseGlassForm):
         if uom and product and uom.product_id != product.id:
             cleaned_data['uom'] = None
         if product is not None:
-            own = product.tax_rate or Decimal('0')
+            from .office_sale import office_line_tax_rate
+            own = office_line_tax_rate(product)                   # the very rate the office invoice will take
             rate = cleaned_data.get('tax_rate')
             if rate is None:
                 cleaned_data['tax_rate'] = rate = own

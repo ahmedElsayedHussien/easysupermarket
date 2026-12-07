@@ -126,3 +126,43 @@ class QuotationFormVanTests(TestCase):
         self.assertNotIn(van, list(form.fields['warehouse'].queryset))
         self.assertFalse(form.is_valid())
         self.assertIn('warehouse', form.errors)
+
+
+class ApplyVatSettingTests(TestCase):
+    """«تطبيق الضريبة الافتراضي» off or on: the quotation line and the office invoice take the same rate (one
+    function, office_line_tax_rate), so the quotation converts either way."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.w = build_world()
+        cls.user = make_user(role='ACCOUNTANT', branch=cls.w.branch,
+                             perms=('invoicing.add_office_sale', 'invoicing.change_quotation',
+                                    'invoicing.view_quotation', 'invoicing.view_invoice'))
+
+    def setUp(self):
+        from apps.tenant.core.tests.factories import make_invoice
+        make_invoice(self.w, invoice_type='PURCHASE', lines=[(self.w.product, 50, 4)], payment_type='CREDIT')
+
+    def run_with(self, apply_vat):
+        from apps.tenant.core.tests.factories import system_settings
+        from apps.tenant.invoicing.forms import QuotationLineForm
+        from apps.tenant.invoicing.office_sale import convert_quotation, office_line_tax_rate
+        system_settings(apply_vat_by_default=apply_vat)
+        q = Quotation.objects.create(partner=self.w.customer, branch=self.w.branch, warehouse=self.w.warehouse,
+                                     status=Quotation.POSTED)
+        f = QuotationLineForm(data={'product': self.w.product.pk, 'quantity': '3', 'unit_price': '10',
+                                    'tax_rate': ''}, user=self.user)
+        self.assertTrue(f.is_valid(), f.errors)
+        line = f.save(commit=False)
+        line.quotation = q
+        line.save()
+        q.recalculate_totals()
+        self.assertEqual(line.tax_rate, office_line_tax_rate(self.w.product))
+        inv = convert_quotation(q, self.user)
+        self.assertEqual(inv.lines.get().tax_rate, line.tax_rate)               # the same rate both sides
+        self.assertEqual(inv.total_amount, Quotation.objects.get(pk=q.pk).total_amount)
+        return line.tax_rate
+
+    def test_off_and_on_both_sides_agree(self):
+        self.assertEqual(self.run_with(False), D('14'))
+        self.assertEqual(self.run_with(True), D('14'))

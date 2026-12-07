@@ -160,6 +160,13 @@ def _partner(partner_id, payment):
     return partner
 
 
+def office_line_tax_rate(product):
+    """THE VAT % of an office invoice line — and of a quotation line, so a quotation converts at its own rate: the
+    product's rate (the office sale does not follow SystemSetting.apply_vat_by_default; the POS does, as the
+    default of its «ضريبة» switch)."""
+    return product.tax_rate or ZERO
+
+
 def _lines(user, rows, partner, warehouse, header_pct, quoted=None, quoted_reason=None):
     """The priced lines (dicts ready for InvoiceLine), one per serial for a serialized product. Every price is
     checked against the engine, every discount against the user's cap, every net price against the minimum."""
@@ -211,7 +218,7 @@ def _lines(user, rows, partner, warehouse, header_pct, quoted=None, quoted_reaso
         own_pct = _dec(r.get('discount_pct'), f'خصم "{p.name}"', default=ZERO)
         if own_pct < 0 or own_pct > HUNDRED:
             raise ValidationError(f'"{p.name}": الخصم لازم يكون بين 0 و 100%.')
-        tax_rate = p.tax_rate or ZERO
+        tax_rate = office_line_tax_rate(p)
         wht_rate = (p.withholding_tax_rate or ZERO) if with_wht else ZERO
 
         if p.product_type == 'SERIALIZED':
@@ -588,7 +595,8 @@ def _check_quotation_tax(quotation, data, user):
     """The invoice takes each product's VAT (the office sale's rule): a quotation line made at another rate would
     change what the customer was quoted — refused, with the product, both rates and both totals."""
     lines = list(quotation.lines.select_related('product').order_by('id'))
-    off = [(l, l.product.tax_rate or ZERO) for l in lines if (l.tax_rate or ZERO) != (l.product.tax_rate or ZERO)]
+    off = [(l, office_line_tax_rate(l.product)) for l in lines
+           if (l.tax_rate or ZERO) != office_line_tax_rate(l.product)]
     if not off:
         return
     after = money(quote_office_sale(data, user)['total'])

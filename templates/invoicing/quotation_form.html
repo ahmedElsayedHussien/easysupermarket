@@ -191,7 +191,6 @@
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     const productsData = JSON.parse(document.getElementById('quotation-products').textContent);
-    const APPLY_VAT_BY_DEFAULT = {% if system_setting and not system_setting.apply_vat_by_default %}false{% else %}true{% endif %};
     const CAN_EDIT_TAX = {% if perms.invoicing.change_office_sale_price %}true{% else %}false{% endif %};
     const totalFormsInput = document.querySelector('#id_lines-TOTAL_FORMS') || document.querySelector('[name$="-TOTAL_FORMS"]');
     const template = document.getElementById('empty-row-template');
@@ -267,7 +266,6 @@ document.addEventListener('DOMContentLoaded', function () {
         }
         
         // Taxes & Discount
-        // VAT starts applied / not applied per SystemSetting.apply_vat_by_default (editable per line).
         const taxInput = row.querySelector('.tax-input');
         // the product's VAT, like the office invoice (another rate needs the price permission — checked on save)
         if (taxInput) { taxInput.value = Number(prod.tax_rate !== undefined && prod.tax_rate !== null ? prod.tax_rate : 0).toFixed(2);
