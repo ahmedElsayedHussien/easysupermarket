@@ -386,10 +386,26 @@ def pos_close_shift(request):
                 open_session = POSSession.objects.select_for_update(of=('self',)).get(pk=open_session.pk)
                 if open_session.status != POSSession.OPEN:
                     raise _VE('الوردية مغلقة بالفعل.')
+                # draft invoices left on the shift: posted or cancelled first (on request: cancelled here)
+                drafts = list(Invoice.objects.filter(pos_session=open_session, status=Invoice.DRAFT)
+                              .order_by('id').values_list('pk', 'invoice_number'))
+                if drafts and request.POST.get('cancel_drafts') == '1':
+                    from apps.tenant.services.invoice_service import cancel_invoice
+                    for pk, _num in drafts:
+                        cancel_invoice(pk, user=request.user)
+                elif drafts:
+                    raise _VE('على الوردية فواتير مسودة: ' + '، '.join(n for _pk, n in drafts)
+                              + ' — رحّلها أو الغيها قبل الإقفال، أو اضغط «الغي المسودات وأقفل».')
+                # the figures AT the close (under the lock: no sale / return / voucher lands in between)
+                open_session.end_time = timezone.now()
+                expected_balance = _ss.shift_cash_summary(open_session)['expected_balance']
+                shown = (request.POST.get('expected_shown') or '').strip()
+                if shown and money(Decimal(shown)) != money(expected_balance):
+                    raise _VE('حصلت حركة على الدرج وأنت بتقفل — راجع الأرقام وأقفل تاني.')
+                difference = money(actual_balance - expected_balance)
                 open_session.closing_balance_expected = expected_balance
                 open_session.closing_balance_actual = actual_balance
                 open_session.difference = difference
-                open_session.end_time = timezone.now()
                 open_session.status = POSSession.CLOSED
                 if notes:
                     open_session.notes = notes
@@ -421,6 +437,7 @@ def pos_close_shift(request):
         'title': 'إغلاق الوردية وجرد الدرج',
         'session': open_session,
         **summary,
+        'draft_invoices': Invoice.objects.filter(pos_session=open_session, status=Invoice.DRAFT).order_by('id'),
         'can_charge_cashier': is_admin_user(request.user),
         **_deposit_targets(open_session),
     }
@@ -1467,7 +1484,9 @@ def complete_sale(request):
                 else:
                     partner = Partner.cash_customer()
 
-                open_session = POSSession.objects.filter(user=request.user, status=POSSession.OPEN).first()
+                # locked: a close happening now waits for this sale (or this sale sees the shift closed)
+                open_session = (POSSession.objects.select_for_update(of=('self',))
+                                .filter(user=request.user, status=POSSession.OPEN).first())
                 if not open_session:
                     raise _SaleAbort('يجب فتح وردية أولاً قبل الدخول لنقطة البيع أو إجراء أي عملية بيع.')
                 # A sale always belongs to the open shift's branch (cash → that branch's treasury).
@@ -2055,6 +2074,9 @@ def process_invoice_return(request, invoice_id):
                     'اعمل مخزن للفرع وعلّمه «مخزن توالف» من شاشة المخازن، أو رجّعه «سليم».'})
 
         with transaction.atomic():
+            if session_to_use is not None:          # the shift still open — a close waits for this return
+                from apps.tenant.invoicing.shift_services import lock_open_session
+                lock_open_session(session_to_use)
             # Lock the original invoice so concurrent returns against it are serialized
             original_invoice = Invoice.objects.select_for_update(of=('self',)).get(id=original_invoice.id)
             if original_invoice.status != Invoice.POSTED:
@@ -2232,7 +2254,9 @@ def sales_return_no_invoice(request):
     from apps.tenant.inventory.models import ProductUoM, SerialItem
     from apps.tenant.services.invoice_service import confirm_invoice
 
-    warehouses = filter_by_branch(Warehouse.objects.filter(is_active=True).select_related('branch'), request)
+    from apps.tenant.inventory.models import van_warehouse_ids
+    warehouses = filter_by_branch(Warehouse.objects.filter(is_active=True).exclude(pk__in=van_warehouse_ids())
+                                  .select_related('branch'), request)        # never into a rep's van
     here = 'invoicing:sales_return_no_invoice'
 
     if request.method == 'POST':
@@ -2248,11 +2272,38 @@ def sales_return_no_invoice(request):
             payment_type = request.POST.get('payment_type') or Invoice.CREDIT
             if payment_type not in (Invoice.CASH, Invoice.CREDIT, Invoice.CARD, Invoice.EWALLET, Invoice.BANK_TRANSFER):
                 raise ValueError('طريقة رد المبلغ غير صالحة.')
-            treasury = scoped_treasuries(request.user).filter(id=request.POST.get('treasury_id') or 0).first()
-            bank_account = BankAccount.objects.filter(id=request.POST.get('bank_account_id') or 0).first()
-            ewallet = EWallet.objects.filter(id=request.POST.get('ewallet_id') or 0).first()
+            from django.core.exceptions import ValidationError as _VE
+            from apps.tenant.accounting.models import Treasury
+            from apps.tenant.invoicing.shift_services import guard_other_shift_drawer
+            try:
+                bank_account = BankAccount.objects.filter(pk=_resolve_money_account(
+                    BankAccount, request.POST.get('bank_account_id'), branch, 'حساب البنك')).first() \
+                    if payment_type in (Invoice.CARD, Invoice.BANK_TRANSFER) else None
+                ewallet = EWallet.objects.filter(pk=_resolve_money_account(
+                    EWallet, request.POST.get('ewallet_id'), branch, 'المحفظة')).first() \
+                    if payment_type == Invoice.EWALLET else None
+                own_shift = POSSession.objects.filter(user=request.user, status=POSSession.OPEN).first()
+                treasury = None
+                if payment_type == Invoice.CASH:
+                    if own_shift is not None and own_shift.treasury_id:
+                        treasury = own_shift.treasury            # his own shift: the cash out of his drawer
+                    else:
+                        treasury = Treasury.objects.filter(pk=_resolve_money_account(
+                            Treasury, request.POST.get('treasury_id'), branch, 'الخزنة')).first()
+                        if treasury is not None and not scoped_treasuries(request.user).filter(pk=treasury.pk).exists():
+                            raise _VE('الخزنة دي مش من خزن فرعك.')
+                        if treasury is not None:
+                            guard_other_shift_drawer(treasury=treasury, user=request.user)
+            except _VE as e:
+                raise ValueError(' '.join(e.messages))
             if payment_type == Invoice.CASH and treasury is None:
                 raise ValueError('اختار الخزينة اللي هيترد منها المبلغ.')
+            if payment_type in (Invoice.CARD, Invoice.BANK_TRANSFER) and bank_account is None:
+                raise ValueError('اختار حساب البنك اللي هيترد منه المبلغ.')
+            if payment_type == Invoice.EWALLET and ewallet is None:
+                raise ValueError('اختار المحفظة اللي هيترد منها المبلغ.')
+            session_for_return = own_shift if payment_type == Invoice.CASH and own_shift is not None \
+                and own_shift.treasury_id else None
 
             product_ids = request.POST.getlist('product_ids[]')
             quantities = request.POST.getlist('quantities[]')
@@ -2266,11 +2317,15 @@ def sales_return_no_invoice(request):
             apply_wht = request.POST.get('apply_wht') in ['true', 'on', '1']
 
             with transaction.atomic():
+                if session_for_return is not None:         # his shift still open: a close waits for it
+                    from apps.tenant.invoicing.shift_services import lock_open_session
+                    lock_open_session(session_for_return)
                 return_invoice = Invoice.objects.create(
                     source=Invoice.SOURCE_OFFICE,             # a return without invoice made at the office
                     invoice_type=Invoice.RETURN_SALE, partner=partner, branch=branch, warehouse=warehouse,
                     treasury=treasury if payment_type == Invoice.CASH else None,
                     bank_account=bank_account, ewallet=ewallet, payment_type=payment_type,
+                    pos_session=session_for_return,
                     status=Invoice.DRAFT, cashier=request.user, date=timezone.localdate(),
                     notes=(request.POST.get('notes', '') + ' — مرتجع بدون فاتورة (رصيد أول المدة)').strip(' —'),
                 )
@@ -2347,7 +2402,7 @@ def sales_return_no_invoice(request):
             messages.success(request, f'تم تسجيل مرتجع المبيعات بدون فاتورة رقم ({confirmed.invoice_number}).')
             return redirect('invoicing:invoice_detail', confirmed.id)
         except Exception as e:
-            messages.error(request, f'لم يتم حفظ المرتجع: {e}')
+            messages.error(request, 'لم يتم حفظ المرتجع: ' + ' '.join(getattr(e, 'messages', None) or [str(e)]))
             return redirect(here)
 
     branch = get_working_branch(request)

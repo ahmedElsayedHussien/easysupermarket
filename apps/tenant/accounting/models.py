@@ -1454,6 +1454,9 @@ class Voucher(models.Model):
                 self.status = current_status
             if self.status != self.DRAFT:
                 raise ValidationError("لا يمكن ترحيل إلا مسودة السند.")
+            if self.pos_session_id:                 # its shift still open: a close waits for it
+                from apps.tenant.invoicing.shift_services import lock_open_session
+                lock_open_session(self.pos_session_id)
             if (self.amount or Decimal('0')) <= 0:
                 raise ValidationError("مبلغ السند يجب أن يكون أكبر من صفر.")
             if any((v or Decimal('0')) < 0 for v in (self.paid_cash, self.paid_card, self.paid_ewallet, self.paid_bank)):
@@ -2015,6 +2018,9 @@ class EServiceTransaction(models.Model):
                 raise ValidationError('هذه العملية مرحلة بالفعل.')
             if self.status != self.DRAFT:
                 raise ValidationError('لا يمكن ترحيل عملية ملغاة.')
+            if self.pos_session_id:                 # its shift still open: a close waits for it
+                from apps.tenant.invoicing.shift_services import lock_open_session
+                lock_open_session(self.pos_session_id)
             self._validate_for_posting()
 
             source_account = self.get_source_account()

@@ -298,6 +298,9 @@ class MaintenanceTicket(models.Model):
             locked = type(self).objects.select_for_update(of=('self',)).get(pk=self.pk)
             if locked.status == self.STATUS_DELIVERED or locked.journal_entry_id:
                 raise ValueError('هذه التذكرة مسلّمة بالفعل.')
+            if pos_session is not None:             # the shift still open: a close waits for this delivery
+                from apps.tenant.invoicing.shift_services import lock_open_session
+                lock_open_session(pos_session)
             if locked.status == self.STATUS_CANCELLED:
                 raise ValueError('التذكرة ملغاة — مينفعش تتسلّم.')
             # Work on fresh values (labor_cost / parts may have changed since the instance was loaded)

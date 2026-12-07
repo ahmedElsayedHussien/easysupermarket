@@ -259,8 +259,9 @@ class ShiftFiguresAgreeTests(TestCase):
         # a voucher linked to the shift AFTER close is reported apart, the count stays
         late = Voucher.objects.create(voucher_type=Voucher.RECEIPT, amount=D('25'), partner=self.w.customer,
                                       account=self.w.customer.receivable_account, payment_method=Voucher.CASH,
-                                      treasury=self.w.treasury, pos_session=s)
-        late.confirm_voucher()
+                                      treasury=self.w.treasury)
+        late.confirm_voucher()                                 # (a voucher is never POSTED on a closed shift)
+        Voucher.objects.filter(pk=late.pk).update(pos_session=s)   # linked to it afterwards
         report = get_pos_session_details(s)
         self.assertEqual(report['expected_balance'], D('770'))
         self.assertEqual(report['post_close_movements'], D('25'))

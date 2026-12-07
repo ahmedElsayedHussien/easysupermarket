@@ -297,6 +297,19 @@ def open_session_on_treasury(treasury, exclude_user=None):
     return qs.select_related('user').first()
 
 
+def lock_open_session(session):
+    """Lock the shift row a document is being posted on (the close waits for it, or it waits for the close) and
+    refuse if the shift is no longer open. Call inside the posting transaction."""
+    from apps.tenant.invoicing.models import POSSession
+    if session is None:
+        return None
+    pk = getattr(session, 'pk', session)
+    locked = POSSession.objects.select_for_update(of=('self',)).filter(pk=pk).first()
+    if locked is None or locked.status != POSSession.OPEN:
+        raise ValidationError(f'الوردية #{pk} اتقفلت — المستند ده مش هيترحّل عليها. افتح وردية جديدة.')
+    return locked
+
+
 def guard_other_shift_drawer(treasury=None, account=None, user=None):
     """Money in / out of a drawer whose shift is open for ANOTHER cashier is refused (his count would be off);
     the shift's own cashier may (the ledger-based expected cash counts it). ``account``: a ledger account (the

@@ -264,6 +264,9 @@ class Rental(models.Model):
             locked = Rental.objects.select_for_update(of=('self',)).get(pk=self.pk)
             if locked.accrual_journal_entry_id:
                 return  # Already posted
+            if locked.pos_session_id:               # its shift still open: a close waits for it
+                from apps.tenant.invoicing.shift_services import lock_open_session
+                lock_open_session(locked.pos_session_id)
             equipment = Equipment.objects.select_for_update(of=('self',)).get(pk=self.equipment_id)
             if equipment.status != Equipment.STATUS_AVAILABLE or not equipment.is_active:
                 raise ValidationError(f'المعدة ({equipment.name}) مش متاحة للتأجير دلوقتي.')
