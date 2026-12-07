@@ -80,30 +80,89 @@ def create_order(supplier, warehouse, lines, user=None, expected_date=None, note
     return order
 
 
-def receive_from_invoice(order, invoice):
-    """A posted purchase invoice made from the order: add its quantities to the order lines
-    (matched by product + unit) and update the order status."""
+def check_order_link(order, supplier, branch):
+    """The order a purchase invoice is made from: the same supplier and branch, still open."""
+    if order is None:
+        raise ValidationError('أمر الشراء مش موجود.')
+    if order.supplier_id != getattr(supplier, 'pk', None):
+        raise ValidationError(f'أمر الشراء {order} لمورد تاني ({order.supplier}).')
+    if order.branch_id != getattr(branch, 'pk', None):
+        raise ValidationError(f'أمر الشراء {order} لفرع تاني ({order.branch}).')
+    if order.status in (PurchaseOrder.CANCELLED, PurchaseOrder.RECEIVED):
+        raise ValidationError(f'أمر الشراء {order} {order.get_status_display()} — مينفعش يتربط بفاتورة.')
+
+
+def _base_qty(invoice_line):
+    """An invoice line's quantity in the product's base unit (its stored conversion factor)."""
+    return invoice_line.quantity * (invoice_line.conversion_factor or Decimal('1'))
+
+
+def _in_line_unit(base_qty, order_line):
+    factor = order_line.uom.conversion_factor if order_line.uom_id and order_line.uom else None
+    return base_qty / (factor or Decimal('1'))
+
+
+def _matching_line(lines, invoice_line):
+    same_unit = [l for l in lines if l.product_id == invoice_line.product_id and l.uom_id == invoice_line.uom_id]
+    any_unit = [l for l in lines if l.product_id == invoice_line.product_id]
+    return (same_unit or any_unit or [None])[0]
+
+
+def _refresh_status(order):
+    all_lines = list(order.lines.all())
+    if all_lines and all(l.received_quantity >= l.quantity for l in all_lines):
+        order.status = PurchaseOrder.RECEIVED
+    elif any(l.received_quantity > 0 for l in all_lines):
+        order.status = PurchaseOrder.PARTIAL
+    elif order.status in (PurchaseOrder.RECEIVED, PurchaseOrder.PARTIAL):
+        order.status = PurchaseOrder.SENT                  # nothing received any more
+    order.save(update_fields=['status'])
+
+
+def receive_from_invoice(order, invoice, user=None):
+    """A posted purchase invoice made from the order: add its quantities — converted from the invoice's unit to
+    the order line's, through the base unit (5 cartons × 20 = 100 pieces) — and update the order status.
+    Receiving more than what is left happens: a warning (returned) and an AuditLog row, never a refusal."""
     if order is None or invoice.invoice_type != Invoice.PURCHASE:
-        return
+        return []
+    warnings = []
     with transaction.atomic():
         order = PurchaseOrder.objects.select_for_update(of=('self',)).get(pk=order.pk)
-        lines = {(l.product_id, l.uom_id): l for l in order.lines.all()}
-        by_product = {}
-        for l in lines.values():
-            by_product.setdefault(l.product_id, l)
+        lines = list(order.lines.select_related('uom', 'product'))
         for il in invoice.lines.all():
-            target = lines.get((il.product_id, il.uom_id)) or by_product.get(il.product_id)
-            if target is not None:
-                target.received_quantity += il.quantity
-                target.save(update_fields=['received_quantity'])
+            target = _matching_line(lines, il)
+            if target is None:
+                continue
+            got = _in_line_unit(_base_qty(il), target)
+            if got > target.remaining:
+                warnings.append(f'استلمت من «{target.product.name}» {got.normalize():f} والباقي في أمر الشراء '
+                                f'{target.remaining.normalize():f} بس — اتسجل كده.')
+            target.received_quantity += got
+            target.save(update_fields=['received_quantity'])
         invoice.purchase_order = order
         invoice.save(update_fields=['purchase_order'])
-        all_lines = list(order.lines.all())
-        if all(l.received_quantity >= l.quantity for l in all_lines):
-            order.status = PurchaseOrder.RECEIVED
-        elif any(l.received_quantity > 0 for l in all_lines):
-            order.status = PurchaseOrder.PARTIAL
-        order.save(update_fields=['status'])
+        _refresh_status(order)
+        if warnings:
+            from apps.tenant.core.audit import _write
+            _write('UPDATE', order, changes={'استلام أكتر من الباقي': [invoice.invoice_number, ' / '.join(warnings)]},
+                   user=user)
+    return warnings
+
+
+def unreceive_invoice(invoice):
+    """A cancelled purchase invoice of an order: its quantities come off the order lines (same conversion) and the
+    status is recomputed."""
+    with transaction.atomic():
+        order = PurchaseOrder.objects.select_for_update(of=('self',)).get(pk=invoice.purchase_order_id)
+        lines = list(order.lines.select_related('uom'))
+        for il in invoice.lines.all():
+            target = _matching_line(lines, il)
+            if target is None:
+                continue
+            target.received_quantity = max(target.received_quantity - _in_line_unit(_base_qty(il), target),
+                                           Decimal('0'))
+            target.save(update_fields=['received_quantity'])
+        _refresh_status(order)
 
 
 def invoice_prefill(order):

@@ -1048,6 +1048,9 @@ def cancel_invoice(invoice_id: int, user=None):
         if before is not None:
             rep_shortage.before_cancel(before)       # a shortage invoice: only while its money is in the rep's box
         invoice = _cancel_invoice_core(invoice_id, user=user)
+        if invoice.invoice_type == Invoice.PURCHASE and invoice.purchase_order_id:
+            from apps.tenant.invoicing.purchase_orders import unreceive_invoice
+            unreceive_invoice(invoice)                     # the order is owed those quantities again
         rep_shortage.after_cancel(invoice)
         _queue_einvoice(invoice)
     return invoice

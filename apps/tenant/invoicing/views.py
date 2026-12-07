@@ -479,7 +479,9 @@ def purchase_invoice_view(request):
     """Purchase Invoice Form"""
     import json
     suppliers = Partner.objects.filter(partner_type__in=['SUPPLIER', 'BOTH'], is_active=True)
-    warehouses = Warehouse.objects.filter(is_active=True, is_damaged=False)   # goods are not bought into damaged
+    from apps.tenant.inventory.models import van_warehouse_ids
+    warehouses = (Warehouse.objects.filter(is_active=True, is_damaged=False)   # goods are not bought into damaged
+                  .exclude(pk__in=van_warehouse_ids()))                        # nor into a rep's van
     products = Product.objects.filter(is_active=True).prefetch_related('uoms__uom', 'extra_barcodes')
     
     def normalize_name(name):
@@ -605,6 +607,8 @@ def purchase_invoice_view(request):
             with transaction.atomic():
                 supplier = Partner.objects.get(id=supplier_id)
                 warehouse = Warehouse.objects.get(id=warehouse_id)
+                if warehouse.pk in van_warehouse_ids():
+                    raise ValueError('ده مخزن عربية مندوب — مينفعش الشراء عليه أو منه.')
                 
                 if payment_type == 'CREDIT':
                     if _is_generic_cash_customer(supplier):
@@ -624,18 +628,44 @@ def purchase_invoice_view(request):
                 if not branch:
                     raise ValueError("لا يوجد فرع مرتبط بهذا المستخدم. يرجى مراجعة مدير النظام.")
 
-                # Default payment accounts of the invoice branch (then global defaults).
+                # the money box: the one chosen, else the default of the invoice's branch — checked (exists,
+                # active, a treasury of that branch, not a rep's cash box, no other cashier's open shift on it)
+                from django.core.exceptions import ValidationError as _VE
+                from apps.tenant.accounting.models import is_rep_cash_box
+                from apps.tenant.invoicing.shift_services import guard_other_shift_drawer
                 branch_defaults = get_pos_defaults(branch)
-                if payment_type == 'CASH' and not treasury_id:
-                    def_t = (branch_defaults['treasury'] or Treasury.objects.business().filter(branch=branch).first()
-                             or Treasury.objects.business().first())
-                    treasury_id = def_t.id if def_t else None
-                elif payment_type in ['BANK_TRANSFER', 'CARD'] and not bank_account_id:
-                    def_b = branch_defaults['bank_account'] or BankAccount.objects.first()
-                    bank_account_id = def_b.id if def_b else None
-                elif payment_type == 'EWALLET' and not ewallet_id:
-                    def_w = branch_defaults['ewallet'] or EWallet.objects.first()
-                    ewallet_id = def_w.id if def_w else None
+
+                def _box(model, chosen, default_key, label):
+                    default = branch_defaults.get(default_key)
+                    pk = _resolve_money_account(model, chosen or (default.pk if default else None), branch, label)
+                    if pk is None:
+                        raise _VE(f'حدد {label} (أو اضبط الافتراضي للفرع «{branch}»).')
+                    return pk
+
+                try:
+                    if payment_type == 'CASH':
+                        treasury_id = _box(Treasury, treasury_id, 'treasury', 'الخزنة')
+                        if is_rep_cash_box(treasury_id):
+                            raise _VE('دي خزنة مندوب — بتتحرك من مبيعاته وتحصيلاته وتوريده بس.')
+                        guard_other_shift_drawer(treasury=Treasury.objects.get(pk=treasury_id), user=request.user)
+                    elif payment_type in ['BANK_TRANSFER', 'CARD']:
+                        bank_account_id = _box(BankAccount, bank_account_id, 'bank_account', 'حساب البنك')
+                    elif payment_type == 'EWALLET':
+                        ewallet_id = _box(EWallet, ewallet_id, 'ewallet', 'المحفظة')
+                except _VE as e:
+                    raise ValueError(' '.join(e.messages))
+
+                # 5) the purchase order linked: same supplier, same branch, still open
+                po_id = request.POST.get('po_id') or ''
+                linked_order = None
+                if po_id.isdigit() and invoice_type == Invoice.PURCHASE:
+                    from .models import PurchaseOrder
+                    from .purchase_orders import check_order_link
+                    linked_order = PurchaseOrder.objects.filter(pk=int(po_id)).first()
+                    try:
+                        check_order_link(linked_order, supplier, branch)
+                    except _VE as e:
+                        raise ValueError(' '.join(e.messages))
 
                 invoice = Invoice.objects.create(
                     source=Invoice.SOURCE_OFFICE,             # purchases are made at the office
@@ -764,19 +794,18 @@ def purchase_invoice_view(request):
                 
                 from apps.tenant.services.invoice_service import confirm_invoice
                 confirm_invoice(invoice.id)
-                po_id = request.POST.get('po_id') or ''
-                if po_id.isdigit() and invoice.invoice_type == Invoice.PURCHASE:
-                    from .models import PurchaseOrder
+                if linked_order is not None:
                     from .purchase_orders import receive_from_invoice
-                    receive_from_invoice(PurchaseOrder.objects.filter(pk=int(po_id)).first(),
-                                         Invoice.objects.get(pk=invoice.id))
+                    for warning in receive_from_invoice(linked_order, Invoice.objects.get(pk=invoice.id),
+                                                        user=request.user):
+                        messages.warning(request, warning)
                 
             messages.success(request, 'تم حفظ وترحيل الفاتورة بنجاح!')
             return redirect('invoicing:purchase_invoice_list')
         except Exception as e:
             import traceback
             traceback.print_exc()
-            messages.error(request, f'حدث خطأ: {str(e)}')
+            messages.error(request, 'حدث خطأ: ' + ' '.join(getattr(e, 'messages', None) or [str(e)]))
             
             import json
             posted_lines = []
