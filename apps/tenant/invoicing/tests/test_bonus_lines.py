@@ -182,7 +182,7 @@ class InvoiceSourceTests(BonusBase):
         self.assertEqual((sale.source, ret.source), (Invoice.SOURCE_REP_APP, Invoice.SOURCE_REP_APP))
         q = Quotation.objects.create(partner=customer, branch=self.w.branch, warehouse=self.w.warehouse)
         QuotationLine.objects.create(quotation=q, product=self.w.product, quantity=D('2'), unit_price=D('100'))
-        q.status = Quotation.CONFIRMED if hasattr(Quotation, 'CONFIRMED') else q.status
+        q.status = Quotation.POSTED                     # «تحويل» needs a confirmed quotation (the office sale's rule)
         q.save()
         converted = q.convert_to_invoice(user=self.w.admin)
         self.assertEqual(converted.source, Invoice.SOURCE_OFFICE)

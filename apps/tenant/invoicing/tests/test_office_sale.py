@@ -655,7 +655,7 @@ class OfficeQuotationTests(OfficeSaleBase):
     def test_a_quotation_converted_the_old_way_cannot_be_opened_or_saved_as_an_office_invoice(self):
         from apps.tenant.services.invoice_service import confirm_invoice
         state = self.opened()
-        confirm_invoice(self.q.convert_to_invoice(user=self.user).id)
+        self.q.convert_to_invoice(user=self.user)                        # posted (the office invoice's path)
         r = self.submit(state)
         self.assertContains(r, 'اتحوّل لفاتورة قبل كده')
         self.assertFalse(Invoice.objects.filter(source=Invoice.SOURCE_OFFICE, invoice_type=Invoice.SALE,
@@ -759,8 +759,7 @@ class OfficeQuotationGoneDraftTests(OfficeSaleBase):
     def test_a_deleted_draft_lets_the_old_convert_work(self):
         from apps.tenant.services.invoice_service import confirm_invoice
         Invoice.objects.filter(pk=self.draft().pk).delete()
-        inv = self.q.convert_to_invoice(user=self.user)
-        confirm_invoice(inv.id)
+        inv = self.q.convert_to_invoice(user=self.user)                    # posted (the office invoice's path)
         self.q.refresh_from_db()
         self.assertEqual((self.q.status, self.q.converted_invoice_id), (type(self.q).CONVERTED, inv.pk))
         assertInventoryMatchesLedger(self)
@@ -785,8 +784,7 @@ class OfficeQuotationGoneDraftTests(OfficeSaleBase):
         from apps.tenant.services.invoice_service import cancel_invoice, confirm_invoice
         old = self.draft()
         cancel_invoice(old.pk, user=self.user)
-        inv = self.q.convert_to_invoice(user=self.user)                    # passes, a new link
-        confirm_invoice(inv.id)
+        inv = self.q.convert_to_invoice(user=self.user)                    # passes, a new link (posted)
         self.q.refresh_from_db()
         self.assertEqual((self.q.status, self.q.converted_invoice_id), (type(self.q).CONVERTED, inv.pk))
         self.assertNotEqual(inv.pk, old.pk)

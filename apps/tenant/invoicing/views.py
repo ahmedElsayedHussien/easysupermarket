@@ -2759,31 +2759,18 @@ def quotation_convert(request, quotation_id):
         return redirect('invoicing:invoice_detail', invoice_id=quotation.converted_invoice.id)
 
     if request.method == 'POST':
-        from django.db import transaction
-        from apps.tenant.services.invoice_service import confirm_invoice
-        # Re-check the discount cap for non-admins (the quotation may predate the
-        # cap or have been written by someone else).
-        cap_error = _discount_cap_error(
-            request.user,
-            quotation.discount_percentage,
-            [(line.product.name if line.product_id else '', line.discount_pct)
-             for line in quotation.lines.select_related('product')],
-        )
-        if cap_error:
-            messages.error(request, cap_error)
-            return redirect('invoicing:quotation_detail', quotation_id=quotation.id)
+        # the office invoice's path (credit limit, overdue, walk-in, valid quotation, discount cap, van, bonus)
+        from django.core.exceptions import ValidationError as _VE
+        from .office_sale import convert_quotation
         try:
-            with transaction.atomic():
-                invoice = quotation.convert_to_invoice(user=request.user)
-                confirm_invoice(invoice.id)
-            
+            invoice = convert_quotation(quotation, request.user)
             messages.success(
                 request,
                 f'تم تسليم البضاعة وعمل فاتورة بيع مؤكدة رقم ({invoice.invoice_number}) وخصم المخزون بنجاح.'
             )
             return redirect('invoicing:invoice_detail', invoice_id=invoice.id)
-        except Exception as e:
-            messages.error(request, f'تعذر تسليم وعمل الفاتورة المؤكدة: {str(e)}')
+        except _VE as e:
+            messages.error(request, 'تعذر التحويل: ' + ' '.join(e.messages))
             return redirect('invoicing:quotation_detail', quotation_id=quotation.id)
 
     return redirect('invoicing:quotation_detail', quotation_id=quotation.id)

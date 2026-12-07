@@ -971,72 +971,12 @@ class Quotation(models.Model):
         return restored
 
     def convert_to_invoice(self, user=None):
-        """
-        Converts the quotation into a DRAFT Sales Invoice with full tax preservation.
-        The caller posts it with confirm_invoice() (which consumes FIFO + COGS once).
-        """
-        from django.db import transaction
-
-        with transaction.atomic():
-            locked = Quotation.objects.select_for_update(of=('self',)).get(pk=self.pk)
-            if locked.status == self.CONVERTED and locked.converted_invoice_id:
-                return locked.converted_invoice
-            if locked.status == self.CANCELLED:
-                raise ValidationError('لا يمكن تحويل عرض سعر ملغى.')
-            if locked.converted_invoice_id and locked.converted_invoice.status == Invoice.DRAFT:
-                raise ValidationError(f'عرض السعر متفتح كمسودة فاتورة بيع ({locked.converted_invoice.invoice_number}) '
-                                      '— رحّلها من شاشة فاتورة المكتب.')
-
-            # Quotations confirmed under the old logic already deducted stock:
-            # put it back first so the SALE invoice deducts it exactly once (with COGS).
-            self.restore_legacy_stock()
-
-            invoice = Invoice.objects.create(
-                source=Invoice.SOURCE_OFFICE,                 # a quotation converted at the office
-                invoice_type=Invoice.SALE,
-                partner=self.partner,
-                branch=self.branch,
-                warehouse=self.warehouse,
-                date=timezone.localdate(),
-                payment_type=Invoice.CREDIT,
-                status=Invoice.DRAFT,
-                cashier=user or self.created_by,
-                discount_percentage=self.discount_percentage,
-                discount_amount=self.discount_amount,
-                vat_percentage=self.vat_percentage,
-                tax_amount=self.tax_amount,
-                wht_percentage=self.wht_percentage,
-                wht_amount=self.wht_amount,
-                subtotal=self.subtotal,
-                total_amount=self.total_amount,
-                notes=f'تم إنشاء الفاتورة من عرض السعر رقم {self.quotation_number}\n{self.notes}'
-            )
-
-            for qline in self.lines.all():
-                InvoiceLine.objects.create(
-                    invoice=invoice,
-                    product=qline.product,
-                    quantity=qline.quantity,
-                    unit_price=qline.unit_price,
-                    discount_pct=qline.discount_pct,
-                    discount_amount=qline.discount_amount,
-                    uom=qline.uom,
-                    subtotal=qline.subtotal,
-                    tax_rate=qline.tax_rate,
-                    tax_amount=qline.tax_amount,
-                    wht_rate=qline.wht_rate,
-                    wht_amount=qline.wht_amount,
-                    total_amount=qline.total_amount
-                )
-
-            invoice.recalculate_totals()
-            invoice.paid_credit = invoice.total_amount
-            invoice.save(update_fields=['paid_credit', 'updated_at'])
-
-            self.status = self.CONVERTED
-            self.converted_invoice = invoice
-            self.save(update_fields=['status', 'converted_invoice', 'updated_at'])
-            return invoice
+        """«تحويل»: the office invoice's path (invoicing.office_sale.convert_quotation) — returns the POSTED invoice;
+        an already converted quotation returns its invoice."""
+        from .office_sale import convert_quotation
+        if self.status == self.CONVERTED and self.converted_invoice_id:
+            return self.converted_invoice
+        return convert_quotation(self, user or self.created_by)
 
 
 class QuotationLine(models.Model):

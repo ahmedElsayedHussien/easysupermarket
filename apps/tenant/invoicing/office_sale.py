@@ -548,3 +548,33 @@ def customer_panel(partner):
             'overdue_days': late[0] if late else 0, 'overdue_invoice': late[1].invoice_number if late else '',
             'overdue_amount': late[2] if late else ZERO,
             'payment_terms_days': int(partner.payment_terms_days or 0)}
+
+
+CONVERT_HINT = ' — تقدر تفتحه كفاتورة بيع من المكتب وتغيّر طريقة السداد.'
+
+
+def convert_quotation(quotation, user):
+    """«تحويل» a quotation: the office invoice's own path, on credit, in one transaction — save_office_sale with its
+    lines and quoted prices (linked to it), then post_office_sale. So every rule of a sale applies: the credit limit
+    and the overdue block, no credit to the walk-in customer, a quotation confirmed, valid and for that customer,
+    the discount cap, no van, the bonus earned. Stock an old confirmed quotation took is put back first.
+    Returns the posted invoice; ValidationError (nothing saved) with a hint to open it as an office sale."""
+    from .models import Quotation
+    try:
+        with transaction.atomic():
+            quotation.restore_legacy_stock()
+            q = Quotation.objects.select_for_update(of=('self',)).select_related('partner').get(pk=quotation.pk)
+            check_quotation_open(q)
+            _prices, reason = quotation_prices(q, timezone.localdate(), q.partner)
+            if reason:
+                raise ValidationError(f'{reason}.')
+            draft = save_office_sale({
+                'partner_id': q.partner_id, 'warehouse_id': q.warehouse_id, 'quotation_id': q.pk,
+                'payment': Invoice.CREDIT, 'discount_pct': q.discount_percentage,
+                'notes': f'من عرض السعر رقم {q.quotation_number}',
+                'lines': [{'product_id': l.product_id, 'uom_id': l.uom_id, 'qty': l.quantity, 'price': l.unit_price,
+                           'discount_pct': l.discount_pct} for l in q.lines.order_by('id')],
+            }, user)
+            return post_office_sale(draft, user)
+    except ValidationError as e:
+        raise ValidationError(' '.join(e.messages) + CONVERT_HINT)

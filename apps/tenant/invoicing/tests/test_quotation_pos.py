@@ -39,7 +39,7 @@ class QuotationTests(TestCase):
         self.assertEqual(Invoice.objects.filter(invoice_type='SALE').count(), 1)
         inv = self.q.converted_invoice
         self.assertEqual(inv.status, Invoice.POSTED)
-        self.assertEqual(inv.total_amount, D('40'))
+        self.assertEqual(inv.total_amount, D('45.60'))     # the office sale's rules: 40 + the product's VAT (14%)
         self.assertEqual(self.w.product.get_stock(self.w.warehouse), D('6'))
 
 
