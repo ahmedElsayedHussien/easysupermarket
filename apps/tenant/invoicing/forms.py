@@ -37,7 +37,9 @@ class QuotationForm(BaseGlassForm):
         self.fields['notes'].required = False
         self.fields['valid_until'].required = False
         from apps.tenant.inventory.models import Warehouse
-        self.fields['warehouse'].queryset = Warehouse.objects.filter(is_active=True, is_damaged=False)
+        from apps.tenant.inventory.models import van_warehouse_ids
+        self.fields['warehouse'].queryset = (Warehouse.objects.filter(is_active=True, is_damaged=False)
+                                             .exclude(pk__in=van_warehouse_ids()))      # never a rep's van
 
     def clean_discount_percentage(self):
         val = self.cleaned_data.get('discount_percentage')

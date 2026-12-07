@@ -2630,7 +2630,9 @@ def quotation_create(request):
         initial_branch = get_branch_scope(request)
         if initial_branch is None and not is_branch_restricted(request):
             initial_branch = Branch.objects.filter(is_active=True).first()
-        initial_warehouse = Warehouse.objects.filter(is_active=True, is_damaged=False).first()
+        from apps.tenant.inventory.models import van_warehouse_ids
+        initial_warehouse = (Warehouse.objects.filter(is_active=True, is_damaged=False)
+                             .exclude(pk__in=van_warehouse_ids()).first())
         form = QuotationForm(initial={
             'branch': initial_branch,
             'warehouse': initial_warehouse,
