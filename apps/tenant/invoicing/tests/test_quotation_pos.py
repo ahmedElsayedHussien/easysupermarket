@@ -29,7 +29,19 @@ class QuotationTests(TestCase):
         self.assertEqual(self.w.product.get_stock(self.w.warehouse), D('10'))
         self.assertFalse(Invoice.objects.exists())
 
+    def test_convert_at_another_vat_than_the_product_is_refused(self):
+        # the quotation says 40 without VAT; the invoice would take the product's 14% (45.60): refused, nothing moves
+        self.q.confirm_quotation()
+        r = self.client.post(reverse('invoicing:quotation_convert', args=[self.q.id]), follow=True)
+        self.assertContains(r, 'العرض اتعمل بضريبة 0% والصنف')
+        self.assertContains(r, '45.60 بدل 40.00')
+        self.q.refresh_from_db()
+        self.assertEqual(self.q.status, Quotation.POSTED)
+        self.assertFalse(Invoice.objects.filter(invoice_type='SALE').exists())
+        self.assertEqual(self.w.product.get_stock(self.w.warehouse), D('10'))
+
     def test_convert_deducts_stock_exactly_once(self):
+        self.q.lines.update(tax_rate=self.w.product.tax_rate)          # quoted at the product's VAT
         self.q.confirm_quotation()
         url = reverse('invoicing:quotation_convert', args=[self.q.id])
         self.client.post(url)
@@ -39,9 +51,8 @@ class QuotationTests(TestCase):
         self.assertEqual(Invoice.objects.filter(invoice_type='SALE').count(), 1)
         inv = self.q.converted_invoice
         self.assertEqual(inv.status, Invoice.POSTED)
-        self.assertEqual(inv.total_amount, D('45.60'))     # the office sale's rules: 40 + the product's VAT (14%)
+        self.assertEqual(inv.total_amount, D('45.60'))                 # 40 + the product's 14%
         self.assertEqual(self.w.product.get_stock(self.w.warehouse), D('6'))
-
 
 class CompleteSaleTests(TestCase):
     @classmethod

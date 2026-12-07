@@ -2605,7 +2605,7 @@ def quotation_create(request):
         return redirect('invoicing:quotation_list')
     if request.method == 'POST':
         form = QuotationForm(request.POST)
-        formset = QuotationLineFormSet(request.POST)
+        formset = QuotationLineFormSet(request.POST, form_kwargs={'user': request.user})
         cap_error = None
         if form.is_valid() and formset.is_valid():
             cap_error = (_quotation_branch_error(request, form)
@@ -2638,7 +2638,7 @@ def quotation_create(request):
             'warehouse': initial_warehouse,
             'date': timezone.localdate(),
         })
-        formset = QuotationLineFormSet()
+        formset = QuotationLineFormSet(form_kwargs={'user': request.user})
 
     context = {
         'form': form,
@@ -2661,7 +2661,7 @@ def quotation_edit(request, quotation_id):
 
     if request.method == 'POST':
         form = QuotationForm(request.POST, instance=quotation)
-        formset = QuotationLineFormSet(request.POST, instance=quotation)
+        formset = QuotationLineFormSet(request.POST, instance=quotation, form_kwargs={'user': request.user})
         cap_error = None
         if form.is_valid() and formset.is_valid():
             cap_error = (_quotation_branch_error(request, form)
@@ -2683,7 +2683,7 @@ def quotation_edit(request, quotation_id):
             messages.error(request, _format_quotation_form_errors(form, formset))
     else:
         form = QuotationForm(instance=quotation)
-        formset = QuotationLineFormSet(instance=quotation)
+        formset = QuotationLineFormSet(instance=quotation, form_kwargs={'user': request.user})
 
     context = {
         'form': form,

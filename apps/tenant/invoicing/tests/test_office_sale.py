@@ -593,7 +593,7 @@ class OfficeQuotationTests(OfficeSaleBase):
                                           discount_percentage=D('5'), status=Quotation.POSTED)
         # quoted at 9.50 (the customer's list says 8): the quoted price goes through without the price permission
         QuotationLine.objects.create(quotation=self.q, product=self.w.product, quantity=D('4'), unit_price=D('9.50'),
-                                     discount_pct=D('2'))
+                                     discount_pct=D('2'), tax_rate=self.w.product.tax_rate)   # the product's VAT
         self.open_url = reverse('invoicing:office_sale_create') + f'?quotation={self.q.pk}'
 
     def opened(self):

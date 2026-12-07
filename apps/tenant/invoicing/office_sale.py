@@ -568,13 +568,33 @@ def convert_quotation(quotation, user):
             _prices, reason = quotation_prices(q, timezone.localdate(), q.partner)
             if reason:
                 raise ValidationError(f'{reason}.')
-            draft = save_office_sale({
+            data = {
                 'partner_id': q.partner_id, 'warehouse_id': q.warehouse_id, 'quotation_id': q.pk,
                 'payment': Invoice.CREDIT, 'discount_pct': q.discount_percentage,
                 'notes': f'من عرض السعر رقم {q.quotation_number}',
                 'lines': [{'product_id': l.product_id, 'uom_id': l.uom_id, 'qty': l.quantity, 'price': l.unit_price,
                            'discount_pct': l.discount_pct} for l in q.lines.order_by('id')],
-            }, user)
+            }
+            _check_quotation_tax(q, data, user)
+            draft = save_office_sale(data, user)
             return post_office_sale(draft, user)
     except ValidationError as e:
+        if getattr(e, 'code', None) == 'quotation_tax':              # its own advice already
+            raise
         raise ValidationError(' '.join(e.messages) + CONVERT_HINT)
+
+
+def _check_quotation_tax(quotation, data, user):
+    """The invoice takes each product's VAT (the office sale's rule): a quotation line made at another rate would
+    change what the customer was quoted — refused, with the product, both rates and both totals."""
+    lines = list(quotation.lines.select_related('product').order_by('id'))
+    off = [(l, l.product.tax_rate or ZERO) for l in lines if (l.tax_rate or ZERO) != (l.product.tax_rate or ZERO)]
+    if not off:
+        return
+    after = money(quote_office_sale(data, user)['total'])
+    before = money(quotation.total_amount or ZERO)
+    line, rate = off[0]
+    raise ValidationError(
+        f'العرض اتعمل بضريبة {(line.tax_rate or ZERO).normalize():f}% والصنف «{line.product.name}» عليه '
+        f'{rate.normalize():f}% — الإجمالي هيبقى {after:,.2f} بدل {before:,.2f}. افتحه كفاتورة بيع وراجع السعر '
+        f'مع العميل.', code='quotation_tax')

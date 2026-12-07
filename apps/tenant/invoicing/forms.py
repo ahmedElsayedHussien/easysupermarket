@@ -68,7 +68,10 @@ class QuotationLineForm(BaseGlassForm):
             'wht_rate': forms.NumberInput(attrs={'step': '0.01', 'min': '0'}),
         }
 
+    TAX_PERM = 'invoicing.change_office_sale_price'
+
     def __init__(self, *args, **kwargs):
+        self.user = kwargs.pop('user', None)
         super().__init__(*args, **kwargs)
         self.fields['uom'].required = False
         self.fields['uom'].empty_label = 'الوحدة الأساسية (افتراضية)'
@@ -88,8 +91,7 @@ class QuotationLineForm(BaseGlassForm):
         return val if val is not None else Decimal('0')
 
     def clean_tax_rate(self):
-        val = self.cleaned_data.get('tax_rate')
-        return val if val is not None else Decimal('0')
+        return self.cleaned_data.get('tax_rate')          # empty: the product's rate (clean)
 
     def clean_wht_rate(self):
         val = self.cleaned_data.get('wht_rate')
@@ -101,6 +103,17 @@ class QuotationLineForm(BaseGlassForm):
         uom = cleaned_data.get('uom')
         if uom and product and uom.product_id != product.id:
             cleaned_data['uom'] = None
+        if product is not None:
+            own = product.tax_rate or Decimal('0')
+            rate = cleaned_data.get('tax_rate')
+            if rate is None:
+                cleaned_data['tax_rate'] = rate = own
+            unchanged_old = (self.instance.pk and self.instance.product_id == product.pk
+                             and self.instance.tax_rate == rate)          # an old quotation keeps its rate
+            may_change = self.user is not None and self.user.has_perm(self.TAX_PERM)
+            if rate != own and not unchanged_old and not may_change:
+                self.add_error('tax_rate', f'ضريبة «{product.name}» {own.normalize():f}% — تغييرها محتاج صلاحية '
+                                           'تعديل السعر في فاتورة المكتب.')
         return cleaned_data
 
 
