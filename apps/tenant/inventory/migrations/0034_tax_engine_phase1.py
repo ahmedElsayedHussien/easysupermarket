@@ -12,6 +12,9 @@ def mark_taxable(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
+    # not one transaction: PostgreSQL refuses to ALTER a table with deferred FK trigger events still pending from
+    # the UPDATE before it ("pending trigger events") — the update commits, then the columns are dropped
+    atomic = False
 
     dependencies = [
         ('inventory', '0033_stocktake_counted_at'),
