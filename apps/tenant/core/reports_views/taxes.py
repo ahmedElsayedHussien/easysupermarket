@@ -56,28 +56,50 @@ class TaxReportView(CustomPermissionRequiredMixin, TemplateView):
             returns_purchases = returns_purchases.filter(date__lte=end_date)
             expenses = expenses.filter(date__lte=end_date)
 
-        # Output Tax (المبيعات)
-        sales_tax = sales.aggregate(s=Sum('tax_amount'))['s'] or Decimal('0')
-        returns_sales_tax = returns_sales.aggregate(s=Sum('tax_amount'))['s'] or Decimal('0')
-        services_tax = (services.aggregate(s=Sum('tax_amount'))['s'] or Decimal('0')) - \
-            (services_credit.aggregate(s=Sum('tax_amount'))['s'] or Decimal('0'))
+        # every figure from the invoices' tax lines (InvoiceLineTax — the tax engine's), tax by tax
+        from apps.tenant.invoicing.models import InvoiceLineTax
+        docs = {'SALE': sales, 'RETURN_SALE': returns_sales, 'SERVICE': services, 'RETURN_SERVICE': services_credit,
+                'PURCHASE': purchases, 'RETURN_PURCHASE': returns_purchases}
+        sums = {}                                        # (tax type id, document type) -> amount
+        names, kinds = {}, {}
+        for kind_of_doc, qs in docs.items():
+            for row in (InvoiceLineTax.objects.filter(line__invoice__in=qs).values('tax_type_id', 'tax_type__name',
+                                                                                   'kind')
+                        .annotate(s=Sum('amount')).order_by()):
+                sums[(row['tax_type_id'], kind_of_doc)] = row['s'] or Decimal('0')
+                names[row['tax_type_id']], kinds[row['tax_type_id']] = row['tax_type__name'], row['kind']
+
+        def total(kind, *doc_types):
+            return sum((v for (t, d), v in sums.items() if kinds[t] == kind and d in doc_types), Decimal('0'))
+
+        by_type = []
+        for t in sorted(names, key=lambda t: names[t]):
+            g = lambda d: sums.get((t, d), Decimal('0'))
+            by_type.append({'name': names[t], 'kind': kinds[t],
+                            'on_sales': g('SALE') - g('RETURN_SALE') + g('SERVICE') - g('RETURN_SERVICE'),
+                            'on_purchases': g('PURCHASE') - g('RETURN_PURCHASE')})
+
+        # Output Tax (المبيعات) — the «تُضاف» taxes
+        sales_tax = total('ADD', 'SALE')
+        returns_sales_tax = total('ADD', 'RETURN_SALE')
+        services_tax = total('ADD', 'SERVICE') - total('ADD', 'RETURN_SERVICE')
         net_output_tax = sales_tax - returns_sales_tax + services_tax
 
         # Input Tax (المشتريات والمصروفات)
-        purchases_tax = purchases.aggregate(s=Sum('tax_amount'))['s'] or Decimal('0')
-        returns_purchases_tax = returns_purchases.aggregate(s=Sum('tax_amount'))['s'] or Decimal('0')
+        purchases_tax = total('ADD', 'PURCHASE')
+        returns_purchases_tax = total('ADD', 'RETURN_PURCHASE')
         expenses_tax = expenses.aggregate(s=Sum('vat_amount'))['s'] or Decimal('0')
         net_input_tax = (purchases_tax - returns_purchases_tax) + expenses_tax
 
-        # Withholding Tax
+        # Withholding Tax — the «تُخصم» taxes
         # WHT on Sales (خصم واضافة مخصوم علينا من العملاء)
-        sales_wht = sales.aggregate(s=Sum('wht_amount'))['s'] or Decimal('0')
-        returns_sales_wht = returns_sales.aggregate(s=Sum('wht_amount'))['s'] or Decimal('0')
+        sales_wht = total('DEDUCT', 'SALE', 'SERVICE')
+        returns_sales_wht = total('DEDUCT', 'RETURN_SALE', 'RETURN_SERVICE')
         net_sales_wht = sales_wht - returns_sales_wht
 
         # WHT on Purchases/Expenses (خصم واضافة مخصوم للغير - موردين)
-        purchases_wht = purchases.aggregate(s=Sum('wht_amount'))['s'] or Decimal('0')
-        returns_purchases_wht = returns_purchases.aggregate(s=Sum('wht_amount'))['s'] or Decimal('0')
+        purchases_wht = total('DEDUCT', 'PURCHASE')
+        returns_purchases_wht = total('DEDUCT', 'RETURN_PURCHASE')
         expenses_wht = expenses.aggregate(s=Sum('withholding_tax_amount'))['s'] or Decimal('0')
         net_purchases_wht = (purchases_wht - returns_purchases_wht) + expenses_wht
 
@@ -90,6 +112,7 @@ class TaxReportView(CustomPermissionRequiredMixin, TemplateView):
             'sales_tax': sales_tax,
             'returns_sales_tax': returns_sales_tax,
             'services_tax': services_tax,
+            'by_type': by_type,
             'net_output_tax': net_output_tax,
             
             'purchases_tax': purchases_tax,

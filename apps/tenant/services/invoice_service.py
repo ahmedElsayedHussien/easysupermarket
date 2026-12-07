@@ -562,6 +562,14 @@ def update_invoice_payment_method(
     old_partner_id = invoice.partner_id
     if partner_id:
         new_partner = Partner.objects.get(id=partner_id)
+        old_partner = invoice.partner
+        # the taxes were the old partner's (the tax engine): another taxability, or another default «الخصم والإضافة»
+        # on an invoice that carries one, would need them computed again — cancel and make it anew instead
+        if new_partner.pk != old_partner_id and old_partner is not None:
+            has_deduct = invoice.lines.filter(taxes__kind='DEDUCT').exists()
+            if bool(new_partner.is_taxable) != bool(old_partner.is_taxable) or (
+                    has_deduct and new_partner.default_deduct_tax_id != old_partner.default_deduct_tax_id):
+                raise ValueError('العميل الجديد ضرايبه مختلفة عن القديم — الغي الفاتورة واعملها من جديد.')
         invoice.partner = new_partner
     partner_changed = invoice.partner_id != old_partner_id
 

@@ -59,3 +59,7 @@ LOGGING = {
     'root': {'handlers': ['null'], 'level': 'CRITICAL'},
 }
 
+
+# every posted invoice: its entry's tax accounts == its tax lines, its total == net + added − deducted taxes,
+# and its e-invoice per tax == the booked amount up to rounding (journal_service.check_invoice_tax_posting)
+TAX_POSTING_STRICT = True

@@ -120,6 +120,8 @@ class EInvoiceLog(models.Model):
                                         verbose_name='ضريبة القيمة المضافة في المستند (T1)')
     eta_total = models.DecimalField(max_digits=18, decimal_places=5, null=True, blank=True,
                                     verbose_name='إجمالي المستند')
+    # per tax: {tax type id: {kind, eta (the document's 5-place amount), booked (the tax lines'), diff}}
+    tax_breakdown = models.JSONField(default=dict, blank=True, verbose_name='الضرايب حسب النوع')
     rounding_diff = models.DecimalField(max_digits=18, decimal_places=5, null=True, blank=True,
                                         verbose_name='فرق التقريب (ضريبة الفاتورة − ضريبة المستند)')
     # the VAT close that settled this document's rounding difference — once per document, whatever the
@@ -133,15 +135,62 @@ class EInvoiceLog(models.Model):
     ACCEPTED_STATES = ('VALID', 'CANCEL_REQUESTED', 'CANCEL_DECLINED', 'REJECT_REQUESTED')
 
     def record_eta_totals(self, document, save=True):
-        """Keep the document's VAT and total, and the rounding difference against the invoice."""
+        """Keep the document's taxes and total, and the rounding difference against the invoice's tax lines — per tax
+        (tax_breakdown {tax type id: {kind, eta, booked, diff}}); eta_tax_total / rounding_diff: the added taxes."""
         from decimal import Decimal
-        vat = sum((Decimal(str(t.get('amount') or 0)) for t in document.get('taxTotals', [])
-                   if t.get('taxType') == 'T1'), Decimal('0'))
-        self.eta_tax_total = vat
+        from .services import document_tax_by_type
+        from apps.tenant.accounting.models import TaxType
+        breakdown, eta_add, diff_add = {}, Decimal('0'), Decimal('0')
+        per_type = document_tax_by_type(self.invoice)
+        # the document is the reference: what it declares per ETA tax type (T1, T4 …) is split over the invoice's
+        # taxes of that type as the lines give it, any gap on the first of them
+        eta_types = dict(TaxType.objects.filter(pk__in=per_type).values_list('pk', 'eta_type'))
+        declared = {}
+        for t in document.get('taxTotals') or ():
+            declared[t.get('taxType')] = declared.get(t.get('taxType'), Decimal('0')) + Decimal(str(t.get('amount') or 0))
+        for code, amount in declared.items():
+            ids = [i for i in per_type if eta_types.get(i) == code]
+            if ids:
+                gap = amount - sum((per_type[i][1] for i in ids), Decimal('0'))
+                kind, eta, booked = per_type[ids[0]]
+                per_type[ids[0]] = (kind, eta + gap, booked)
+        for type_id, (kind, eta, booked) in per_type.items():
+            breakdown[str(type_id)] = {'kind': kind, 'eta': str(eta), 'booked': str(booked), 'diff': str(booked - eta)}
+            if kind == 'ADD':
+                eta_add += eta
+                diff_add += booked - eta
+        self.tax_breakdown = breakdown
+        self._check_strict(breakdown)
+        self.eta_tax_total = eta_add
         self.eta_total = Decimal(str(document.get('totalAmount') or 0))
-        self.rounding_diff = (self.invoice.tax_amount or Decimal('0')) - vat
+        self.rounding_diff = diff_add
         if save:
-            self.save(update_fields=['eta_tax_total', 'eta_total', 'rounding_diff', 'updated_at'])
+            self.save(update_fields=['eta_tax_total', 'eta_total', 'rounding_diff', 'tax_breakdown', 'updated_at'])
+
+    def _check_strict(self, breakdown):
+        """Test-only (settings.TAX_POSTING_STRICT): per tax, the document's amount minus its rounding difference is
+        what the journal booked on that tax's account; the difference itself is small (rounding, under a pound)."""
+        from decimal import Decimal
+        from django.conf import settings
+        if not getattr(settings, 'TAX_POSTING_STRICT', False) or not self.invoice.journal_entry_id:
+            return
+        from django.db.models import Sum
+        from apps.tenant.invoicing.models import InvoiceLineTax
+        from apps.tenant.services.journal_service import _get_system_account
+        by_code = {}
+        for type_id, b in breakdown.items():
+            code = (InvoiceLineTax.objects.filter(line__invoice=self.invoice, tax_type_id=type_id)
+                    .values_list('account_code', flat=True).first())
+            eta_less_diff = Decimal(b['eta']) + Decimal(b['diff'])
+            if abs(Decimal(b['diff'])) >= 1:
+                raise AssertionError(f'{self.invoice.invoice_number}: tax {type_id} differs by {b["diff"]}')
+            by_code[code] = by_code.get(code, Decimal('0')) + eta_less_diff
+        for code, amount in by_code.items():
+            got = self.invoice.journal_entry.items.filter(account=_get_system_account(code)).aggregate(
+                d=Sum('debit'), c=Sum('credit'))
+            booked = abs((got['d'] or Decimal('0')) - (got['c'] or Decimal('0')))
+            if booked != amount:
+                raise AssertionError(f'{self.invoice.invoice_number}: e-invoice {amount} != journal {booked} on {code}')
 
     class Meta:
         verbose_name = "سجل الفاتورة الإلكترونية"

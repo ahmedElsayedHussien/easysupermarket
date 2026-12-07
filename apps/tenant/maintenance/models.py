@@ -52,6 +52,23 @@ def ticket_vat(ticket, rate=None):
     return rates, total
 
 
+def ticket_tax_postings(ticket):
+    """[(account code, amount, names)] of the ticket's added taxes — the engine's rows on its lines grouped by account
+    (the journal of the delivery, the same figures as its tax document)."""
+    from collections import OrderedDict
+    from apps.tenant.accounting.taxes import compute_line_taxes
+    from apps.tenant.core.money import line_amounts
+    groups = OrderedDict()
+    for product, qty, price, _r in ticket_lines(ticket):
+        net = line_amounts(qty, price)['subtotal']
+        for t in compute_line_taxes(product, ticket.customer, 'SALE', net, deduct_tax=None):
+            g = groups.setdefault(t.account_code, [Decimal('0'), []])
+            g[0] += t.amount
+            if t.tax_type.name not in g[1]:
+                g[1].append(t.tax_type.name)
+    return [(code, amount, names) for code, (amount, names) in groups.items() if amount]
+
+
 def issue_ticket_document(ticket):
     from django.utils import timezone as tz
     from apps.tenant.einvoicing.service_documents import issue, payment_type_of

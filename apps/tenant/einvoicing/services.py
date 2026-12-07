@@ -218,6 +218,42 @@ def _receiver(invoice, settings_obj, total_amount, errors):
 PARENT_OK_STATES = ('VALID', 'CANCEL_DECLINED', 'REJECT_REQUESTED')
 
 
+def line_taxable_items(line, net_total, settings_obj=None):
+    """(taxableItems, Σ added, Σ deducted) of one invoice line, from its tax lines (InvoiceLineTax) — every amount
+    q5(netTotal × rate / 100), as the ETA re-computes it. A line without an added tax (a product / partner not
+    taxable) carries T1 at 0% with the exempt sub-type V003 (the ETA wants T1 on every line)."""
+    items, add_total, ded_total = [], ZERO, ZERO
+    taxes = list(line.taxes.all())
+    for t in [t for t in taxes if t.kind == 'ADD']:
+        amount = q5(net_total * q5(t.rate) / 100)
+        items.append({'taxType': t.eta_type or 'T1', 'amount': num(amount),
+                      'subType': t.eta_subtype or vat_subtype(t.rate), 'rate': num(t.rate)})
+        add_total += amount
+    if not any(i['taxType'] == 'T1' for i in items):
+        items.insert(0, {'taxType': 'T1', 'amount': 0, 'subType': 'V003', 'rate': 0})
+    for t in [t for t in taxes if t.kind == 'DEDUCT']:
+        amount = q5(net_total * q5(t.rate) / 100)
+        sub = t.eta_subtype or ((getattr(settings_obj, 'wht_subtype', '') or 'W010').strip() if settings_obj else 'W010')
+        items.append({'taxType': t.eta_type or 'T4', 'amount': num(amount), 'subType': sub, 'rate': num(t.rate)})
+        ded_total += amount
+    return items, add_total, ded_total
+
+
+def document_tax_by_type(invoice):
+    """{tax type id: (kind, the document's 5-place amount, the invoice's booked amount)} — what the e-invoice
+    declares per tax against what the invoice's tax lines booked (their difference: rounding only)."""
+    out = {}
+    for line in invoice.lines.prefetch_related('taxes').order_by('id'):
+        qty, unit_value = q5(line.quantity), q5(line.unit_price)
+        sales_total = q5(qty * unit_value)
+        discount = q5(max(sales_total - q5(line.subtotal), ZERO))
+        net_total = q5(sales_total - discount)
+        for t in line.taxes.all():
+            kind, eta, booked = out.get(t.tax_type_id, (t.kind, ZERO, ZERO))
+            out[t.tax_type_id] = (kind, eta + q5(net_total * q5(t.rate) / 100), booked + t.amount)
+    return out
+
+
 def build_invoice_json(invoice_id):
     """ETA document (dict) for a SALE invoice (I) or a sales return (credit note C)."""
     invoice = Invoice.objects.select_related('partner', 'parent_invoice', 'branch').get(id=invoice_id)
@@ -233,8 +269,9 @@ def build_invoice_json(invoice_id):
     else:
         raise ETAValidationError(['نوع المستند لا يُرسل لمنظومة الفاتورة الإلكترونية.'])
 
-    lines, sums = [], {'sales': ZERO, 'discount': ZERO, 'net': ZERO, 'total': ZERO, 't1': ZERO, 't4': ZERO}
-    for line in invoice.lines.select_related('product', 'uom__uom').order_by('id'):  # stable: the document is signed
+    lines, sums = [], {'sales': ZERO, 'discount': ZERO, 'net': ZERO, 'total': ZERO}
+    by_eta = {}                                      # taxTotals: per ETA tax type
+    for line in invoice.lines.select_related('product', 'uom__uom').prefetch_related('taxes').order_by('id'):  # signed
         product = line.product
         code = item_code(product)
         if code is None:
@@ -255,17 +292,12 @@ def build_invoice_json(invoice_id):
         net_total = q5(sales_total - discount)               # keep the ETA identity exact
         # the ETA re-computes each tax from netTotal at 5 decimals: send exactly that (the booked 4-decimal
         # amount can differ by 0.0001 on fractional quantities / fixed discounts → TaxAmountMismatch)
-        t1 = q5(net_total * q5(line.tax_rate) / 100)
-        t4 = q5(net_total * q5(line.wht_rate) / 100)
-        total = q5(net_total + t1 - t4)
-
-        taxable = [{'taxType': 'T1', 'amount': num(t1),
-                    'subType': vat_subtype(line.tax_rate),          # from the line's saved rate
-                    'rate': num(line.tax_rate)}]
-        if t4 > 0:
-            taxable.append({'taxType': 'T4', 'amount': num(t4),
-                            'subType': (settings_obj.wht_subtype or 'W010').strip(),
-                            'rate': num(line.wht_rate)})
+        # the taxes: the line's own tax lines (the tax engine's, at their saved rates) — the same as its journal;
+        # the ETA re-computes each from netTotal at 5 decimals, so that is what is sent
+        taxable, add_total, ded_total = line_taxable_items(line, net_total, settings_obj)
+        total = q5(net_total + add_total - ded_total)
+        for item in taxable:
+            by_eta[item['taxType']] = by_eta.get(item['taxType'], ZERO) + Decimal(str(item['amount']))
         lines.append({
             'description': product.name[:500],
             'itemType': code[0],
@@ -288,8 +320,6 @@ def build_invoice_json(invoice_id):
         sums['discount'] += discount
         sums['net'] += net_total
         sums['total'] += total
-        sums['t1'] += t1
-        sums['t4'] += t4
 
     if not lines and not errors:
         errors.append('الفاتورة لا تحتوي على أصناف.')
@@ -309,9 +339,8 @@ def build_invoice_json(invoice_id):
     if errors:
         raise ETAValidationError(errors)
 
-    tax_totals = [{'taxType': 'T1', 'amount': num(sums['t1'])}]
-    if sums['t4'] > 0:
-        tax_totals.append({'taxType': 'T4', 'amount': num(sums['t4'])})
+    tax_totals = [{'taxType': k, 'amount': num(q5(by_eta[k]))} for k in sorted(by_eta, key=lambda k: (k != 'T1', k))
+                  if k == 'T1' or by_eta[k] > 0]
 
     document = {
         'issuer': {'address': issuer_address(settings_obj, invoice.branch), 'type': 'B',

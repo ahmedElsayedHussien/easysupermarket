@@ -48,63 +48,79 @@ def _post(obj, label, lines, user):
                       user=user, source=obj)
 
 
-def eta_documents_vat(period_end):
-    """The accepted ETA documents (VALID, or a cancel / reject request that was not granted) not settled by any
-    VAT close yet, of invoices dated up to ``period_end`` — each document is settled ONCE, by the first close
-    after it is accepted, whatever its invoice date. A credit note counts negative. Locks the rows (call
-    inside the closing transaction). Returns (log ids, VAT per the documents, sum of rounding_diff), signed."""
+def eta_documents_by_type(period_end):
+    """eta_documents_vat per tax: (log ids, {tax type id: (the documents' amount, Σ rounding diff)}), signed (a credit
+    note negative) — from each accepted, unsettled log's tax_breakdown. Locks the rows."""
     from apps.tenant.einvoicing.models import EInvoiceLog
     from apps.tenant.invoicing.models import Invoice
     rows = list(EInvoiceLog.objects.select_for_update(of=('self',)).filter(
         status__in=EInvoiceLog.ACCEPTED_STATES, settlement__isnull=True, invoice__status=Invoice.POSTED,
         invoice__date__lte=period_end, eta_tax_total__isnull=False,
-    ).order_by('pk').values_list('pk', 'invoice__invoice_type', 'eta_tax_total', 'rounding_diff'))
-    vat = diff = ZERO
-    for _pk, invoice_type, tax, rounding in rows:
+    ).order_by('pk').values_list('pk', 'invoice__invoice_type', 'tax_breakdown'))
+    out = {}
+    for _pk, invoice_type, breakdown in rows:
         sign = -1 if invoice_type in Invoice.CREDIT_NOTE_TYPES else 1
-        vat += sign * tax
-        diff += sign * (rounding or ZERO)
-    return [r[0] for r in rows], vat, diff
+        for type_id, b in (breakdown or {}).items():
+            eta, diff = out.get(int(type_id), (ZERO, ZERO))
+            out[int(type_id)] = (eta + sign * Decimal(b['eta']), diff + sign * Decimal(b['diff']))
+    return [r[0] for r in rows], out
 
 
 def close_vat(period_end, user=None):
-    """Move the output / input VAT balances up to ``period_end`` into 2135 (payable).
+    """Move the balances of each «تُضاف» tax up to ``period_end`` into 2135 (payable) — tax by tax (taxes sharing
+    the same accounts are one balance in the ledger, closed together).
 
-    Output VAT is declared as the accepted ETA documents say (official 5-place formulas), not as the invoices'
-    own 2-place VAT: declared = money(books − Σ rounding_diff of the accepted documents not settled yet) —
-    exactly money(Σ document VAT) when every sale went to the ETA; a sale with no accepted document keeps its
-    booked VAT, and a document accepted after its month was closed is settled by the next close (each document
-    once — EInvoiceLog.settlement). The difference (books − declared) goes to the rounding account in the same entry:
-        Dr 2130 (the whole balance)  Cr 1190 / 2135 (declared)  Cr|Dr rounding (the difference)"""
-    from apps.tenant.accounting.models import ensure_open_period
+    For each: its output (its sales account) is declared as the accepted ETA documents say (official 5-place
+    formulas), not as the invoices' own 2-place figures: declared = money(books − Σ rounding diff of its accepted
+    documents not settled yet); the difference goes to the rounding account in the same entry; its input (its
+    purchase account) is set off up to the declared output, the rest carried:
+        Dr sales account (the whole balance)  Cr purchase account / 2135 (declared)  Cr|Dr rounding (the difference)"""
+    from collections import OrderedDict
+    from apps.tenant.accounting.models import TaxType, ensure_open_period
     from apps.tenant.core.money import money
+    from apps.tenant.services.journal_service import _get_system_account
     ensure_open_period(period_end)
     with transaction.atomic():
-        out_vat, out_acc = _balance(OUTPUT_VAT, period_end)
-        in_vat, in_acc = _balance(INPUT_VAT, period_end, credit_side=False)
-        if out_vat <= 0:
-            raise ValidationError('مفيش ضريبة مبيعات تتقفل لحد التاريخ ده (ضريبة المشتريات بتفضل رصيد مرحّل).')
-        log_ids, eta_vat, eta_diff = eta_documents_vat(period_end)
-        declared = money(out_vat - eta_diff)
-        adjustment = out_vat - declared
-        settled_input = max(min(in_vat, declared), ZERO)
-        payable = max(declared - in_vat, ZERO)
-        obj = TaxSettlement.objects.create(kind=TaxSettlement.VAT_CLOSE, date=period_end, period_end=period_end,
-                                           output_vat=declared, input_vat=in_vat, amount=payable,
-                                           eta_output_vat=eta_vat, rounding_adjustment=adjustment, created_by=user)
+        log_ids, by_type = eta_documents_by_type(period_end)
+        groups = OrderedDict()
+        for t in TaxType.objects.filter(kind=TaxType.ADD).order_by('sequence', 'id'):
+            groups.setdefault((t.sales_account_code, t.purchase_account_code), []).append(t)
         label = f'إقفال ضريبة القيمة المضافة حتى {period_end}'
-        from apps.tenant.services.journal_service import _get_system_account
-        lines = []
-        if out_vat > 0:
-            lines.append((out_acc, out_vat, ZERO, f'{label} - ضريبة المبيعات'))
-        if settled_input > 0:
-            lines.append((in_acc, ZERO, settled_input, f'{label} - ضريبة المشتريات المخصومة'))
-        if payable > 0:
-            lines.append((_get_system_account(VAT_PAYABLE), ZERO, payable, f'{label} - المستحق للمصلحة'))
-        if adjustment:
-            rounding_label = f'{label} - فروق تقريب بين الفواتير ومستندات الضرائب'
-            lines.append((_get_system_account(ROUNDING), ZERO if adjustment > 0 else -adjustment,
-                          adjustment if adjustment > 0 else ZERO, rounding_label))
+        lines, breakdown = [], []
+        totals = {'out': ZERO, 'in': ZERO, 'declared': ZERO, 'payable': ZERO, 'eta': ZERO, 'adjustment': ZERO}
+        for (sales_code, purchase_code), types in groups.items():
+            out_vat, out_acc = _balance(sales_code, period_end)
+            in_vat, in_acc = _balance(purchase_code, period_end, credit_side=False)
+            if out_vat <= 0:
+                continue                                  # nothing to declare: its input stays carried
+            eta = sum((by_type.get(t.pk, (ZERO, ZERO))[0] for t in types), ZERO)
+            diff = sum((by_type.get(t.pk, (ZERO, ZERO))[1] for t in types), ZERO)
+            declared = money(out_vat - diff)
+            adjustment = out_vat - declared
+            settled_input = max(min(in_vat, declared), ZERO)
+            payable = max(declared - in_vat, ZERO)
+            names = '، '.join(t.name for t in types)
+            lines.append((out_acc, out_vat, ZERO, f'{label} - {names} (المبيعات)'))
+            if settled_input > 0:
+                lines.append((in_acc, ZERO, settled_input, f'{label} - {names} (المشتريات المخصومة)'))
+            if payable > 0:
+                lines.append((_get_system_account(VAT_PAYABLE), ZERO, payable, f'{label} - {names} (المستحق)'))
+            if adjustment:
+                lines.append((_get_system_account(ROUNDING), ZERO if adjustment > 0 else -adjustment,
+                              adjustment if adjustment > 0 else ZERO, f'{label} - {names} (فروق تقريب)'))
+            breakdown.append({'taxes': [t.pk for t in types], 'names': names, 'output': str(out_vat),
+                              'input': str(in_vat), 'declared': str(declared), 'payable': str(payable),
+                              'eta': str(eta), 'adjustment': str(adjustment)})
+            for k, v in (('out', out_vat), ('in', in_vat), ('declared', declared), ('payable', payable),
+                         ('eta', eta), ('adjustment', adjustment)):
+                totals[k] += v
+        if not breakdown:
+            raise ValidationError('مفيش ضريبة مبيعات تتقفل لحد التاريخ ده (ضريبة المشتريات بتفضل رصيد مرحّل).')
+        obj = TaxSettlement.objects.create(kind=TaxSettlement.VAT_CLOSE, date=period_end, period_end=period_end,
+                                           output_vat=totals['declared'], input_vat=totals['in'],
+                                           amount=totals['payable'], eta_output_vat=totals['eta'],
+                                           rounding_adjustment=totals['adjustment'], breakdown=breakdown,
+                                           created_by=user)
         obj.journal_entry = _post(obj, label, lines, user)
         obj.save(update_fields=['journal_entry'])
         if log_ids:                                  # these documents' differences are settled — never again

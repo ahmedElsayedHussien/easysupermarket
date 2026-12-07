@@ -42,6 +42,15 @@
         <div class="table-container" style="overflow-x: auto; max-width: 100%;">
         <table class="data-table" id="vat-table" style="margin-bottom: 1rem; min-width: 600px;">
             <tbody>
+                {% if by_type %}
+                <tr style="background-color: rgba(255,165,2,0.08);"><td colspan="2" style="font-weight: bold;">حسب الضريبة</td></tr>
+                {% for t in by_type %}
+                <tr><td>{{ t.name }} — {% if t.kind == 'ADD' %}مخرجات (المبيعات){% else %}اتخصمت مننا (المبيعات){% endif %}</td>
+                    <td class="en" style="text-align: left;">{{ t.on_sales|floatformat:2 }}</td></tr>
+                <tr><td>{{ t.name }} — {% if t.kind == 'ADD' %}مدخلات (المشتريات){% else %}خصمناها من الموردين{% endif %}</td>
+                    <td class="en" style="text-align: left;">{{ t.on_purchases|floatformat:2 }}</td></tr>
+                {% endfor %}
+                {% endif %}
                 <tr style="background-color: rgba(0,255,255,0.05);">
                     <td colspan="2" style="font-weight: bold; color: var(--neon-cyan);">الضريبة المحصلة (المخرجات / المبيعات)</td>
                 </tr>

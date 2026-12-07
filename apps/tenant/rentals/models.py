@@ -52,9 +52,11 @@ def _rental_document_lines(rental):
 
 
 def _vat_account():
-    """Output VAT (2130, or the account mapped for it)."""
+    """The added tax's sales account (the first active «تُضاف» type — the rent's tax), through ربط الحسابات."""
+    from apps.tenant.accounting.taxes import first_active
     from apps.tenant.services.journal_service import _get_system_account
-    return _get_system_account('2130')
+    t = first_active('ADD')
+    return _get_system_account(t.sales_account_code if t is not None else '2130')
 
 
 def _money_account(treasury, ewallet):

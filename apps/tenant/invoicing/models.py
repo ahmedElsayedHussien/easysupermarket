@@ -423,6 +423,13 @@ class Invoice(models.Model):
         return super().delete(*args, **kwargs)
 
     @property
+    def total_due(self):
+        """What the partner owes / is owed: the net + the added taxes − the deducted taxes (= total_amount, the sum
+        of the lines' figures written by line_taxes) — every payment check, credit_part, the credit limit and
+        open_invoices read this figure."""
+        return self.total_amount
+
+    @property
     def is_credit_note(self):
         return self.invoice_type in self.CREDIT_NOTE_TYPES
 

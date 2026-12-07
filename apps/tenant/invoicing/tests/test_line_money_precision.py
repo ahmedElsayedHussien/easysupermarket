@@ -28,6 +28,7 @@ class LineMoneyTests(TestCase):
         line = inv.lines.get()
         line.discount_pct = D('10')
         line.save()
+        line.taxes.update(base=line.subtotal, amount=line.tax_amount)     # the tax line follows the changed line
         inv.recalculate_totals()
         from apps.tenant.services.invoice_service import confirm_invoice
         confirm_invoice(inv.id)

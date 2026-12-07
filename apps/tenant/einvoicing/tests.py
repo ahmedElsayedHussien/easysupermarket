@@ -93,11 +93,12 @@ class DocumentTests(ETATestBase):
         self.check_identities(doc)
 
     def test_withholding_tax_t4_reconciles(self):
-        inv = make_invoice(self.w, lines=[(self.w.product, 10, 10, 14)], confirm=False)
-        line = inv.lines.first()
-        line.wht_rate = D('1')
-        line.save()
-        inv.recalculate_totals()
+        from apps.tenant.accounting.models import TaxType
+        from apps.tenant.invoicing.line_taxes import apply_invoice_taxes
+        customer = make_partner('عميل خاضع', 'CUSTOMER', is_taxable=True,
+                                default_deduct_tax=TaxType.objects.get(kind='DEDUCT', rate=D('1')))
+        inv = make_invoice(self.w, lines=[(self.w.product, 10, 10, 14)], partner=customer, confirm=False)
+        apply_invoice_taxes(inv)                                      # the engine: VAT 14% + its 1% withholding
         inv.refresh_from_db()
         self.assertGreater(inv.wht_amount, 0)
         doc = build_invoice_json(inv.id)

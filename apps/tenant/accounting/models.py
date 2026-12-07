@@ -3990,6 +3990,8 @@ class TaxSettlement(models.Model):
     # rounding difference against the books, booked to the rounding account in the same entry
     eta_output_vat = models.DecimalField(max_digits=18, decimal_places=5, null=True, blank=True,
                                          verbose_name='ضريبة المبيعات حسب مستندات الضرائب المقبولة')
+    # VAT_CLOSE: tax by tax [{taxes, names, output, input, declared, payable, eta, adjustment}]
+    breakdown = models.JSONField(default=list, blank=True, verbose_name='الإقفال حسب الضريبة')
     rounding_adjustment = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal('0'),
                                               verbose_name='فروق تقريب (الدفاتر − المستندات)')
     treasury = models.ForeignKey(Treasury, on_delete=models.PROTECT, null=True, blank=True, related_name='+',

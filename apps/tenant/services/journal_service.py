@@ -332,6 +332,63 @@ def _invoice_ewallet_account(invoice):
 
 
 @transaction.atomic
+def invoice_tax_items(invoice, entry, sale_side):
+    """The invoice's tax lines (InvoiceLineTax) as journal items, grouped by account and kind — each on its type's
+    account (the sales one on a sale, the purchase one on a purchase, as saved on the line), in the direction of the
+    non-return document (the caller mirrors a return):
+        sale     «تُضاف» Cr (owed to the authority) · «تُخصم» Dr (withheld by the customer)
+        purchase «تُضاف» Dr (recoverable)          · «تُخصم» Cr (withheld from the supplier, owed)
+    Nothing else: an invoice without tax lines has no tax in its entry."""
+    from collections import OrderedDict
+    from apps.tenant.accounting.models import JournalItem
+    from apps.tenant.invoicing.models import InvoiceLineTax
+    groups = OrderedDict()
+    for t in (InvoiceLineTax.objects.filter(line__invoice=invoice).select_related('tax_type')
+              .order_by('tax_type__sequence', 'tax_type_id', 'id')):
+        key = (t.account_code, t.kind)
+        g = groups.setdefault(key, {'amount': Decimal('0'), 'names': []})
+        g['amount'] += t.amount
+        if t.tax_type.name not in g['names']:
+            g['names'].append(t.tax_type.name)
+    items = []
+    for (code, kind), g in groups.items():
+        if g['amount'] == 0:
+            continue
+        debit_side = (kind == 'DEDUCT') if sale_side else (kind == 'ADD')
+        label = f'{"، ".join(g["names"])} - {invoice.invoice_number}'
+        items.append(JournalItem(entry=entry, account=_get_system_account(code),
+                                 debit=g['amount'] if debit_side else Decimal('0'),
+                                 credit=Decimal('0') if debit_side else g['amount'], description=label))
+    return items
+
+
+def check_invoice_tax_posting(invoice, entry):
+    """Test-only (settings.TAX_POSTING_STRICT): the entry's tax accounts carry exactly the invoice's tax lines, tax by
+    tax account — and the invoice's total is net + «تُضاف» − «تُخصم». Raises AssertionError on any gap."""
+    from django.conf import settings
+    if not getattr(settings, 'TAX_POSTING_STRICT', False):
+        return
+    from django.db.models import Sum
+    from apps.tenant.invoicing.models import InvoiceLineTax
+    expected = {}
+    for row in (InvoiceLineTax.objects.filter(line__invoice=invoice).values('account_code')
+                .annotate(s=Sum('amount')).order_by()):
+        if row['s']:
+            expected[row['account_code']] = row['s']
+    for code, amount in expected.items():
+        acc = _get_system_account(code)
+        got = entry.items.filter(account=acc).aggregate(d=Sum('debit'), c=Sum('credit'))
+        booked = abs((got['d'] or Decimal('0')) - (got['c'] or Decimal('0')))
+        if booked != amount:
+            raise AssertionError(f'{invoice.invoice_number}: account {code} booked {booked}, tax lines {amount}')
+    add = sum((t.amount for t in InvoiceLineTax.objects.filter(line__invoice=invoice, kind='ADD')), Decimal('0'))
+    ded = sum((t.amount for t in InvoiceLineTax.objects.filter(line__invoice=invoice, kind='DEDUCT')), Decimal('0'))
+    net = sum((l.subtotal for l in invoice.lines.all()), Decimal('0'))
+    expected_total = net + add - ded
+    if expected.keys() and abs(expected_total - invoice.total_amount) > Decimal('0.01'):
+        raise AssertionError(f'{invoice.invoice_number}: total {invoice.total_amount} != net+add-deduct {expected_total}')
+
+
 def post_sale_invoice(invoice) -> 'JournalEntry':
     from apps.tenant.accounting.models import JournalEntry, JournalItem
     from django.contrib.contenttypes.models import ContentType
@@ -347,8 +404,6 @@ def post_sale_invoice(invoice) -> 'JournalEntry':
     # --- Totals ---
     subtotal = invoice.subtotal
     net_subtotal = subtotal
-    vat_amount = invoice.tax_amount
-    wht_amount = invoice.wht_amount
     total_amount = invoice.total_amount
     # POS cash rounding: cash actually collected = exact due + rounding_amount (+/-).
     rounding_amount = Decimal(str(getattr(invoice, 'rounding_amount', None) or 0))
@@ -463,27 +518,8 @@ def post_sale_invoice(invoice) -> 'JournalEntry':
             description=f'فروق تقريب نقطة البيع - {invoice.invoice_number}'
         ))
 
-    # Dr: WHT (Tax Withheld by customer)
-    if wht_amount > 0:
-        wht_account = _get_system_account(WHT_RECEIVABLE_CODE)
-        items_to_create.append(JournalItem(
-            entry=entry,
-            account=wht_account,
-            debit=wht_amount,
-            credit=Decimal('0'),
-            description=f'ضريبة خصم منبع - {invoice.invoice_number}'
-        ))
-
-    # Cr: VAT
-    if vat_amount > 0:
-        vat_account = _get_system_account(OUTPUT_VAT_CODE)  # Output VAT (sales)
-        items_to_create.append(JournalItem(
-            entry=entry,
-            account=vat_account,
-            debit=Decimal('0'),
-            credit=vat_amount,
-            description=f'ضريبة القيمة المضافة - {invoice.invoice_number}'
-        ))
+    # the taxes: from the invoice's tax lines, each on its type's account (mirrored with the rest for a return)
+    items_to_create += invoice_tax_items(invoice, entry, sale_side=True)
 
     # --- Cr: Revenue ---
     # We must split revenue between normal products and services (Labor).
@@ -577,6 +613,7 @@ def post_sale_invoice(invoice) -> 'JournalEntry':
             item.description = item.description.replace('مبيعات', 'مرتجع مبيعات').replace('استحقاق', 'عكس استحقاق')
 
     JournalItem.objects.bulk_create(items_to_create)
+    check_invoice_tax_posting(invoice, entry)
     entry.post(user)
     logger.info(f'Journal posted for sale invoice {invoice.invoice_number}: {reference}')
 
@@ -602,8 +639,6 @@ def post_purchase_invoice(invoice) -> 'JournalEntry':
     # --- Totals ---
     subtotal = invoice.subtotal
     net_subtotal = subtotal
-    vat_amount = invoice.tax_amount
-    wht_amount = invoice.wht_amount
     total_amount = invoice.total_amount
 
     # --- Create Entry (Accounts Payable) ---
@@ -654,27 +689,8 @@ def post_purchase_invoice(invoice) -> 'JournalEntry':
             description=f'فرق سعر المرتجع عن تكلفة المخزون - {invoice.invoice_number}'
         ))
 
-    # Dr: Input VAT
-    if vat_amount > 0:
-        vat_account = _get_system_account(INPUT_VAT_CODE)  # Input VAT (purchases) - reversed automatically for purchase returns
-        items_to_create.append(JournalItem(
-            entry=entry,
-            account=vat_account,
-            debit=vat_amount,
-            credit=Decimal('0'),
-            description=f'ضريبة القيمة المضافة - {invoice.invoice_number}'
-        ))
-
-    # Cr: Tax Withholding
-    if wht_amount > 0:
-        wht_account = _get_system_account('2120')
-        items_to_create.append(JournalItem(
-            entry=entry,
-            account=wht_account,
-            debit=Decimal('0'),
-            credit=wht_amount,
-            description=f'ضريبة الخصم والإضافة - {invoice.invoice_number}'
-        ))
+    # the taxes: from the invoice's tax lines, each on its type's account (mirrored with the rest for a return)
+    items_to_create += invoice_tax_items(invoice, entry, sale_side=False)
 
     # Cr: Accounts Payable / Cash / Bank / EWallet / Split
     if invoice.payment_type == 'SPLIT':
@@ -754,6 +770,7 @@ def post_purchase_invoice(invoice) -> 'JournalEntry':
             item.description = item.description.replace('مشتريات', 'مرتجع مشتريات').replace('استحقاق', 'عكس استحقاق')
 
     JournalItem.objects.bulk_create(items_to_create)
+    check_invoice_tax_posting(invoice, entry)
     entry.post(user)
     logger.info(f'Journal posted for purchase invoice {invoice.invoice_number}: {reference}')
 

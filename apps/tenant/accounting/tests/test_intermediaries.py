@@ -7,7 +7,8 @@ from django.urls import reverse
 
 from apps.tenant.accounting.intermediary_views import balances, settle
 from apps.tenant.accounting.models import IntermediaryCompany, IntermediarySettlement
-from apps.tenant.core.tests.factories import (build_world, ledger_totals, login, make_bank_account, make_user,
+from apps.tenant.core.tests.factories import (build_world, ledger_totals, login, make_bank_account, make_partner,
+                                              make_user,
                                               stock_in)
 from apps.tenant.invoicing import van_services as van
 from apps.tenant.invoicing.models import RepCashHandover, SalesRep
@@ -23,10 +24,12 @@ class IntermediaryTests(TestCase):
         van.ensure_rep_setup(cls.rep, create_van=True, create_treasury=True)
         cls.rep.refresh_from_db()
         cls.bank = make_bank_account('البنك الأهلي')
+        cls.taxable = make_partner('عميل خاضع', 'CUSTOMER', is_taxable=True)      # the walk-in pays no VAT
 
     def setUp(self):
         stock_in(self.w.product, self.rep.van_warehouse, 50, D('5'))
-        van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 10}])     # 114 in his box
+        van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 10}],
+                     partner=self.taxable)                                                # 114 in his box
         login(self.client, self.w.admin)
 
     def test_full_cycle_through_fawry(self):
