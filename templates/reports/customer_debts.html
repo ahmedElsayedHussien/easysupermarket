@@ -31,11 +31,10 @@
 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; margin-bottom: 1.5rem;">
     <div class="card dash-card-1" style="display: flex; align-items: center; justify-content: space-between; border-color: var(--neon-red);">
         <div>
-            <div style="color: var(--text-muted); font-size: 0.85rem; margin-bottom: 0.5rem;">إجمالي الديون (لعملاء هذه الصفحة)</div>
+            <div style="color: var(--text-muted); font-size: 0.85rem; margin-bottom: 0.5rem;">إجمالي الديون (كل العملاء في البحث)</div>
             <div style="font-size: 1.8rem; font-weight: bold; color: var(--neon-red);">
-                {{ page_total_debt|floatformat:"-2" }} ج.م
+                {{ total_debt|floatformat:"-2" }} ج.م
             </div>
-            <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 0.2rem;">* يتم حساب الإجمالي للعملاء الظاهرين في هذه الصفحة فقط لتسريع العرض</div>
         </div>
         <div style="font-size: 3rem; opacity: 0.5;">📜</div>
     </div>

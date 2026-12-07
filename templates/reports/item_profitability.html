@@ -89,7 +89,7 @@
                         {% endif %}
                     </td>
                     <td style="text-align: center; font-weight: bold; color: var(--neon-blue);">
-                        {{ item.total_qty|floatformat:"-2" }}
+                        {{ item.total_qty|floatformat:"-2" }} {{ item.unit_name }}
                     </td>
                     <td style="text-align: left; color: var(--neon-green); font-weight: bold;">
                         {{ item.total_revenue|default:0|floatformat:"-2" }}

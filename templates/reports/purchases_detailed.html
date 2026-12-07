@@ -110,10 +110,10 @@
                     <td>{{ line.uom.uom.name|default:"الوحدة الأساسية" }}</td>
                     <td style="text-align: center;">
                         <span class="badge {% if line.invoice.invoice_type == 'PURCHASE' %}badge-primary{% else %}badge-danger{% endif %}">
-                            {{ line.quantity|floatformat:"-2" }}
+                            {{ line.qty_base|floatformat:"-2" }} {{ line.unit_name }}
                         </span>
                     </td>
-                    <td style="text-align: left;">{{ line.unit_price|floatformat:"-2" }}</td>
+                    <td style="text-align: left;">{{ line.base_unit_price|floatformat:"-2" }}</td>
                     <td style="text-align: left;">
                         {% if line.invoice.invoice_type == 'RETURN_PURCHASE' %}-{% endif %}{{ line.subtotal|floatformat:"-2" }}
                     </td>

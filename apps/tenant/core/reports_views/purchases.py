@@ -11,7 +11,7 @@ from apps.tenant.core.access import filter_by_branch, get_branch_scope
 from apps.tenant.core.usernames import display_username
 from django.views.generic import TemplateView
 
-from ._common import BranchRestrictedDenyMixin, CsvExportMixin, _date_param
+from ._common import BranchRestrictedDenyMixin, CsvExportMixin, _date_param, base_price, base_qty, base_unit_name
 
 
 # ---------------------------------------------------------
@@ -54,9 +54,10 @@ class ProductPurchasesReportView(CsvExportMixin, CustomPermissionRequiredMixin, 
         if search_query:
             qs = qs.filter(Q(product__name__icontains=search_query) | Q(product__barcode__icontains=search_query))
         bought, returned = Q(invoice__invoice_type=Invoice.PURCHASE), Q(invoice__invoice_type=Invoice.RETURN_PURCHASE)
-        aggregated = qs.values('product__id', 'product__name', 'product__barcode').annotate(
-            purchased_qty=Sum('quantity', filter=bought), purchased_total=Sum('total_amount', filter=bought),
-            returned_qty=Sum('quantity', filter=returned), returned_total=Sum('total_amount', filter=returned),
+        aggregated = qs.values('product__id', 'product__name', 'product__barcode', 'product__unit').annotate(
+            unit_name=base_unit_name(),           # quantities in the product's base unit (a carton of 12 is 12)
+            purchased_qty=Sum(base_qty(), filter=bought), purchased_total=Sum('total_amount', filter=bought),
+            returned_qty=Sum(base_qty(), filter=returned), returned_total=Sum('total_amount', filter=returned),
         )
         final_data = []
         for item in aggregated:
@@ -65,12 +66,26 @@ class ProductPurchasesReportView(CsvExportMixin, CustomPermissionRequiredMixin, 
             final_data.append({
                 'product__barcode': item['product__barcode'],
                 'product__name': item['product__name'],
+                'unit_name': item['unit_name'],
                 'purchased_qty': p_qty,
                 'returned_qty': r_qty,
                 'net_qty': p_qty - r_qty,
                 'net_total': p_tot - r_tot,
+                'purchased_total': p_tot,
+                'returned_total': r_tot,
             })
         return sorted(final_data, key=lambda x: x['net_total'], reverse=True)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        rows = self.object_list                 # every product in the filter, not the page only
+        purchased = sum((r['purchased_total'] for r in rows), Decimal('0'))
+        returned = sum((r['returned_total'] for r in rows), Decimal('0'))
+        context.update(title='تقرير مشتريات الأصناف', start_date=self.request.GET.get('start_date', ''),
+                       end_date=self.request.GET.get('end_date', ''),
+                       search_query=self.request.GET.get('search_query', ''),
+                       grand_totals={'purchased': purchased, 'returned': returned, 'net': purchased - returned})
+        return context
 
 
 # ---------------------------------------------------------
@@ -84,7 +99,7 @@ class DetailedPurchasesReportView(CsvExportMixin, CustomPermissionRequiredMixin,
     csv_filename = "detailed_purchases_report.csv"
 
     def get_csv_headers(self):
-        return ['التاريخ', 'رقم الفاتورة', 'نوع الحركة', 'المورد', 'الصنف', 'الكمية', 'سعر الشراء', 'الإجمالي']
+        return ['التاريخ', 'رقم الفاتورة', 'نوع الحركة', 'المورد', 'الصنف', 'الكمية (بالوحدة الأساسية)', 'الوحدة', 'سعر الشراء للوحدة الأساسية', 'الإجمالي']
 
     def get_csv_row(self, obj):
         return [
@@ -93,8 +108,9 @@ class DetailedPurchasesReportView(CsvExportMixin, CustomPermissionRequiredMixin,
             'مشتريات' if obj.invoice.invoice_type == Invoice.PURCHASE else 'مرتجع',
             obj.invoice.partner.name if obj.invoice.partner else 'مورد نقدي',
             obj.product.name if obj.product else '',
-            obj.quantity,
-            obj.unit_price,
+            obj.qty_base,
+            obj.unit_name,
+            round(obj.base_unit_price, 4),
             obj.total_amount
         ]
 
@@ -121,6 +137,8 @@ class DetailedPurchasesReportView(CsvExportMixin, CustomPermissionRequiredMixin,
                 Q(invoice__partner__name__icontains=search_query)
             )
             
+        # the quantity and the price in the product's base unit (a carton of 12 at 120 is 12 at 10)
+        qs = qs.annotate(qty_base=base_qty(), base_unit_price=base_price(), unit_name=base_unit_name())
         return qs.order_by('-invoice__date', '-invoice__id')
 
     def get_context_data(self, **kwargs):
@@ -132,8 +150,11 @@ class DetailedPurchasesReportView(CsvExportMixin, CustomPermissionRequiredMixin,
         agg = qs.aggregate(
             total_purchases=Coalesce(Sum('total_amount', filter=Q(invoice__invoice_type=Invoice.PURCHASE)), Decimal('0.00')),
             total_returns=Coalesce(Sum('total_amount', filter=Q(invoice__invoice_type=Invoice.RETURN_PURCHASE)), Decimal('0.00')),
+            bought_qty=Coalesce(Sum(base_qty(), filter=Q(invoice__invoice_type=Invoice.PURCHASE)), Decimal('0')),
+            returned_qty=Coalesce(Sum(base_qty(), filter=Q(invoice__invoice_type=Invoice.RETURN_PURCHASE)), Decimal('0')),
         )
         grand_totals = {
+            'total_qty': agg['bought_qty'] - agg['returned_qty'],
             'total_purchases': agg['total_purchases'],
             'total_returns': agg['total_returns'],
             'net_purchases': agg['total_purchases'] - agg['total_returns'],
@@ -188,7 +209,7 @@ class PeriodPurchasesReportView(CsvExportMixin, CustomPermissionRequiredMixin, L
             
         aggregated = qs.annotate(period=trunc_func).values('period').annotate(
             total_purchases=Sum('total_amount'),
-            total_tax=Sum(F('tax_amount') * F('quantity'))
+            total_tax=Sum('tax_amount')
         ).order_by('-period')
         
         # Calculate Returns for the same periods
@@ -204,7 +225,7 @@ class PeriodPurchasesReportView(CsvExportMixin, CustomPermissionRequiredMixin, L
             
         returns_agg = returns_qs.annotate(period=trunc_func).values('period').annotate(
             total_returns=Sum('total_amount'),
-            total_ret_tax=Sum(F('tax_amount') * F('quantity'))
+            total_ret_tax=Sum('tax_amount')
         )
         
         returns_dict = {r['period']: r for r in returns_agg}
@@ -286,16 +307,20 @@ class PurchasePriceVariationReportView(CsvExportMixin, CustomPermissionRequiredM
             invoice__invoice_type=Invoice.PURCHASE,
             invoice__status=Invoice.POSTED
         ), self.request, 'invoice__branch')
-        last_price_subquery = last_price_base.order_by('-invoice__date', '-id').values('unit_price')[:1]
-            
+        # every price per ONE base unit: a carton and a piece compare
+        last_price_subquery = (last_price_base.order_by('-invoice__date', '-id').annotate(per_base=base_price())
+                               .values('per_base')[:1])
+
         aggregated = qs.values(
             'product__id', 
             'product__name', 
-            'product__barcode'
+            'product__barcode',
+            'product__unit',
         ).annotate(
-            min_price=Min('unit_price'),
-            max_price=Max('unit_price'),
-            avg_price=Avg('unit_price'),
+            unit_name=base_unit_name(),
+            min_price=Min(base_price()),
+            max_price=Max(base_price()),
+            avg_price=Avg(base_price()),
             last_price=Subquery(last_price_subquery)
         )
         
@@ -313,6 +338,7 @@ class PurchasePriceVariationReportView(CsvExportMixin, CustomPermissionRequiredM
             final_data.append({
                 'product__barcode': item['product__barcode'],
                 'product__name': item['product__name'],
+                'unit_name': item['unit_name'],
                 'min_price': round(min_p, 2),
                 'max_price': round(max_p, 2),
                 'avg_price': round(avg_p, 2),
@@ -440,10 +466,11 @@ class SupplierDebtsReportView(BranchRestrictedDenyMixin, CsvExportMixin, CustomP
         from apps.tenant.partners.services import batch_get_partners_balances
         suppliers = list(context[self.context_object_name])
         batch_get_partners_balances(partner_qs=suppliers)
-        
-        # Calculate total debt
-        total_debts = sum(s.supplier_balance for s in suppliers if s.supplier_balance > 0)
-        context['total_debts'] = total_debts
+        # the total of EVERY supplier in the filter (not the page only): the same balances, in one grouped query —
+        # what we owe a supplier is the credit side (−(debit − credit))
+        balances = batch_get_partners_balances(partner_qs=self.object_list)
+        context['total_debts'] = sum((-b['final_balance'] for b in balances.values() if b['final_balance'] < 0),
+                                     Decimal('0'))
             
         return context
 

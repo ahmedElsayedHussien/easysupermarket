@@ -348,75 +348,100 @@ class WarehouseStockReportView(CsvExportMixin, CustomPermissionRequiredMixin, Li
 
 
 class ItemMovementReportView(CsvExportMixin, CustomPermissionRequiredMixin, ListView):
+    """كارت الصنف: every movement on its DOCUMENT's date (an invoice dated yesterday and keyed in today is
+    yesterday's), oldest first, with the running balance. Prices: a movement from an invoice carries the line's
+    price per base unit; any other movement its own unit cost and no selling price — never today's product
+    prices."""
     permission_required = 'core.view_inventory_reports'
     template_name = 'reports/inventory_movement.html'
     context_object_name = 'movements'
     paginate_by = 50
     csv_filename = "item_movement_report.csv"
 
+    IN_TYPES = ('IN', 'TRANSFER_IN', 'ADJUSTMENT_IN', 'OPENING_BALANCE', 'OPENING_ADJ_IN', 'RETURN_IN', 'CANCEL_IN')
+    OUT_TYPES = ('OUT', 'TRANSFER_OUT', 'ADJUSTMENT_OUT', 'OPENING_ADJ_OUT', 'RETURN_OUT', 'CANCEL_OUT')
+
     def get_csv_headers(self):
         return ['التاريخ', 'اسم الصنف', 'المستودع', 'نوع الحركة', 'الكمية', 'سعر الشراء', 'سعر البيع', 'الرصيد بعد الحركة', 'المرجع', 'ملاحظات']
 
     def get_csv_row(self, obj):
-        from django.utils.timezone import localtime
-        date_str = localtime(obj.created_at).strftime("%Y-%m-%d %H:%M") if obj.created_at else '-'
-        purchase_price = getattr(obj, 'purchase_price', obj.unit_cost or getattr(obj.product, 'last_purchase_price', 0))
-        selling_price = getattr(obj, 'selling_price', getattr(obj.product, 'sale_price', 0))
+        def price(value):
+            return '-' if value is None else value
         return [
-            date_str,
+            obj.document_date.strftime('%Y-%m-%d'),
             obj.product.name,
             obj.warehouse.name,
             obj.get_movement_type_display(),
             obj.quantity,
-            purchase_price,
-            selling_price,
+            price(getattr(obj, 'purchase_price', None)),
+            price(getattr(obj, 'selling_price', None)),
             getattr(obj, 'running_balance', '-'),
             obj.reference or '-',
             obj.notes or '-'
         ]
 
-    def get_queryset(self):
+    def _base_queryset(self):
+        """The filtered movements without the date range (the opening balance is read from it)."""
         from apps.tenant.inventory.models import StockMovement
-        from datetime import datetime, timedelta
-        
-        qs = StockMovement.objects.all().select_related('product', 'warehouse')
-        qs = filter_by_branch(qs, self.request, 'warehouse__branch')
-        
-        # Date filters
-        date_from = _date_param(self.request, 'date_from')
-        date_to = _date_param(self.request, 'date_to')
-        
-        if date_from:
-            qs = qs.filter(created_at__gte=date_from)
-        if date_to:
-            try:
-                date_to_obj = datetime.strptime(date_to, '%Y-%m-%d') + timedelta(days=1)
-                qs = qs.filter(created_at__lt=date_to_obj)
-            except ValueError:
-                pass
-                
+        qs = filter_by_branch(StockMovement.objects.all(), self.request, 'warehouse__branch')
         product_id = self.request.GET.get('product_id')
         if product_id and str(product_id).isdigit():
             qs = qs.filter(product_id=product_id)
-            
         movement_type = self.request.GET.get('movement_type')
         if movement_type:
             qs = qs.filter(movement_type=movement_type)
-            
         warehouse_id = self.request.GET.get('warehouse_id')
         if warehouse_id and str(warehouse_id).isdigit():
             qs = qs.filter(warehouse_id=warehouse_id)
-            
-        return qs.order_by('-created_at', '-id')
+        return qs
+
+    def get_queryset(self):
+        qs = self._base_queryset().select_related('product', 'warehouse')
+        # dates, never text: the document date is a local (Cairo) calendar date
+        date_from = _date_param(self.request, 'date_from')
+        date_to = _date_param(self.request, 'date_to')
+        if date_from:
+            qs = qs.filter(document_date__gte=date_from)
+        if date_to:
+            qs = qs.filter(document_date__lte=date_to)
+        return qs.order_by('document_date', 'id')
+
+    def _in_out(self, qs):
+        """(quantity in, quantity out) of a movement queryset in ONE query."""
+        from django.db.models import Sum, Q
+        agg = qs.order_by().aggregate(i=Sum('quantity', filter=Q(movement_type__in=self.IN_TYPES)),
+                                      o=Sum('quantity', filter=Q(movement_type__in=self.OUT_TYPES)))
+        return agg['i'] or Decimal('0'), agg['o'] or Decimal('0')
+
+    def _set_prices(self, movements):
+        from apps.tenant.invoicing.models import Invoice, InvoiceLine
+        references = {m.reference for m in movements if m.reference}
+        lines = {}
+        if references:
+            for line in (InvoiceLine.objects.filter(is_bonus=False, invoice__invoice_number__in=references,
+                                                    product_id__in={m.product_id for m in movements})
+                         .select_related('invoice', 'uom').order_by('id')):
+                lines.setdefault((line.invoice.invoice_number, line.product_id), line)
+        bought = (Invoice.PURCHASE, Invoice.RETURN_PURCHASE)
+        sold = (Invoice.SALE, Invoice.RETURN_SALE)
+        for m in movements:
+            line = lines.get((m.reference, m.product_id))
+            per_base = (line.unit_price / line.factor) if line is not None and line.factor else None
+            cost = m.unit_cost if m.unit_cost else None
+            if line is not None and line.invoice.invoice_type in bought:
+                m.purchase_price, m.selling_price = per_base, None
+            elif line is not None and line.invoice.invoice_type in sold:
+                m.purchase_price, m.selling_price = cost, per_base
+            else:
+                m.purchase_price, m.selling_price = cost, None
 
     def get_context_data(self, **kwargs):
         from apps.tenant.inventory.models import StockMovement, Product, Warehouse
-        from django.db.models import Sum, Q
-        from decimal import Decimal
-        
+        from django.db.models import Q
+
         context = super().get_context_data(**kwargs)
         context['title'] = 'حركة الأصناف (كارت الصنف)'
-        
+
         product_id = self.request.GET.get('product_id')
         warehouse_id = self.request.GET.get('warehouse_id')
         date_from = _date_param(self.request, 'date_from')
@@ -425,101 +450,37 @@ class ItemMovementReportView(CsvExportMixin, CustomPermissionRequiredMixin, List
         context['selected_product'] = product_id or ''
         context['selected_warehouse'] = warehouse_id or ''
         context['selected_type'] = self.request.GET.get('movement_type', '')
-        
+
         if product_id and str(product_id).isdigit():
             context['products'] = Product.objects.filter(id=product_id).only('id', 'name', 'barcode')
         else:
             context['products'] = Product.objects.filter(is_active=True).only('id', 'name', 'barcode').order_by('name')[:30]
         context['warehouses'] = filter_by_branch(Warehouse.objects.all(), self.request)
         context['movement_types'] = StockMovement.MOVEMENT_TYPES
-        
-        opening_balance = Decimal('0')
-        closing_balance = Decimal('0')
 
-        object_list = context.get('object_list') or []
-        if object_list:
-            from apps.tenant.invoicing.models import InvoiceLine
-            references = [obj.reference for obj in object_list if obj.reference]
-            inv_lines = filter_by_branch(InvoiceLine.objects.filter(is_bonus=False, 
-                invoice__invoice_number__in=references
-            ), self.request, 'invoice__branch').select_related('invoice') if references else []
-            
-            inv_line_map = {}
-            for il in inv_lines:
-                inv_line_map[(il.invoice.invoice_number, il.product_id)] = il
+        movements = list(context.get('object_list') or [])
+        self._set_prices(movements)
 
-            for obj in object_list:
-                il = inv_line_map.get((obj.reference, obj.product_id))
-                
-                # Purchase Price (سعر الشراء / التكلفة)
-                if obj.unit_cost and obj.unit_cost > Decimal('0'):
-                    obj.purchase_price = obj.unit_cost
-                elif il and il.invoice.invoice_type in ['PURCHASE', 'RETURN_PURCHASE']:
-                    obj.purchase_price = il.unit_price
-                else:
-                    obj.purchase_price = getattr(obj.product, 'last_purchase_price', Decimal('0')) or Decimal('0')
-
-                # Selling Price (سعر البيع)
-                if il and il.invoice.invoice_type in ['SALE', 'RETURN_SALE']:
-                    obj.selling_price = il.unit_price
-                else:
-                    obj.selling_price = getattr(obj.product, 'sale_price', Decimal('0')) or Decimal('0')
-        
-        if product_id:
-            try:
-                product_id = int(product_id)
-            except (TypeError, ValueError):
-                product_id = 0
-            prev_qs = StockMovement.objects.filter(product_id=product_id)
-            prev_qs = filter_by_branch(prev_qs, self.request, 'warehouse__branch')
-            if warehouse_id and str(warehouse_id).isdigit():
-                prev_qs = prev_qs.filter(warehouse_id=warehouse_id)
+        if product_id and str(product_id).isdigit():
+            opening = Decimal('0')
             if date_from:
-                prev_qs = prev_qs.filter(created_at__lt=date_from)
-            else:
-                prev_qs = prev_qs.none()
-                
-            in_types = ['IN', 'TRANSFER_IN', 'ADJUSTMENT_IN', 'OPENING_BALANCE', 'OPENING_ADJ_IN', 'RETURN_IN',
-                        'CANCEL_IN']
-            out_types = ['OUT', 'TRANSFER_OUT', 'ADJUSTMENT_OUT', 'OPENING_ADJ_OUT', 'RETURN_OUT', 'CANCEL_OUT']
-            
-            def in_out(qs):
-                """(quantity in, quantity out) of a movement queryset in ONE query."""
-                agg = qs.order_by().aggregate(i=Sum('quantity', filter=Q(movement_type__in=in_types)),
-                                              o=Sum('quantity', filter=Q(movement_type__in=out_types)))
-                return agg['i'] or Decimal('0'), agg['o'] or Decimal('0')
-
-            in_qty, out_qty = in_out(prev_qs)
-            opening_balance = in_qty - out_qty
-            
-            current_balance = opening_balance
-            
-            if object_list:
-                first_item = object_list[0]
-                qs_before = self.get_queryset().filter(
-                    Q(created_at__lt=first_item.created_at) | 
-                    Q(created_at=first_item.created_at, id__lt=first_item.id)
-                )
-                in_before, out_before = in_out(qs_before)
-                
-                current_balance = opening_balance + in_before - out_before
-                
-                for obj in object_list:
-                    if obj.movement_type in in_types:
-                        current_balance += obj.quantity
-                    else:
-                        current_balance -= obj.quantity
-                    obj.running_balance = current_balance
-            
-            all_in, all_out = in_out(self.get_queryset())
-            closing_balance = opening_balance + all_in - all_out
-            
+                i, o = self._in_out(self._base_queryset().filter(document_date__lt=date_from))
+                opening = i - o
+            balance = opening
+            if movements:
+                first = movements[0]
+                i, o = self._in_out(self.get_queryset().filter(
+                    Q(document_date__lt=first.document_date) | Q(document_date=first.document_date, id__lt=first.id)))
+                balance = opening + i - o              # the earlier pages
+                for m in movements:
+                    balance += m.quantity if m.movement_type in self.IN_TYPES else -m.quantity
+                    m.running_balance = balance
+            i, o = self._in_out(self.get_queryset())
             context['show_balances'] = True
-            context['opening_balance'] = opening_balance
-            context['closing_balance'] = closing_balance
+            context['opening_balance'] = opening
+            context['closing_balance'] = opening + i - o
         else:
             context['show_balances'] = False
-            
         return context
 
 

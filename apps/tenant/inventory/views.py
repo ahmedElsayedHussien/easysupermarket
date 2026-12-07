@@ -1335,8 +1335,10 @@ def adjustment_confirm(request, pk):
     from apps.tenant.services.fifo_engine import consume_fifo_batches, add_inventory_batch
     from apps.tenant.services.journal_service import _get_system_account
 
+    from .movement_date import stock_document_date
+    adj_date = StockAdjustment.objects.filter(pk=pk).values_list('date', flat=True).first()
     try:
-        with transaction.atomic():
+        with transaction.atomic(), stock_document_date(adj_date):
             # Lock the draft: a second concurrent confirm waits here and then sees POSTED.
             adj = StockAdjustment.objects.select_for_update(of=('self',)).filter(pk=pk, status='DRAFT').first()
             if adj is None:

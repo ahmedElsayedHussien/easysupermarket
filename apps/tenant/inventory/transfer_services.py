@@ -26,8 +26,10 @@ def post_transfer(from_wh, to_wh, items, user=None, notes='', date=None, skip_ex
     items = lock_order([i for i in items if i['base_qty'] > 0], key=lambda i: i['product'].pk)
     if not items:
         raise ValueError('مفيش كميات تتحوّل.')
-    with transaction.atomic():
-        doc = StockTransfer.objects.create(date=date or timezone.localdate(), from_warehouse=from_wh,
+    from .movement_date import stock_document_date
+    date = date or timezone.localdate()
+    with transaction.atomic(), stock_document_date(date):
+        doc = StockTransfer.objects.create(date=date, from_warehouse=from_wh,
                                            to_warehouse=to_wh, notes=notes or '', created_by=user)
         total = Decimal('0')
         for item in items:

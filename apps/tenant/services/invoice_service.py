@@ -1030,7 +1030,10 @@ def _queue_einvoice(invoice):
 def confirm_invoice(invoice_id: int):
     """Post a DRAFT invoice (see _confirm_invoice_core), then queue it for the e-invoice system."""
     from django.db import transaction
-    with transaction.atomic():
+    from apps.tenant.inventory.movement_date import stock_document_date
+    from apps.tenant.invoicing.models import Invoice
+    date = Invoice.objects.filter(pk=invoice_id).values_list('date', flat=True).first()
+    with transaction.atomic(), stock_document_date(date):      # its stock movements carry the invoice's date
         invoice = _guarded_money_out(invoice_id, lambda: _confirm_invoice_core(invoice_id))
         _queue_einvoice(invoice)
     return invoice

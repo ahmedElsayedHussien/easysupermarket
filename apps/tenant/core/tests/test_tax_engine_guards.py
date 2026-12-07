@@ -49,6 +49,7 @@ class TaxEngineGuardTests(SimpleTestCase):
         pattern = re.compile(r"rate[^\n]{0,30}/\s*(Decimal\(['\"]100|100)")
         allowed = {'tenant/accounting/taxes.py',              # the engine
                    'tenant/einvoicing/services.py',           # the ETA's q5 formula over the tax lines' rates
+                   'tenant/einvoicing/simulator.py',          # checks a document by the ETA's own equations
                    'tenant/hr/payroll_tax.py', 'tenant/invoicing/rep_services.py',
                    'tenant/accounting/models.py'}             # income tax / insurance, commission, depreciation
         found = [f'{rel}:{n}: {line.strip()}' for rel, text in source_files() if rel not in allowed

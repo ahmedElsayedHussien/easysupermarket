@@ -58,7 +58,7 @@
                         {% for item in variations %}
                         <tr>
                             <td>{{ item.product__barcode }}</td>
-                            <td><strong>{{ item.product__name }}</strong></td>
+                            <td><strong>{{ item.product__name }}</strong> <small class="text-muted">(السعر لكل {{ item.unit_name }})</small></td>
                             <td class="text-success">{{ item.min_price }}</td>
                             <td class="text-danger">{{ item.max_price }}</td>
                             <td>{{ item.avg_price }}</td>

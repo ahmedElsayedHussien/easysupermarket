@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.shortcuts import redirect
 from django.views.generic import View, ListView
 from django.db.models import Sum, Count, F, Q
@@ -8,7 +10,7 @@ from apps.tenant.partners.models import Partner
 from apps.tenant.core.access import filter_by_branch
 from apps.tenant.core.usernames import display_username
 
-from ._common import BranchRestrictedDenyMixin, CsvExportMixin, _date_param
+from ._common import BranchRestrictedDenyMixin, CsvExportMixin, _date_param, base_price, base_qty, base_unit_name
 
 
 # ---------------------------------------------------------
@@ -64,10 +66,13 @@ class ProductSalesReportView(CsvExportMixin, CustomPermissionRequiredMixin, List
         aggregated = qs.values(
             'product__id', 
             'product__name', 
-            'product__barcode'
+            'product__barcode',
+            'product__unit',
         ).annotate(
-            sold_qty=Sum(Case(When(invoice__invoice_type=Invoice.SALE, then='quantity'), default=0, output_field=DecimalField())),
-            returned_qty=Sum(Case(When(invoice__invoice_type=Invoice.RETURN_SALE, then='quantity'), default=0, output_field=DecimalField())),
+            unit_name=base_unit_name(),
+            # quantities in the product's base unit (a carton of 12 is 12)
+            sold_qty=Sum(Case(When(invoice__invoice_type=Invoice.SALE, then=base_qty()), default=0, output_field=DecimalField())),
+            returned_qty=Sum(Case(When(invoice__invoice_type=Invoice.RETURN_SALE, then=base_qty()), default=0, output_field=DecimalField())),
             gross_revenue=Sum(Case(When(invoice__invoice_type=Invoice.SALE, then='subtotal'), default=0, output_field=DecimalField())),
             returned_revenue=Sum(Case(When(invoice__invoice_type=Invoice.RETURN_SALE, then='subtotal'), default=0, output_field=DecimalField())),
             gross_cogs=Sum(Case(When(invoice__invoice_type=Invoice.SALE, then='cogs_amount'), default=0, output_field=DecimalField())),
@@ -229,7 +234,7 @@ class DetailedSalesReportView(CsvExportMixin, CustomPermissionRequiredMixin, Lis
     csv_filename = "detailed_sales_report.csv"
 
     def get_csv_headers(self):
-        return ['التاريخ', 'رقم الفاتورة', 'نوع الحركة', 'العميل', 'الصنف', 'بيان/ملاحظات الفاتورة', 'الكمية', 'السعر', 'الإجمالي']
+        return ['التاريخ', 'رقم الفاتورة', 'نوع الحركة', 'العميل', 'الصنف', 'بيان/ملاحظات الفاتورة', 'الكمية (بالوحدة الأساسية)', 'الوحدة', 'السعر للوحدة الأساسية', 'الإجمالي']
 
     def get_csv_row(self, obj):
         return [
@@ -239,8 +244,9 @@ class DetailedSalesReportView(CsvExportMixin, CustomPermissionRequiredMixin, Lis
             obj.invoice.partner.name if obj.invoice.partner else 'عميل نقدي/طياري',
             obj.product.name if obj.product else '',
             obj.invoice.notes or '-',
-            obj.quantity,
-            obj.unit_price,
+            obj.qty_base,
+            obj.unit_name,
+            round(obj.base_unit_price, 4),
             obj.total_amount
         ]
 
@@ -268,7 +274,8 @@ class DetailedSalesReportView(CsvExportMixin, CustomPermissionRequiredMixin, Lis
             )
             
         qs = qs.annotate(
-            calculated_total=F('subtotal') + F('tax_amount') - F('wht_amount')
+            calculated_total=F('subtotal') + F('tax_amount') - F('wht_amount'),
+            qty_base=base_qty(), base_unit_price=base_price(), unit_name=base_unit_name(),
         )
             
         return qs.order_by('-invoice__date', '-invoice__created_at', '-id')
@@ -306,8 +313,8 @@ class DetailedSalesReportView(CsvExportMixin, CustomPermissionRequiredMixin, Lis
             ),
             total_qty=Sum(
                 Case(
-                    When(invoice__invoice_type=Invoice.SALE, then=F('quantity')),
-                    When(invoice__invoice_type=Invoice.RETURN_SALE, then=F('quantity') * -1),
+                    When(invoice__invoice_type=Invoice.SALE, then=base_qty()),
+                    When(invoice__invoice_type=Invoice.RETURN_SALE, then=base_qty() * -1),
                     default=0,
                     output_field=DecimalField()
                 )
@@ -380,10 +387,13 @@ class ItemProfitabilityReportView(CsvExportMixin, CustomPermissionRequiredMixin,
             'product__id',
             'product__name',
             'product__barcode',
-            'product__product_type'
+            'product__product_type',
+            'product__unit',
         ).annotate(
-            sold_qty=Sum(Case(When(invoice__invoice_type=Invoice.SALE, then='quantity'), default=0, output_field=DecimalField())),
-            returned_qty=Sum(Case(When(invoice__invoice_type=Invoice.RETURN_SALE, then='quantity'), default=0, output_field=DecimalField())),
+            unit_name=base_unit_name(),
+            # quantities in the product's base unit (a carton of 12 is 12)
+            sold_qty=Sum(Case(When(invoice__invoice_type=Invoice.SALE, then=base_qty()), default=0, output_field=DecimalField())),
+            returned_qty=Sum(Case(When(invoice__invoice_type=Invoice.RETURN_SALE, then=base_qty()), default=0, output_field=DecimalField())),
             gross_revenue=Sum(Case(When(invoice__invoice_type=Invoice.SALE, then='subtotal'), default=0, output_field=DecimalField())),
             returned_revenue=Sum(Case(When(invoice__invoice_type=Invoice.RETURN_SALE, then='subtotal'), default=0, output_field=DecimalField())),
             gross_cogs=Sum(Case(When(invoice__invoice_type=Invoice.SALE, then='cogs_amount'), default=0, output_field=DecimalField())),
@@ -428,22 +438,28 @@ class ItemProfitabilityReportView(CsvExportMixin, CustomPermissionRequiredMixin,
 
 
 class UserSalesReportView(CsvExportMixin, CustomPermissionRequiredMixin, ListView):
+    """مبيعات المستخدمين: grouped by the cashier who wrote the invoice, or (group_by=rep) by the invoice's sales
+    rep — invoices without a rep together under «بدون مندوب»."""
     permission_required = 'core.view_sales_reports'
     template_name = 'reports/sales_by_user.html'
     context_object_name = 'users_data'
     paginate_by = 20
     csv_filename = "sales_by_user_report.csv"
+    GROUPS = {'cashier': 'cashier', 'rep': 'sales_rep__employee__user'}
+    NO_REP = 'بدون مندوب'
+
+    def group_by(self):
+        value = self.request.GET.get('group_by')
+        return value if value in self.GROUPS else 'cashier'
 
     def get_csv_headers(self):
-        return ['اسم المستخدم / الكاشير', 'يوزر نيم', 'عدد فواتير البيع', 'قيمة المبيعات', 'عدد المرتجعات', 'قيمة المرتجعات', 'صافي الضريبة', 'صافي المبيعات (الدخل)']
+        who = 'المندوب' if self.group_by() == 'rep' else 'اسم المستخدم / الكاشير'
+        return [who, 'يوزر نيم', 'عدد فواتير البيع', 'قيمة المبيعات', 'عدد المرتجعات', 'قيمة المرتجعات', 'صافي الضريبة', 'صافي المبيعات (الدخل)']
 
     def get_csv_row(self, obj):
-        name = f"{obj['cashier__first_name']} {obj['cashier__last_name']}".strip()
-        if not name:
-            name = display_username(obj['cashier__username'])
         return [
-            name,
-            display_username(obj['cashier__username']),
+            obj['name'],
+            obj['username'],
             obj['sales_count'],
             obj['total_sales'],
             obj['returns_count'],
@@ -453,6 +469,7 @@ class UserSalesReportView(CsvExportMixin, CustomPermissionRequiredMixin, ListVie
         ]
 
     def get_queryset(self):
+        from decimal import Decimal
         qs = Invoice.objects.filter(
             invoice_type__in=[Invoice.SALE, Invoice.RETURN_SALE],
             status=Invoice.POSTED
@@ -461,64 +478,56 @@ class UserSalesReportView(CsvExportMixin, CustomPermissionRequiredMixin, ListVie
         start_date = _date_param(self.request, 'start_date')
         end_date = _date_param(self.request, 'end_date')
         search_query = self.request.GET.get('search_query')
-        
         if start_date:
             qs = qs.filter(date__gte=start_date)
         if end_date:
             qs = qs.filter(date__lte=end_date)
-            
+
+        who = self.GROUPS[self.group_by()]
         if search_query:
             qs = qs.filter(
-                Q(cashier__first_name__icontains=search_query) |
-                Q(cashier__last_name__icontains=search_query) |
-                Q(cashier__username__icontains=search_query)
+                Q(**{f'{who}__first_name__icontains': search_query}) |
+                Q(**{f'{who}__last_name__icontains': search_query}) |
+                Q(**{f'{who}__username__icontains': search_query})
             )
-            
-        aggregated = qs.values(
-            'cashier__id',
-            'cashier__username',
-            'cashier__first_name',
-            'cashier__last_name'
-        ).annotate(
+        aggregated = qs.values(f'{who}__id', f'{who}__username', f'{who}__first_name', f'{who}__last_name').annotate(
             sales_count=Count('id', filter=Q(invoice_type=Invoice.SALE)),
             returns_count=Count('id', filter=Q(invoice_type=Invoice.RETURN_SALE)),
             total_sales=Sum('total_amount', filter=Q(invoice_type=Invoice.SALE)),
             total_returns=Sum('total_amount', filter=Q(invoice_type=Invoice.RETURN_SALE)),
             total_tax_sales=Sum('tax_amount', filter=Q(invoice_type=Invoice.SALE)),
             total_tax_returns=Sum('tax_amount', filter=Q(invoice_type=Invoice.RETURN_SALE))
-        ).order_by('-total_sales')
-        
-        return aggregated
+        ).order_by()
+
+        zero = Decimal('0')
+        rows = []
+        for r in aggregated:
+            username = r[f'{who}__username']
+            if r[f'{who}__id'] is None:
+                name = self.NO_REP if who != 'cashier' else '-'
+            else:
+                name = f"{r[f'{who}__first_name'] or ''} {r[f'{who}__last_name'] or ''}".strip() \
+                    or display_username(username)
+            ts, tr = r['total_sales'] or zero, r['total_returns'] or zero
+            rows.append({
+                'user_id': r[f'{who}__id'], 'name': name, 'username': display_username(username) if username else '',
+                'sales_count': r['sales_count'], 'returns_count': r['returns_count'],
+                'total_sales': ts, 'total_returns': tr, 'net_sales': ts - tr,
+                'net_tax': (r['total_tax_sales'] or zero) - (r['total_tax_returns'] or zero),
+            })
+        return sorted(rows, key=lambda x: x['total_sales'], reverse=True)
 
     def get_context_data(self, **kwargs):
+        from decimal import Decimal
         context = super().get_context_data(**kwargs)
         context['start_date'] = self.request.GET.get('start_date', '')
         context['end_date'] = self.request.GET.get('end_date', '')
         context['search_query'] = self.request.GET.get('search_query', '')
-        
-        from decimal import Decimal
-        for item in context['users_data']:
-            ts = item['total_sales'] or Decimal('0')
-            tr = item['total_returns'] or Decimal('0')
-            item['net_sales'] = ts - tr
-            item['net_tax'] = (item['total_tax_sales'] or Decimal('0')) - (item['total_tax_returns'] or Decimal('0'))
-            
-        # Grand totals via database aggregation
-        from django.db.models import Value, DecimalField
-        from django.db.models.functions import Coalesce
-        qs = self.get_queryset()
-        totals = qs.aggregate(
-            gt_sales=Coalesce(Sum('total_sales'), Value(0), output_field=DecimalField()),
-            gt_returns=Coalesce(Sum('total_returns'), Value(0), output_field=DecimalField())
-        )
-        gt_sales = totals['gt_sales'] or Decimal('0')
-        gt_returns = totals['gt_returns'] or Decimal('0')
-        context['grand_totals'] = {
-            'gt_sales': gt_sales,
-            'gt_returns': gt_returns,
-            'gt_net': gt_sales - gt_returns
-        }
-            
+        context['group_by'] = self.group_by()
+        rows = self.object_list                 # every group in the filter, not the page only
+        gt_sales = sum((r['total_sales'] for r in rows), Decimal('0'))
+        gt_returns = sum((r['total_returns'] for r in rows), Decimal('0'))
+        context['grand_totals'] = {'gt_sales': gt_sales, 'gt_returns': gt_returns, 'gt_net': gt_sales - gt_returns}
         return context
 
 
@@ -559,8 +568,10 @@ class CustomerDebtsReportView(BranchRestrictedDenyMixin, CsvExportMixin, CustomP
         from apps.tenant.partners.services import batch_get_partners_balances
         page_customers = list(context['customers'])
         batch_get_partners_balances(partner_qs=page_customers)
-        page_total = sum(c.customer_balance for c in page_customers if c.customer_balance > 0)
-        context['page_total_debt'] = page_total
+        # the total of EVERY customer in the filter (not the page only): the same balances, in one grouped query
+        balances = batch_get_partners_balances(partner_qs=self.object_list)
+        context['total_debt'] = sum((b['final_balance'] for b in balances.values() if b['final_balance'] > 0),
+                                    Decimal('0'))
         
         return context
 

@@ -9,6 +9,37 @@ from django.contrib import messages
 from apps.tenant.core.access import is_branch_restricted
 
 
+def base_qty(prefix=''):
+    """An invoice line's quantity in the product's BASE unit: quantity × the factor saved on the line, else its
+    unit's (an old line), else 1 — the same rule as returns and cancellations (InvoiceLine.factor). ``prefix``
+    reaches the line through a relation (e.g. 'lines__')."""
+    from decimal import Decimal
+    from django.db.models import DecimalField, F, Value
+    from django.db.models.functions import Coalesce
+    qty = DecimalField(max_digits=24, decimal_places=8)
+    return F(f'{prefix}quantity') * Coalesce(F(f'{prefix}conversion_factor'), F(f'{prefix}uom__conversion_factor'),
+                                             Value(Decimal('1')), output_field=qty)
+
+
+def base_price(prefix=''):
+    """An invoice line's unit price per ONE base unit: unit_price ÷ the line's factor (same rule as base_qty), so
+    a carton bought at 120 (12 pieces) compares with a piece bought at 11 as 10 against 11."""
+    from decimal import Decimal
+    from django.db.models import DecimalField, ExpressionWrapper, F, Value
+    from django.db.models.functions import Coalesce, NullIf
+    factor = NullIf(Coalesce(F(f'{prefix}conversion_factor'), F(f'{prefix}uom__conversion_factor'),
+                             Value(Decimal('1'))), Value(Decimal('0')))
+    return ExpressionWrapper(F(f'{prefix}unit_price') / factor, output_field=DecimalField(max_digits=24, decimal_places=8))
+
+
+def base_unit_name(field='product__unit'):
+    """The product's base unit name (its UNIT_CHOICES label) as a query expression."""
+    from django.db.models import Case, CharField, F, Value, When
+    from apps.tenant.inventory.models import Product
+    return Case(*[When(**{field: code}, then=Value(label)) for code, label in Product.UNIT_CHOICES],
+                default=F(field), output_field=CharField())
+
+
 # Hard cap on the number of rows written to an Excel export.
 EXPORT_MAX_ROWS = 50000
 

@@ -12,6 +12,7 @@ from django.shortcuts import render
 from django.utils import timezone
 
 from .decorators import custom_permission_required
+from .reports_views._common import base_qty
 from apps.tenant.core.money import money
 
 ZERO = Decimal('0')
@@ -48,8 +49,9 @@ def inventory_turnover(request):
         invoice__status=Invoice.POSTED, invoice__date__gte=date_from, invoice__date__lte=date_to,
         invoice__warehouse__in=warehouses, invoice__invoice_type__in=[Invoice.SALE, Invoice.RETURN_SALE],
     ).order_by().values('product_id').annotate(
-        qty=Coalesce(Sum(Case(When(invoice__invoice_type=Invoice.SALE, then=F('quantity')),
-                              default=-F('quantity'), output_field=QTY)), Value(ZERO), output_field=QTY),
+        # in the base unit, as the stock it is compared with
+        qty=Coalesce(Sum(Case(When(invoice__invoice_type=Invoice.SALE, then=base_qty()),
+                              default=-base_qty(), output_field=QTY)), Value(ZERO), output_field=QTY),
         cogs=Coalesce(Sum(Case(When(invoice__invoice_type=Invoice.SALE, then=F('cogs_amount')),
                                default=-F('cogs_amount'), output_field=MONEY)), Value(ZERO), output_field=MONEY),
     )}

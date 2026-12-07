@@ -78,7 +78,7 @@
         <table class="data-table">
             <thead>
                 <tr>
-                    <th>التاريخ</th>
+                    <th>تاريخ المستند</th>
                     <th>م.</th>
                     <th>المستودع</th>
                     <th>نوع الحركة</th>
@@ -92,7 +92,7 @@
             <tbody>
                 {% for m in movements %}
                 <tr>
-                    <td style="white-space: nowrap;">{{ m.created_at|date:"Y-m-d H:i" }}</td>
+                    <td style="white-space: nowrap;" title="اتسجلت: {{ m.created_at|date:'Y-m-d H:i' }}">{{ m.document_date|date:"Y-m-d" }}</td>
                     <td style="color: var(--text-muted); font-size: 0.8rem;">#{{ m.id }}</td>
                     <td>{{ m.warehouse.name }}</td>
                     <td>
@@ -107,8 +107,8 @@
                             {% if 'IN' in m.movement_type or m.movement_type == 'OPENING_BALANCE' %}+{% else %}-{% endif %} {{ m.quantity|floatformat:"-2" }}
                         </span>
                     </td>
-                    <td style="text-align: center; font-weight: 600; color: #10b981;">{{ m.purchase_price|floatformat:"2" }}</td>
-                    <td style="text-align: center; font-weight: 600; color: var(--neon-gold);">{{ m.selling_price|floatformat:"2" }}</td>
+                    <td style="text-align: center; font-weight: 600; color: #10b981;">{% if m.purchase_price is None %}-{% else %}{{ m.purchase_price|floatformat:"2" }}{% endif %}</td>
+                    <td style="text-align: center; font-weight: 600; color: var(--neon-gold);">{% if m.selling_price is None %}-{% else %}{{ m.selling_price|floatformat:"2" }}{% endif %}</td>
                     {% if show_balances %}
                     <td style="text-align: center; font-weight: bold; color: var(--text-primary);">
                         {{ m.running_balance|floatformat:"-2" }}

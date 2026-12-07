@@ -20,6 +20,13 @@
             <input type="text" name="search_query" class="form-control" value="{{ search_query }}" placeholder="اكتب اسم الكاشير...">
         </div>
         <div class="form-group" style="flex: 1; min-width: 150px;">
+            <label class="form-label">👥 تجميع حسب</label>
+            <select name="group_by" class="form-control">
+                <option value="cashier" {% if group_by == 'cashier' %}selected{% endif %}>الكاشير</option>
+                <option value="rep" {% if group_by == 'rep' %}selected{% endif %}>المندوب</option>
+            </select>
+        </div>
+        <div class="form-group" style="flex: 1; min-width: 150px;">
             <label class="form-label">📅 من تاريخ</label>
             <input type="date" name="start_date" class="form-control" value="{{ start_date }}">
         </div>
@@ -72,7 +79,7 @@
         <table class="data-table">
             <thead>
                 <tr>
-                    <th>الكاشير (المستخدم)</th>
+                    <th>{% if group_by == 'rep' %}المندوب{% else %}الكاشير (المستخدم){% endif %}</th>
                     <th style="text-align: center;">فواتير البيع</th>
                     <th style="text-align: left;">قيمة المبيعات</th>
                     <th style="text-align: center;">إيصالات المرتجع</th>
@@ -85,11 +92,8 @@
                 {% for item in users_data %}
                 <tr>
                     <td style="font-weight: bold;">
-                        {{ item.cashier__first_name }} {{ item.cashier__last_name }}
-                        {% if not item.cashier__first_name and not item.cashier__last_name %}
-                            {{ item.cashier__username|display_username }}
-                        {% endif %}
-                        <div style="font-size: 0.8rem; color: var(--text-muted); font-family: monospace;">@{{ item.cashier__username|display_username }}</div>
+                        {{ item.name }}
+                        {% if item.username %}<div style="font-size: 0.8rem; color: var(--text-muted); font-family: monospace;">@{{ item.username }}</div>{% endif %}
                     </td>
                     <td style="text-align: center; color: var(--neon-blue); font-weight: bold;">
                         {{ item.sales_count }} فاتورة
@@ -123,13 +127,13 @@
     {% if is_paginated %}
     <div class="pagination" style="margin-top: 1.5rem; display: flex; justify-content: center; gap: 0.5rem;">
         {% if page_obj.has_previous %}
-            <a href="?page={{ page_obj.previous_page_number }}&start_date={{ start_date }}&end_date={{ end_date }}&search_query={{ search_query }}" class="btn btn-sm btn-orange">السابق</a>
+            <a href="?page={{ page_obj.previous_page_number }}&start_date={{ start_date }}&end_date={{ end_date }}&search_query={{ search_query }}&group_by={{ group_by }}" class="btn btn-sm btn-orange">السابق</a>
         {% endif %}
         
         <span class="btn btn-sm" style="background: var(--bg-tertiary);">صفحة {{ page_obj.number }} من {{ page_obj.paginator.num_pages }}</span>
         
         {% if page_obj.has_next %}
-            <a href="?page={{ page_obj.next_page_number }}&start_date={{ start_date }}&end_date={{ end_date }}&search_query={{ search_query }}" class="btn btn-sm btn-orange">التالي</a>
+            <a href="?page={{ page_obj.next_page_number }}&start_date={{ start_date }}&end_date={{ end_date }}&search_query={{ search_query }}&group_by={{ group_by }}" class="btn btn-sm btn-orange">التالي</a>
         {% endif %}
     </div>
     {% endif %}

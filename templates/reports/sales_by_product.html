@@ -98,7 +98,7 @@
                     <td style="font-family: monospace;">{{ item.product__barcode|default:"-" }}</td>
                     <td style="font-weight: bold;">{{ item.product__name }}</td>
                     <td style="text-align: center;">
-                        <span class="badge badge-primary">{{ item.total_qty|floatformat:"-2" }}</span>
+                        <span class="badge badge-primary">{{ item.total_qty|floatformat:"-2" }} {{ item.unit_name }}</span>
                     </td>
                     <td style="text-align: left; color: var(--neon-cyan); font-weight: bold;">
                         {{ item.total_revenue|floatformat:2 }}

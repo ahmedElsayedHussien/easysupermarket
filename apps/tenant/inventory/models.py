@@ -640,11 +640,17 @@ class StockMovement(models.Model):
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
                                    related_name='+', verbose_name=_('بواسطة'))
     created_at = models.DateTimeField(auto_now_add=True, verbose_name=_('تاريخ الحركة'))
+    # the date of the document that moved the stock (the invoice's date, not the day it was keyed in): the item
+    # card filters, sorts and runs its balance on it — see movement_date.stock_document_date
+    document_date = models.DateField(db_index=True, verbose_name=_('تاريخ المستند'))
 
     def save(self, *args, **kwargs):
         if self.created_by_id is None and self._state.adding:
             from apps.tenant.core.audit import _current_user
             self.created_by = _current_user()          # the user of the current request (None for jobs)
+        if self.document_date is None:
+            from .movement_date import current_document_date
+            self.document_date = current_document_date()
         super().save(*args, **kwargs)
 
     class Meta:

@@ -106,10 +106,10 @@
                     <td style="color: #cbd5e1; font-size: 0.88rem;">{{ line.invoice.notes|default:"-" }}</td>
                     <td style="text-align: center;">
                         <span class="badge {% if line.invoice.invoice_type == 'SALE' %}badge-primary{% else %}badge-danger{% endif %}">
-                            {{ line.quantity|floatformat:"-2" }}
+                            {{ line.qty_base|floatformat:"-2" }} {{ line.unit_name }}
                         </span>
                     </td>
-                    <td style="text-align: left;">{{ line.unit_price|floatformat:"-2" }}</td>
+                    <td style="text-align: left;">{{ line.base_unit_price|floatformat:"-2" }}</td>
                     <td style="text-align: left;">
                         {% if line.invoice.invoice_type == 'RETURN_SALE' %}-{% endif %}{{ line.subtotal|floatformat:"-2" }}
                     </td>
