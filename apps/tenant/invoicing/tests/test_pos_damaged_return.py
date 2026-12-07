@@ -123,6 +123,9 @@ class SerialDamagedReturnTests(TestCase):
                                        serial_item=self.serial)
             inv.recalculate_totals()
             Invoice.objects.filter(pk=inv.pk).update(paid_cash=inv.total_amount)
+            if kind == 'PURCHASE':                         # a cash purchase never takes the treasury below zero
+                from apps.tenant.core.tests.factories import _fund_for
+                _fund_for(self.w.treasury, inv.total_amount)
             confirm_invoice(inv.id)
         self.sale = inv
         self.line = inv.lines.get()

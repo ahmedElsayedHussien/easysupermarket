@@ -52,6 +52,8 @@ class InvoiceServiceGuardTests(TestCase):
                                    serial_item=serial)
         pur.recalculate_totals()
         Invoice.objects.filter(pk=pur.pk).update(paid_cash=pur.total_amount)
+        from apps.tenant.core.tests.factories import _fund_for
+        _fund_for(self.w.treasury, pur.total_amount)        # a cash purchase never takes the treasury below zero
         from apps.tenant.services.invoice_service import confirm_invoice
         confirm_invoice(pur.id)
         sale = make_invoice(self.w, lines=[], confirm=False)

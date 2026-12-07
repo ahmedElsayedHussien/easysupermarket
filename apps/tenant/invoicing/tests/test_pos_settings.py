@@ -232,6 +232,8 @@ class PurchaseExpiryTests(TestCase):
         cls.w = build_world()
 
     def _post(self, expiry):
+        from apps.tenant.core.tests.factories import _fund_for
+        _fund_for(self.w.treasury, D('100'))               # the cash purchase is paid from what the treasury holds
         login(self.client, self.w.admin)
         return self.client.post(reverse('invoicing:purchase_invoice'), {
             'invoice_type': 'PURCHASE', 'supplier_id': self.w.supplier.id, 'warehouse_id': self.w.warehouse.id,
@@ -248,7 +250,7 @@ class PurchaseExpiryTests(TestCase):
     def test_expiry_saved_on_batch_when_tracking_enabled(self):
         system_settings(enable_expiry_tracking=True)
         resp = self._post('2027-03-31')
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 302, [str(m) for m in resp.context['messages']] if resp.context else '')
         self.assertEqual(self._batch().expiry_date, datetime.date(2027, 3, 31))
 
     def test_expiry_ignored_when_tracking_disabled(self):

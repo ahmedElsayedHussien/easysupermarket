@@ -168,10 +168,11 @@ def stock_in(product, warehouse, qty, cost):
 # ---------------------------------------------------------------------------
 
 def make_invoice(w, invoice_type='SALE', lines=(), payment_type='CASH', partner=None, treasury='default',
-                 confirm=True, **kw):
+                 confirm=True, fund_cash=True, **kw):
     """
     Create an invoice with ``lines`` = [(product, qty, unit_price[, tax_rate]), ...].
-    CASH invoices get the world's treasury unless treasury=None is passed.
+    CASH invoices get the world's treasury unless treasury=None is passed. A CASH purchase tops the treasury up
+    first with what it lacks (fund_cash=False to test the refusal).
     Returns the (refreshed) invoice; confirmed (POSTED) unless confirm=False.
     """
     from apps.tenant.invoicing.models import Invoice, InvoiceLine
@@ -203,8 +204,23 @@ def make_invoice(w, invoice_type='SALE', lines=(), payment_type='CASH', partner=
         setattr(inv, field, total)
         inv.save(update_fields=[field])
     if confirm:
+        if invoice_type == 'PURCHASE' and payment_type == 'CASH' and treasury is not None and fund_cash:
+            _fund_for(treasury, total)          # a cash purchase never takes the treasury below zero
         confirm_invoice(inv.id)
     return Invoice.objects.get(pk=inv.pk)
+
+
+def _fund_for(treasury, amount):
+    """Capital into ``treasury`` for what a cash purchase needs beyond its balance (a test's stock setup)."""
+    from apps.tenant.accounting.models import Account, JournalEntry, JournalItem
+    acc = treasury.ensure_account()
+    short = D(str(amount)) - Account.objects.get(pk=acc.pk).current_balance
+    if short <= 0:
+        return
+    e = JournalEntry.objects.create(date=datetime.date(2026, 1, 1), reference=_uid('FUND-'), description='رأس مال')
+    JournalItem.objects.create(entry=e, account=acc, debit=short, credit=0)
+    JournalItem.objects.create(entry=e, account=account('3100'), debit=0, credit=short)
+    e.post()
 
 
 # ---------------------------------------------------------------------------

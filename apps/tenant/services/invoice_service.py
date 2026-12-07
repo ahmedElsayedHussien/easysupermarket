@@ -1020,19 +1020,27 @@ def confirm_invoice(invoice_id: int):
     """Post a DRAFT invoice (see _confirm_invoice_core), then queue it for the e-invoice system."""
     from django.db import transaction
     with transaction.atomic():
-        invoice = _guarded_refund(invoice_id, lambda: _confirm_invoice_core(invoice_id))
+        invoice = _guarded_money_out(invoice_id, lambda: _confirm_invoice_core(invoice_id))
         _queue_einvoice(invoice)
     return invoice
 
 
-def _guarded_refund(invoice_id, operation):
-    """A sales return pays money out (cash / card / bank / wallet): the box it comes from never goes below zero
-    (guard_money_out — locked, so two refunds at once are counted in turn). Any other invoice: just run it."""
+# money LEAVES the box when these are posted / cancelled
+MONEY_OUT_ON_CONFIRM = ('RETURN_SALE', 'PURCHASE')       # a refund; a purchase paid
+MONEY_OUT_ON_CANCEL = ('SALE', 'RETURN_PURCHASE')        # what was received goes back out
+
+
+def _guarded_money_out(invoice_id, operation, cancelling=False):
+    """An invoice that pays money out (cash / card / bank / wallet): the box it comes from never goes below zero
+    (guard_money_out — locked, so two at once are counted in turn). Any other invoice: just run it."""
     from apps.tenant.accounting.models import guard_money_out
     from apps.tenant.invoicing.models import Invoice
-    row = (Invoice.objects.filter(pk=invoice_id, invoice_type=Invoice.RETURN_SALE)
-           .values('treasury__account_id', 'bank_account__account_id', 'insta_bank_account__account_id',
-                   'ewallet__account_id').first())
+    qs = Invoice.objects.filter(pk=invoice_id,
+                                invoice_type__in=MONEY_OUT_ON_CANCEL if cancelling else MONEY_OUT_ON_CONFIRM)
+    if cancelling:
+        qs = qs.filter(status=Invoice.POSTED)              # a draft cancelled moves nothing
+    row = qs.values('treasury__account_id', 'bank_account__account_id', 'insta_bank_account__account_id',
+                    'ewallet__account_id').first()
     if row is None:
         return operation()
     return guard_money_out(list(row.values()), operation)
@@ -1047,7 +1055,7 @@ def cancel_invoice(invoice_id: int, user=None):
         before = Invoice.objects.select_related('partner', 'sales_rep__treasury').filter(pk=invoice_id).first()
         if before is not None:
             rep_shortage.before_cancel(before)       # a shortage invoice: only while its money is in the rep's box
-        invoice = _cancel_invoice_core(invoice_id, user=user)
+        invoice = _guarded_money_out(invoice_id, lambda: _cancel_invoice_core(invoice_id, user=user), cancelling=True)
         if invoice.invoice_type == Invoice.PURCHASE and invoice.purchase_order_id:
             from apps.tenant.invoicing.purchase_orders import unreceive_invoice
             unreceive_invoice(invoice)                     # the order is owed those quantities again
