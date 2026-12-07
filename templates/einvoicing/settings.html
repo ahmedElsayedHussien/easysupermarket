@@ -1,9 +1,11 @@
 {% extends 'base.html' %}
+{% load einvoicing_tags %}
 {% load static %}
 {% block title %}إعدادات الفاتورة الإلكترونية{% endblock %}
 
 {% block content %}
 <div class="container-fluid">
+    {% simulation_banner %}
     <div class="d-flex justify-between align-center mb-4">
         <h2 class="text-neon-gold">⚙️ إعدادات الفاتورة الإلكترونية</h2>
         <a href="{% url 'core:admin_dashboard' %}" class="btn btn-ghost">العودة للوحة القيادة</a>
@@ -34,12 +36,14 @@
                     
                     <div class="form-group mb-3">
                         <label class="form-label text-light">معرف العميل (Client ID)</label>
-                        <input type="text" name="client_id" class="form-control" value="{{ form.client_id.value|default_if_none:'' }}" required>
+                        <input type="text" name="client_id" class="form-control" value="{{ form.client_id.value|default_if_none:'' }}">
+                        <small class="text-muted">مش مطلوب في وضع المحاكاة.</small>
+                        {% for err in form.client_id.errors %}<small class="text-danger d-block">{{ err }}</small>{% endfor %}
                     </div>
 
                     <div class="form-group mb-3">
                         <label class="form-label text-light">كلمة السر (Client Secret)</label>
-                        <input type="password" name="client_secret" class="form-control" value="" autocomplete="new-password" {% if has_client_secret %}placeholder="•••••••• (محفوظة — اتركه فارغاً للإبقاء عليها)"{% else %}required{% endif %}>
+                        <input type="password" name="client_secret" class="form-control" value="" autocomplete="new-password" {% if has_client_secret %}placeholder="•••••••• (محفوظة — اتركه فارغاً للإبقاء عليها)"{% endif %}>
                         {% if form.client_secret.errors %}<small class="text-danger">{{ form.client_secret.errors|join:" " }}</small>{% endif %}
                     </div>
 
@@ -80,10 +84,19 @@
                         <div class="text-muted mt-1" style="font-size: 0.85rem;">قم بتفعيل هذا الخيار لإرسال الفواتير تلقائياً للبرنامج الوسيط.</div>
                     </div>
 
-                    <div class="form-check form-switch mt-4 mb-3 custom-switch">
-                        <input type="checkbox" name="is_production" class="form-check-input" id="is_production" {% if form.is_production.value %}checked{% endif %}>
-                        <label class="form-check-label ms-2 fw-bold text-danger" for="is_production">العملية الفعلية (Production Mode)</label>
-                        <div class="text-muted mt-1" style="font-size: 0.85rem;">حذّر من تفعيله إلا في بيئة الإنتاج.</div>
+                    <div class="form-group mt-4 mb-3">
+                        <label class="form-label text-light fw-bold" for="id_mode">{{ form.mode.label }}</label>
+                        <select name="mode" id="id_mode" class="form-select">
+                            {% for v, label in modes %}<option value="{{ v }}" {% if form.mode.value == v %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                        </select>
+                        <div class="text-muted mt-1" style="font-size: 0.85rem;">فعلي = منظومة الضرائب نفسها · تجريبي = بيئة الـ preprod · محاكاة = مفيش حاجة بتتبعت: البرنامج بيراجع كل مستند زي الضرائب، ومن غير Client ID ولا Secret.</div>
+                        {% for err in form.mode.errors %}<small class="text-danger d-block">{{ err }}</small>{% endfor %}
+                        {% if form.instance.is_simulation and simulated_count %}
+                        <div class="form-check mt-2">
+                            <input type="checkbox" name="confirm_leave_simulation" class="form-check-input" id="confirm_leave_simulation">
+                            <label class="form-check-label text-warning" for="confirm_leave_simulation">أكّد: لو غيّرت لفعلي / تجريبي، الـ {{ simulated_count }} مستند اللي اتعملوا في المحاكاة هيرجعوا لطابور الاعتماد علشان يتبعتوا بجد.</label>
+                        </div>
+                        {% endif %}
                     </div>
                 </div>
             </div>

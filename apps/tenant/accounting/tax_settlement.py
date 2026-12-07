@@ -56,6 +56,7 @@ def eta_documents_by_type(period_end):
     rows = list(EInvoiceLog.objects.select_for_update(of=('self',)).filter(
         status__in=EInvoiceLog.ACCEPTED_STATES, settlement__isnull=True, invoice__status=Invoice.POSTED,
         invoice__date__lte=period_end, eta_tax_total__isnull=False,
+        simulated=False,                       # a simulated document is not at the ETA: its difference is not settled
     ).order_by('pk').values_list('pk', 'invoice__invoice_type', 'tax_breakdown'))
     out = {}
     for _pk, invoice_type, breakdown in rows:

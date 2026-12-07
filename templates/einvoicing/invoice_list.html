@@ -1,9 +1,11 @@
 {% extends 'base.html' %}
+{% load einvoicing_tags %}
 {% load static %}
 {% block title %}الفواتير بانتظار الإرسال للضرائب{% endblock %}
 
 {% block content %}
 <div class="container-fluid">
+    {% simulation_banner %}
     <div class="d-flex justify-between align-center mb-4">
         <h2 class="text-neon-blue">🧾 الفواتير بانتظار الإرسال للضرائب</h2>
         <div>
@@ -28,7 +30,7 @@
                 <tbody>
                     {% for log in logs %}
                     <tr>
-                        <td class="fw-bold">{{ log.invoice.invoice_number }}</td>
+                        <td class="fw-bold">{{ log.invoice.invoice_number }} {% simulated_badge log %}</td>
                         <td>{{ log.invoice.date|date:"Y-m-d" }}</td>
                         <td>{{ log.invoice.partner.name|default:"عميل نقدي" }}</td>
                         <td class="text-neon-gold fw-bold">{{ log.invoice.total_amount }}</td>

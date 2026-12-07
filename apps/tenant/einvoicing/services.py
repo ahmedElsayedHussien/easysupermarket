@@ -41,6 +41,18 @@ UNIT_NAME_TYPES = {
 }
 
 
+class SimulationOnly(Exception):
+    """The simulation mode never reaches the ETA: the call is refused (nothing leaves the program)."""
+
+    def __init__(self, message=None):
+        super().__init__(message or TaxIntegrationSettings.SIMULATION_ONLY)
+
+
+def _no_simulation(settings_obj):
+    if settings_obj is not None and settings_obj.is_simulation:
+        raise SimulationOnly()
+
+
 class ETAValidationError(Exception):
     """The document can't be accepted by the ETA: ``errors`` lists what to fix."""
 
@@ -395,6 +407,7 @@ def _token_key(settings_obj):
 def get_eta_access_token(settings_obj, force=False):
     """OAuth2 client credentials on the identity service (Basic auth, RFC 2617)."""
     import time
+    _no_simulation(settings_obj)
     key = _token_key(settings_obj)
     cached = _TOKEN_CACHE.get(key)
     if cached and not force and cached[1] > time.time():
@@ -448,6 +461,7 @@ def _cid(resp):
 
 def eta_request(method, settings_obj, url, **kwargs):
     """Authenticated call; on 401 (token expired / revoked) log in again and retry once."""
+    _no_simulation(settings_obj)                     # the only door to the ETA: closed in the simulation
     call = getattr(requests, method)
     kwargs.setdefault('timeout', (10, 60))
     resp = call(url, headers=_headers(settings_obj), **kwargs)
@@ -514,8 +528,14 @@ def validation_errors(validation_results):
 
 
 def refresh_status(log, settings_obj=None):
-    """Ask the ETA for the document's final status (Valid / Invalid / Cancelled ...)."""
+    """Ask the ETA for the document's final status (Valid / Invalid / Cancelled ...). A simulated document: the
+    simulation answers (the same status, a requested cancellation granted) — only while the mode is the simulation."""
     settings_obj = settings_obj or get_settings()
+    if log.simulated:
+        if not settings_obj.is_simulation:
+            raise Exception('المستند ده اتعمل في المحاكاة — مش موجود لدى الضرائب.')
+        from .simulator import refresh
+        return refresh(log)
     base = _base_url(settings_obj)
     if log.uuid:
         resp = eta_request('get', settings_obj, f'{base}/api/v1.0/documents/{log.uuid}/details')
@@ -583,6 +603,11 @@ def cancel_on_eta(log, reason, settings_obj=None):
         raise Exception('الفاتورة ليس لها UUID لدى الضرائب.')
     reason = (reason or '').strip() or CANCEL_REASONS[0]
     settings_obj = settings_obj or get_settings()
+    if log.simulated:
+        if not settings_obj.is_simulation:
+            raise Exception('المستند ده اتعمل في المحاكاة — مش موجود لدى الضرائب.')
+        from .simulator import cancel
+        return cancel(log, reason[:500])
     url = f'{_base_url(settings_obj)}/api/v1.0/documents/state/{log.uuid}/state'
     resp = eta_request('put', settings_obj, url, json={'status': 'cancelled', 'reason': reason[:500]})
     if resp.status_code != 200:

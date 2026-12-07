@@ -1,8 +1,10 @@
 {% extends 'base.html' %}
+{% load einvoicing_tags %}
 {% block title %}الفواتير الواردة من الموردين{% endblock %}
 
 {% block content %}
 <div class="container-fluid">
+    {% simulation_banner %}
     <div class="d-flex justify-between align-center mb-3">
         <h2 class="text-neon-blue">📥 الفواتير الواردة من الموردين (منظومة الضرائب)</h2>
         <a href="{% url 'einvoicing:invoice_history' %}" class="btn btn-ghost">سجل الفواتير المرسلة</a>

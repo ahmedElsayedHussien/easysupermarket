@@ -1,8 +1,10 @@
 {% extends 'base.html' %}
+{% load einvoicing_tags %}
 {% block title %}تسجيل أكواد الأصناف لدى الضرائب{% endblock %}
 
 {% block content %}
 <div class="container-fluid">
+    {% simulation_banner %}
     <div class="d-flex justify-between align-center mb-3">
         <h2 class="text-neon-blue">🏷️ تسجيل أكواد الأصناف (EGS) لدى الضرائب</h2>
         <a href="{% url 'einvoicing:tax_settings' %}" class="btn btn-ghost">إعدادات الضرائب</a>

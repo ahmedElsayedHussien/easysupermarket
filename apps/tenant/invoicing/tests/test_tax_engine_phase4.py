@@ -149,7 +149,7 @@ class EInvoiceTests(Base):
         doc = build_invoice_json(inv.id)
         taxed, free = doc['invoiceLines']
         self.assertEqual(sorted((t['taxType'], t['subType'], t['rate'], t['amount']) for t in taxed['taxableItems']),
-                         [('T1', 'V009', 14.0, 14.0), ('T4', 'W010', 1.0, 1.0)])
+                         [('T1', 'V009', 14.0, 14.0), ('T4', 'W002', 1.0, 1.0)])
         self.assertEqual([(t['taxType'], t['subType'], t['rate']) for t in free['taxableItems']], [('T1', 'V003', 0)])
         self.assertEqual([(t['taxType'], t['amount']) for t in doc['taxTotals']], [('T1', 14.0), ('T4', 1.0)])
         self.assertEqual(doc['totalAmount'], float(inv.total_amount))

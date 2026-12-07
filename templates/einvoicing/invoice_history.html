@@ -1,9 +1,11 @@
 {% extends 'base.html' %}
+{% load einvoicing_tags %}
 {% load static %}
 {% block title %}سجل الفواتير الإلكترونية{% endblock %}
 
 {% block content %}
 <div class="container-fluid">
+    {% simulation_banner %}
     <div class="d-flex justify-between align-center mb-4">
         <h2 class="text-neon-blue">📖 سجل الفواتير الإلكترونية (مصلحة الضرائب)</h2>
         <div>
@@ -45,7 +47,7 @@
                 <tbody>
                     {% for log in logs %}
                     <tr>
-                        <td class="fw-bold text-nowrap">{{ log.invoice.invoice_number }}{% if log.invoice.is_credit_note %} <small class="badge bg-info text-dark">إشعار دائن</small>{% endif %}</td>
+                        <td class="fw-bold text-nowrap">{{ log.invoice.invoice_number }}{% if log.invoice.is_credit_note %} <small class="badge bg-info text-dark">إشعار دائن</small>{% endif %} {% simulated_badge log %}</td>
                         <td class="text-nowrap" dir="ltr">{{ log.updated_at|date:"Y-m-d H:i" }}</td>
                         <td class="text-neon-gold fw-bold text-nowrap">{{ log.invoice.total_amount }}</td>
                         <td>

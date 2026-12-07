@@ -19,11 +19,13 @@ class TaxIntegrationSettingsForm(forms.ModelForm):
         widget=forms.PasswordInput(render_value=False),
         help_text="اتركه فارغاً للإبقاء على كلمة السر الحالية.",
     )
+    # leaving the simulation sends its documents back to the queue: asked once, with their count
+    confirm_leave_simulation = forms.BooleanField(required=False)
 
     class Meta:
         model = TaxIntegrationSettings
-        fields = ['enable_einvoicing', 'client_id', 'client_secret', 'taxpayer_activity_code',
-                  'is_production', 'company_id',
+        fields = ['enable_einvoicing', 'mode', 'client_id', 'client_secret', 'taxpayer_activity_code',
+                  'company_id',
                   'branch_code', 'governate', 'region_city', 'street', 'building_number',
                   'postal_code', 'floor', 'room', 'landmark',
                   'wht_subtype', 'receiver_id_threshold', 'on_behalf_of']
@@ -31,14 +33,26 @@ class TaxIntegrationSettingsForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._old_secret = self.instance.client_secret if self.instance and self.instance.pk else ''
+        self._old_mode = self.instance.mode if self.instance and self.instance.pk else None
 
-    def clean_client_secret(self):
-        value = self.cleaned_data.get('client_secret') or ''
-        if not value:
-            if not self._old_secret:
-                raise forms.ValidationError('كلمة السر مطلوبة.')
-            return self._old_secret  # keep the stored secret
-        return value
+    def clean(self):
+        data = super().clean()
+        mode = data.get('mode')
+        if not data.get('client_secret'):
+            data['client_secret'] = self._old_secret             # keep the stored secret
+        if mode and mode != TaxIntegrationSettings.SIMULATION:
+            # the ETA itself (or its preprod) needs the credentials; the simulation does not
+            if not (data.get('client_id') or '').strip():
+                self.add_error('client_id', 'معرف العميل مطلوب (إلا في وضع المحاكاة).')
+            if not data.get('client_secret'):
+                self.add_error('client_secret', 'كلمة السر مطلوبة (إلا في وضع المحاكاة).')
+        if self._old_mode == TaxIntegrationSettings.SIMULATION and mode and mode != TaxIntegrationSettings.SIMULATION:
+            from .simulator import simulated_logs
+            count = simulated_logs().count()
+            if count and not data.get('confirm_leave_simulation'):
+                self.add_error('mode', f'فيه {count} مستند اتعمل في المحاكاة: هيرجعوا كلهم لطابور الاعتماد علشان '
+                                       'يتبعتوا بجد — علّم على «أكّد» وبعدين احفظ.')
+        return data
 
 
 class TaxIntegrationSettingsUpdateView(CustomPermissionRequiredMixin, UpdateView):
@@ -68,11 +82,23 @@ class TaxIntegrationSettingsUpdateView(CustomPermissionRequiredMixin, UpdateView
         from .services import issuer_name, settings_errors
         context['issuer_name'] = issuer_name(self.object)
         context['readiness_errors'] = settings_errors(self.object)
+        from .simulator import simulated_logs
+        context['simulated_count'] = simulated_logs().count()
+        context['modes'] = TaxIntegrationSettings.MODE_CHOICES
         return context
 
     def form_valid(self, form):
+        from django.db import transaction
+        with transaction.atomic():
+            response = super().form_valid(form)
+            if form._old_mode == TaxIntegrationSettings.SIMULATION and not self.object.is_simulation:
+                from .simulator import leave_simulation
+                back, dropped = leave_simulation()
+                if back or dropped:
+                    messages.info(self.request, f'رجع {back} مستند من المحاكاة لطابور الاعتماد'
+                                  + (f'، واتشال {dropped} لفواتير ملغاة' if dropped else '') + '.')
         messages.success(self.request, 'تم حفظ إعدادات الفاتورة الإلكترونية بنجاح.')
-        return super().form_valid(form)
+        return response
 
     def form_invalid(self, form):
         messages.error(self.request, 'يرجى مراجعة الأخطاء في النموذج.')
@@ -133,10 +159,16 @@ def approve_invoice_for_eta(request, log_id):
         if log.status == 'WAITING_APPROVAL':
             from .services import ETAValidationError, build_invoice_json
             try:
-                log.record_eta_totals(build_invoice_json(log.invoice_id), save=False)
+                document = build_invoice_json(log.invoice_id)
+                log.record_eta_totals(document, save=False)
             except ETAValidationError as e:
                 messages.error(request, f'الفاتورة {log.invoice.invoice_number} لن تقبلها الضرائب بحالتها — '
                                         + ' • '.join(e.errors))
+                return redirect('einvoicing:invoice_approval_list')
+            if _simulation():
+                from .simulator import approve
+                approve(log, document)                       # no Local Signer: SIGNED with the unsigned document
+                messages.success(request, f'محاكاة: الفاتورة {log.invoice.invoice_number} جاهزة للرفع (من غير توقيع).')
                 return redirect('einvoicing:invoice_approval_list')
             log.status = 'PENDING'
             log.save()
@@ -144,6 +176,28 @@ def approve_invoice_for_eta(request, log_id):
     return redirect('einvoicing:invoice_approval_list')
 
 from .services import submit_to_eta
+
+
+def _simulation():
+    s = TaxIntegrationSettings.objects.first()
+    return bool(s and s.is_simulation)
+
+
+def _mode_mismatch(log):
+    """A real document never enters the simulation, a simulated one never reaches the ETA."""
+    if _simulation() and not log.simulated:
+        return (f'الفاتورة {log.invoice.invoice_number} مستند فعلي (مش محاكاة) — مش بيتلمس في وضع المحاكاة. '
+                'رجّع الإعداد لفعلي / تجريبي.')
+    if log.simulated and not _simulation():
+        return f'الفاتورة {log.invoice.invoice_number} اتعملت في المحاكاة — مش بتتبعت من غير وضع المحاكاة.'
+    return ''
+
+
+def _simulation_only(request, target='einvoicing:invoice_history'):
+    if _simulation():
+        messages.error(request, TaxIntegrationSettings.SIMULATION_ONLY)
+        return redirect(target)
+    return None
 
 @custom_permission_required('einvoicing.change_einvoicelog', redirect_url='core:main_screen')
 def confirm_eta_submission(request, log_id):
@@ -157,6 +211,15 @@ def confirm_eta_submission(request, log_id):
                     messages.warning(request, f'الفاتورة {log.invoice.invoice_number} اتبعتت بالفعل.')
                 else:
                     messages.error(request, 'الفاتورة ليست جاهزة للرفع (غير موقعة).')
+                return redirect('einvoicing:invoice_history')
+            mismatch = _mode_mismatch(log)
+            if mismatch:
+                messages.error(request, mismatch)
+                return redirect('einvoicing:invoice_history')
+            if log.simulated:
+                from .simulator import submit
+                submit(log)
+                messages.success(request, f'محاكاة: الفاتورة {log.invoice.invoice_number} — {log.get_status_display()}.')
                 return redirect('einvoicing:invoice_history')
             _submit_signed(request, log)
     return redirect('einvoicing:invoice_history')
@@ -250,6 +313,10 @@ def resend_invoice(request, log_id):
                 messages.error(request, f'الفاتورة {log.invoice.invoice_number} حالتها «{log.get_status_display()}» '
                                         '— الإعادة بس للي حصل فيها خطأ أو اترفضت.')
                 return redirect('einvoicing:invoice_history')
+            mismatch = _mode_mismatch(log)
+            if mismatch:
+                messages.error(request, mismatch)
+                return redirect('einvoicing:invoice_history')
             if isinstance(log.eta_response, dict) and log.eta_response.get('connection_error'):
                 from .services import found_at_eta
                 try:
@@ -267,6 +334,7 @@ def resend_invoice(request, log_id):
             log.eta_response = None
             log.uuid = None
             log.submission_id = None
+            log.simulated = False
             log.save()
         messages.success(request, 'تم إعادة الفاتورة لشاشة الاعتماد بنجاح.')
     return redirect('einvoicing:invoice_history')
@@ -292,7 +360,8 @@ def refresh_all_eta_status(request):
     if request.method == 'POST':
         from .services import refresh_status
         done = failed = 0
-        for log in EInvoiceLog.objects.filter(status__in=['SUBMITTED', 'CANCEL_REQUESTED']).order_by('id')[:100]:
+        for log in EInvoiceLog.objects.filter(status__in=['SUBMITTED', 'CANCEL_REQUESTED'],
+                                              simulated=_simulation()).order_by('id')[:100]:
             try:
                 refresh_status(log)
                 done += 1
@@ -325,6 +394,8 @@ def cancel_eta_document(request, log_id):
 @custom_permission_required('einvoicing.change_einvoicelog', redirect_url='core:main_screen')
 def sync_eta_documents(request):
     """Reconcile the log with the Tax Authority records for a period (Search Documents API)."""
+    if _simulation_only(request):
+        return redirect('einvoicing:invoice_history')
     if request.method == 'POST':
         import datetime
         from django.utils.dateparse import parse_date
@@ -363,7 +434,9 @@ def received_documents_view(request):
     from .services import REJECT_REASONS, received_documents
     date_from, date_to = _received_period(request.GET)
     docs, error = [], ''
-    if request.GET.get('load'):
+    if request.GET.get('load') and _simulation():
+        error = TaxIntegrationSettings.SIMULATION_ONLY
+    elif request.GET.get('load'):
         try:
             docs = received_documents(date_from, date_to)
         except ValueError as e:
@@ -383,7 +456,9 @@ def reject_received_document(request):
     from django.urls import reverse
     from .services import reject_document
     date_from, date_to = _received_period(request.POST)
-    if request.method == 'POST':
+    if _simulation():
+        messages.error(request, TaxIntegrationSettings.SIMULATION_ONLY)
+    elif request.method == 'POST':
         internal = request.POST.get('internal_id') or request.POST.get('uuid')
         try:
             reject_document(request.POST.get('uuid'), request.POST.get('reason'))
@@ -407,6 +482,10 @@ def egs_codes_view(request):
     from .egs import egs_code_for, request_egs_code
     settings_obj = TaxIntegrationSettings.objects.first()
 
+    if request.method == 'POST' and request.POST.get('action') in ('sync', 'request', 'request_categories') \
+            and _simulation():
+        messages.error(request, 'طلبات أكواد EGS ' + TaxIntegrationSettings.SIMULATION_ONLY)
+        return redirect(request.get_full_path())
     if request.method == 'POST':
         action = request.POST.get('action')
         if action == 'sync':

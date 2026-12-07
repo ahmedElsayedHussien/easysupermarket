@@ -6,14 +6,21 @@ from apps.tenant.core.crypto import EncryptedCharField
 from apps.tenant.invoicing.models import Invoice
 
 class TaxIntegrationSettings(models.Model):
-    client_id = models.CharField(max_length=255, verbose_name="معرف العميل (Client ID)")
+    # where the documents go: the ETA itself, its pre-production system, or nowhere (a local simulation that reviews
+    # each document as the ETA would — nothing is sent, no credentials needed)
+    PRODUCTION, PREPROD, SIMULATION = 'PRODUCTION', 'PREPROD', 'SIMULATION'
+    MODE_CHOICES = ((PRODUCTION, 'فعلي'), (PREPROD, 'تجريبي (preprod)'), (SIMULATION, 'محاكاة'))
+    SIMULATION_BANNER = 'وضع المحاكاة — مفيش حاجة بتتبعت للضرائب'
+    SIMULATION_ONLY = 'مش متاحة في المحاكاة.'
+
+    mode = models.CharField(max_length=12, choices=MODE_CHOICES, default=PREPROD, verbose_name='وضع التشغيل')
+    client_id = models.CharField(max_length=255, blank=True, default='', verbose_name="معرف العميل (Client ID)")
     # encrypted at rest (core.crypto): a database backup alone never reveals it
-    client_secret = EncryptedCharField(max_length=500, verbose_name="كلمة السر (Client Secret)")
+    client_secret = EncryptedCharField(max_length=500, blank=True, default='', verbose_name="كلمة السر (Client Secret)")
     taxpayer_activity_code = models.CharField(
         max_length=10, blank=True, default="", verbose_name="كود النشاط (Activity Code)",
         help_text="كود النشاط المسجل لك في مصلحة الضرائب (4 أرقام) — مثال: 4711 لمحلات السوبر ماركت.")
     enable_einvoicing = models.BooleanField(default=True, verbose_name="تفعيل المنظومة (إرسال الفواتير)")
-    is_production = models.BooleanField(default=False, verbose_name="العملية الفعلية (Production Mode)")
     company_id = models.CharField(max_length=50, blank=True, null=True, verbose_name="رقم التسجيل الضريبي (Issuer ID)")
     # Issuer name comes from Settings > store name (core.company); this is only a fallback.
     company_name = models.CharField(max_length=255, blank=True, null=True, verbose_name="اسم الشركة (Issuer Name)")
@@ -50,6 +57,14 @@ class TaxIntegrationSettings(models.Model):
         verbose_name = "إعدادات الفاتورة الإلكترونية"
         verbose_name_plural = "إعدادات الفاتورة الإلكترونية"
 
+    @property
+    def is_production(self):
+        return self.mode == self.PRODUCTION
+
+    @property
+    def is_simulation(self):
+        return self.mode == self.SIMULATION
+
     @staticmethod
     def generate_api_token():
         return secrets.token_urlsafe(32)
@@ -71,7 +86,7 @@ class TaxIntegrationSettings(models.Model):
         super().save(*args, **kwargs)
 
     def __str__(self):
-        return f"إعدادات الضرائب - {'البيئة الفعلية' if self.is_production else 'البيئة التجريبية'}"
+        return f"إعدادات الضرائب - {self.get_mode_display()}"
 
 
 def excluded_from_eta(invoice):
@@ -128,6 +143,9 @@ class EInvoiceLog(models.Model):
     # invoice date (a document accepted after its month was closed is settled by the next close)
     settlement = models.ForeignKey('accounting.TaxSettlement', on_delete=models.PROTECT, null=True, blank=True,
                                    related_name='einvoice_logs', verbose_name='التسوية الضريبية اللي سوّت فرقه')
+    # made in the simulation mode: never at the ETA (its rounding difference is never settled by a VAT close; back to
+    # the queue when the mode leaves the simulation)
+    simulated = models.BooleanField(default=False, db_index=True, verbose_name='محاكاة')
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="تاريخ الإنشاء")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="تاريخ التحديث")
     
