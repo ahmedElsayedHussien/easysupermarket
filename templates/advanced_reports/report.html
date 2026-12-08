@@ -207,13 +207,28 @@ document.addEventListener('DOMContentLoaded', function () {
 </div>
 {% endif %}
 
-<form method="post" action="{% url 'advanced_reports:save' %}" class="card builder-card" style="margin-top: 1rem; display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap;">
+{% if saved_report and saved_report.owner_id == request.user.pk %}
+<form method="post" action="{% url 'advanced_reports:saved_update' saved_report.pk %}" class="card builder-card" id="saved-owner" style="margin-top: 1rem; display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap;">
+    {% csrf_token %}
+    <input type="hidden" name="query" value="{{ query }}">
+    <div class="form-group" style="min-width: 240px;"><label class="form-label">التقرير المحفوظ</label><input type="text" name="name" class="form-control" maxlength="150" value="{{ saved_report.name }}" required></div>
+    {% if can_share %}<label style="display: inline-flex; gap: 0.3rem; align-items: center;"><input type="checkbox" name="shared" value="1" {% if saved_report.shared %}checked{% endif %}> للشركة كلها</label>{% endif %}
+    <button type="submit" name="action" value="update" class="btn btn-success">💾 حفظ التعديلات</button>
+    <button type="submit" name="action" value="rename" class="btn btn-secondary">✏️ غيّر الاسم بس</button>
+</form>
+{% endif %}
+<form method="post" action="{% url 'advanced_reports:save' %}" class="card builder-card" id="save-new" style="margin-top: 1rem; display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap;">
     {% csrf_token %}
     <input type="hidden" name="dataset" value="{{ ds.key }}">
     <input type="hidden" name="query" value="{{ query }}">
-    <div class="form-group" style="min-width: 240px;"><label class="form-label">احفظ كتقرير مفضل</label><input type="text" name="name" class="form-control" maxlength="150" placeholder="اسم التقرير" required></div>
+    {% if saved_report and saved_report.owner_id != request.user.pk %}
+    <div class="form-group" style="min-width: 240px;"><label class="form-label">تقرير متشارك من {{ saved_report.owner.username }}</label><input type="text" name="name" class="form-control" maxlength="150" value="نسخة من {{ saved_report.name }}" required></div>
+    <button type="submit" class="btn btn-success">📄 احفظ نسخة ليّا</button>
+    {% else %}
+    <div class="form-group" style="min-width: 240px;"><label class="form-label">{% if saved_report %}احفظ كتقرير جديد{% else %}احفظ كتقرير مفضل{% endif %}</label><input type="text" name="name" class="form-control" maxlength="150" placeholder="اسم التقرير" required></div>
     {% if can_share %}<label style="display: inline-flex; gap: 0.3rem; align-items: center;"><input type="checkbox" name="shared" value="1"> للشركة كلها</label>{% endif %}
-    <button type="submit" class="btn btn-success">💾 احفظ</button>
+    <button type="submit" class="btn btn-success">💾 {% if saved_report %}احفظ كتقرير جديد{% else %}احفظ{% endif %}</button>
+    {% endif %}
 </form>
 
 <script>

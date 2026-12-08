@@ -281,6 +281,32 @@ def save(request):
 
 
 @reports_user
+@require_POST
+def saved_update(request, pk):
+    """The owner's «حفظ التعديلات» (the current choices written on the same report, its name too) or a rename."""
+    report = get_object_or_404(SavedReport, pk=pk, owner=request.user)
+    ds = DATASETS.get(report.dataset)
+    if ds is None or not ds.allowed(request.user):
+        raise Http404
+    name = request.POST.get('name', '').strip()[:150] or report.name
+    fields = ['name', 'updated_at']
+    report.name = name
+    if request.POST.get('action') != 'rename':
+        params = MultiValueDict(parse_qs(request.POST.get('query', ''), keep_blank_values=True))
+        sel, _ = Selection.from_params(ds, params, request.user)
+        report.selection = sel.to_dict()
+        fields.append('selection')
+        if request.user.has_perm(SHARE_PERMISSION):
+            report.shared = request.POST.get('shared') == '1'
+            fields.append('shared')
+        messages.success(request, f'اتحفظت التعديلات على «{report.name}».')
+    else:
+        messages.success(request, f'اتغيّر الاسم لـ «{report.name}».')
+    report.save(update_fields=fields)
+    return redirect('advanced_reports:saved', pk=report.pk)
+
+
+@reports_user
 def saved(request, pk):
     report = get_object_or_404(SavedReport.visible_to(request.user), pk=pk)
     ds = DATASETS.get(report.dataset)

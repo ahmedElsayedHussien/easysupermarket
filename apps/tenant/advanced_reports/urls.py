@@ -11,5 +11,6 @@ urlpatterns = [
     path('s/<slug:dataset>/options/<slug:dim>/', views.options, name='options'),
     path('saved/new/', views.save, name='save'),
     path('saved/<int:pk>/', views.saved, name='saved'),
+    path('saved/<int:pk>/update/', views.saved_update, name='saved_update'),
     path('saved/<int:pk>/delete/', views.saved_delete, name='saved_delete'),
 ]

@@ -58,7 +58,7 @@ class SalesLines(Dataset):
         from apps.tenant.invoicing.models import Invoice
         return {
             **dims.dates('invoice__date'),
-            **dims.time_of_day('invoice__created_at'),                       # Cairo time
+            **dims.hour('invoice__created_at'),                              # Cairo time
             'product': dims.product(),
             'category': dims.category(),
             'parent_category': dims.parent_category(),
@@ -96,7 +96,11 @@ class SalesLines(Dataset):
         'bonus_cost': Measure('تكلفة البونص', lambda: signed_sum(F('cogs_amount'), Q(is_bonus=True)),
                               permission=COST_PERMISSION),
         'tax': Measure('الضريبة', lambda: signed_sum(F('tax_amount'))),
-        'invoices': Measure('عدد الفواتير', lambda: Count('invoice_id', distinct=True), 'count'),
+        'invoices': Measure('عدد فواتير البيع', lambda: Count('invoice_id', distinct=True,
+                                                              filter=Q(invoice__invoice_type=SALE)), 'count'),
+        'return_invoices': Measure('عدد فواتير المرتجع', lambda: Count('invoice_id', distinct=True,
+                                                                       filter=Q(invoice__invoice_type=RETURN)),
+                                   'count'),
         'lines': Measure('عدد السطور', lambda: Count('id', filter=NOT_BONUS), 'count'),
         'returns_value': Measure('قيمة المرتجعات', lambda: Coalesce(
             Sum('subtotal', filter=Q(invoice__invoice_type=RETURN)), Value(ZERO), output_field=DEC)),

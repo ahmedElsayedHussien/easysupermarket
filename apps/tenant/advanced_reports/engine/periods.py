@@ -22,6 +22,22 @@ def _month_start(d):
     return d.replace(day=1)
 
 
+def week_start(d):
+    """The Saturday on or before ``d`` — the Egyptian week. The week dimension computes the same in SQL
+    (dimensions.SaturdayWeek)."""
+    return d - datetime.timedelta(days=(d.isoweekday() + 1) % 7)
+
+
+def _shift_months(d, months, clip_to_end=False):
+    """``d`` moved by ``months`` (negative: back); a day the other month lacks is cut to its last day
+    (31 March − 1 month = 28/29 February). ``clip_to_end``: always that month's last day."""
+    index = d.year * 12 + d.month - 1 + months
+    year, month = divmod(index, 12)
+    month += 1
+    last = (datetime.date(year + month // 12, month % 12 + 1, 1) - datetime.timedelta(days=1)).day
+    return datetime.date(year, month, last if clip_to_end else min(d.day, last))
+
+
 def resolve(key, date_from=None, date_to=None, today=None):
     """(from, to) of a period key; 'custom' reads the two dates (a missing one: the start of the month / today)."""
     today = today or timezone.localdate()
@@ -31,8 +47,7 @@ def resolve(key, date_from=None, date_to=None, today=None):
         y = today - datetime.timedelta(days=1)
         return y, y
     if key == 'this_week':                       # the Egyptian week starts on Saturday
-        start = today - datetime.timedelta(days=(today.weekday() - 5) % 7)
-        return start, today
+        return week_start(today), today
     if key == 'last_month':
         end = _month_start(today) - datetime.timedelta(days=1)
         return _month_start(end), end
@@ -54,16 +69,21 @@ def _shift_year(d, years):
 
 
 def compare_period(date_from, date_to, mode):
-    """The period a comparison runs on: 'previous' — the same length right before; a whole month compares with the
-    whole previous month — 'last_year' — the same dates a year earlier; None for 'none'."""
+    """The period a comparison runs on:
+    'previous' — a period starting on the 1st of a month compares month for month: whole months with the whole
+    months before; the month (or quarter, or year) to date with the same days of the months before (1–7 December
+    with 1–7 November; a day the other month lacks is cut to its end). Any other period: the same length right
+    before.
+    'last_year' — the same dates a year earlier. None for 'none'."""
     if mode == 'previous':
-        if date_from.day == 1 and (date_to + datetime.timedelta(days=1)).day == 1:      # whole months
+        if date_from.day == 1:
             months = (date_to.year - date_from.year) * 12 + date_to.month - date_from.month + 1
-            end = date_from - datetime.timedelta(days=1)
-            start = end.replace(day=1)
-            for _ in range(months - 1):
-                start = (start - datetime.timedelta(days=1)).replace(day=1)
-            return start, end
+            whole = (date_to + datetime.timedelta(days=1)).day == 1
+            if not whole and date_from.month == 1 and months > 3:
+                months = 12                                       # the year to date: last year's same days
+            elif not whole and date_from.month in (1, 4, 7, 10) and months > 1:
+                months = 3                                        # the quarter to date: the last quarter's
+            return _shift_months(date_from, -months), _shift_months(date_to, -months, clip_to_end=whole)
         length = (date_to - date_from).days + 1
         end = date_from - datetime.timedelta(days=1)
         return end - datetime.timedelta(days=length - 1), end

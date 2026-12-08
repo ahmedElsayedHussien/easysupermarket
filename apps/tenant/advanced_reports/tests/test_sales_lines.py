@@ -22,8 +22,8 @@ from apps.tenant.core.tests.factories import (assertInventoryMatchesLedger, buil
                                               make_invoice, make_product, make_user, make_warehouse)
 
 TODAY = datetime.date.today()
-EVERYTHING = ['qty', 'gross_sales', 'discount', 'net_sales', 'cost', 'bonus_cost', 'tax', 'invoices', 'lines',
-              'returns_value']
+EVERYTHING = ['qty', 'gross_sales', 'discount', 'net_sales', 'cost', 'bonus_cost', 'tax', 'invoices',
+              'return_invoices', 'lines', 'returns_value']
 
 
 def balance(code):
@@ -101,7 +101,7 @@ class LedgerReconciliationTests(AdvancedBase):
         self.assertEqual((t['gross_sales'], t['discount']), (D('1153'), D('12')))    # the bonus is no discount
         self.assertEqual(t['qty'], D('25'))                              # 10 + 12 + 5 − 2, the bonus given not sold
         self.assertEqual(t['returns_value'], D('22'))
-        self.assertEqual((t['invoices'], t['lines']), (3, 4))
+        self.assertEqual((t['invoices'], t['return_invoices'], t['lines']), (2, 1, 4))
         self.assertEqual(t['net_sales'], -(balance('4100') + balance('4120')))
         self.assertEqual(t['cost'], balance('5100'))
         self.assertEqual(t['bonus_cost'], balance('5260'))
@@ -151,7 +151,7 @@ class ParityAndTotalsTests(AdvancedBase):
         expected = sum(D(10 + i) for i in range(10)) + sum(2 * D(10 + i) for i in range(110)) - D('10')
         self.assertEqual(result.totals['net_sales'], expected)
         self.assertContains(r, f'{expected:,.2f}')
-        self.assertEqual(result.totals['invoices'], 3)
+        self.assertEqual(result.totals['invoices'], 2)                     # sales only, the return is not one
 
     def test_the_screen_limit_cuts_the_rows_not_the_totals(self):
         request = RequestFactory().get('/')
@@ -209,7 +209,7 @@ class CompareDrillPivotTests(AdvancedBase):
         cls.cola = make_product(cls.drinks, 'كولا', sale_price=D('10'))
         make_invoice(cls.w, 'PURCHASE', lines=[(cls.cola, 50, 4), (cls.w.product, 50, 4)], payment_type='CREDIT',
                      date=TODAY.replace(day=1) - datetime.timedelta(days=40))
-        cls.last_month_day = TODAY.replace(day=1) - datetime.timedelta(days=1)
+        cls.last_month_day = (TODAY.replace(day=1) - datetime.timedelta(days=1)).replace(day=1)
         make_invoice(cls.w, lines=[(cls.cola, 3, 10)], payment_type='CREDIT', date=cls.last_month_day)
         cls.a = make_invoice(cls.w, lines=[(cls.cola, 5, 10), (cls.w.product, 2, 10)], payment_type='CREDIT')
         cls.b = make_invoice(cls.w, lines=[(cls.cola, 1, 10)], payment_type='CASH')
@@ -224,7 +224,7 @@ class CompareDrillPivotTests(AdvancedBase):
         self.assertEqual((cell['prev'], cell['diff'], round(cell['pct'], 2)), (D('30'), D('50'), D('166.67')))
         row = next(x for x in result.rows if x['keys'][0][1] == self.drinks.pk)
         self.assertEqual((row['values']['net_sales'], row['compare']['net_sales']['prev']), (D('60'), D('30')))
-        self.assertEqual(result.compare_to, self.last_month_day)
+        self.assertEqual(result.compare_from, self.last_month_day)        # the same days of last month
 
     def test_drill_category_then_product_then_invoices(self):
         r = self.client.get(preset('sales_by_category'))
@@ -321,6 +321,43 @@ class SelectionInTheUrlTests(AdvancedBase):
         self.assertEqual((sel.d1, sel.d2, sel.measures, sel.filters, sel.view, sel.period),
                          ('product', '', ['net_sales'], {}, 'table', 'this_month'))
         self.assertEqual(len(messages_of(r)), 7)
+
+    def test_the_owner_saves_changes_on_the_same_report_and_renames_it(self):
+        sel = Selection('sales_lines', d1='product', measures=['net_sales'])
+        self.client.post(reverse('advanced_reports:save'), {'dataset': 'sales_lines', 'name': 'الأصناف',
+                                                            'query': sel.query()}, follow=True)
+        report = SavedReport.objects.get(name='الأصناف')
+        r = self.client.get(reverse('advanced_reports:saved', args=[report.pk]), follow=True)
+        self.assertContains(r, 'حفظ التعديلات')
+        self.assertContains(r, 'احفظ كتقرير جديد')
+        changed = sel.replace(d1='payment_type', measures=['net_sales', 'invoices'])
+        self.client.post(reverse('advanced_reports:saved_update', args=[report.pk]),
+                         {'name': 'الأصناف', 'query': changed.query(), 'action': 'update'}, follow=True)
+        report.refresh_from_db()
+        self.assertEqual((SavedReport.objects.count(), Selection.from_json(report.selection)), (1, changed))
+        self.client.post(reverse('advanced_reports:saved_update', args=[report.pk]),
+                         {'name': 'طرق الدفع', 'query': sel.query(), 'action': 'rename'}, follow=True)
+        report.refresh_from_db()
+        self.assertEqual((report.name, Selection.from_json(report.selection)), ('طرق الدفع', changed))
+
+    def test_a_shared_report_of_someone_else_is_only_copied(self):
+        sel = Selection('sales_lines', d1='product', measures=['net_sales'])
+        shared = SavedReport.objects.create(name='تقرير المدير', dataset='sales_lines', selection=sel.to_dict(),
+                                            owner=self.w.admin, shared=True)
+        other = make_user('reader', role='CASHIER', branch=self.w.branch, perms=('core.view_sales_reports',))
+        login(self.client, other)
+        r = self.client.get(reverse('advanced_reports:saved', args=[shared.pk]), follow=True)
+        self.assertContains(r, 'احفظ نسخة ليّا')
+        self.assertNotContains(r, 'حفظ التعديلات')
+        r = self.client.post(reverse('advanced_reports:saved_update', args=[shared.pk]),
+                             {'name': 'اتغيّر', 'query': 'd1=branch&m=net_sales'})
+        self.assertEqual(r.status_code, 404)
+        shared.refresh_from_db()
+        self.assertEqual((shared.name, Selection.from_json(shared.selection)), ('تقرير المدير', sel))
+        self.client.post(reverse('advanced_reports:save'), {'dataset': 'sales_lines', 'name': 'نسخة من تقرير المدير',
+                                                            'query': sel.query()}, follow=True)
+        copy = SavedReport.objects.get(owner=other)
+        self.assertEqual((copy.shared, Selection.from_json(copy.selection)), (False, sel))
 
     def test_save_and_open_again_gives_the_same_result(self):
         sel = Selection('sales_lines', d1='payment_type', measures=['net_sales', 'invoices', 'avg_invoice'],
@@ -452,7 +489,84 @@ class DefinitionTests(TestCase):
         from apps.tenant.advanced_reports.engine.periods import compare_period
         self.assertEqual(compare_period(datetime.date(2026, 3, 1), datetime.date(2026, 3, 31), 'previous'),
                          (datetime.date(2026, 2, 1), datetime.date(2026, 2, 28)))
-        self.assertEqual(compare_period(datetime.date(2026, 3, 1), datetime.date(2026, 3, 10), 'previous'),
-                         (datetime.date(2026, 2, 19), datetime.date(2026, 2, 28)))
+        self.assertEqual(compare_period(datetime.date(2026, 12, 1), datetime.date(2026, 12, 7), 'previous'),
+                         (datetime.date(2026, 11, 1), datetime.date(2026, 11, 7)))       # the month to date
+        self.assertEqual(compare_period(datetime.date(2026, 3, 1), datetime.date(2026, 3, 31), 'previous'),
+                         (datetime.date(2026, 2, 1), datetime.date(2026, 2, 28)))
+        self.assertEqual(compare_period(datetime.date(2026, 5, 1), datetime.date(2026, 5, 31), 'previous'),
+                         (datetime.date(2026, 4, 1), datetime.date(2026, 4, 30)))
+        self.assertEqual(compare_period(datetime.date(2028, 3, 1), datetime.date(2028, 3, 31), 'previous'),
+                         (datetime.date(2028, 2, 1), datetime.date(2028, 2, 29)))
+        self.assertEqual(compare_period(datetime.date(2026, 10, 1), datetime.date(2026, 11, 20), 'previous'),
+                         (datetime.date(2026, 7, 1), datetime.date(2026, 8, 20)))        # the quarter to date
+        self.assertEqual(compare_period(datetime.date(2026, 1, 1), datetime.date(2026, 5, 10), 'previous'),
+                         (datetime.date(2025, 1, 1), datetime.date(2025, 5, 10)))        # the year to date
+        self.assertEqual(compare_period(datetime.date(2026, 10, 1), datetime.date(2026, 11, 30), 'previous'),
+                         (datetime.date(2026, 8, 1), datetime.date(2026, 9, 30)))        # two whole months
+        self.assertEqual(compare_period(datetime.date(2026, 3, 5), datetime.date(2026, 3, 31), 'previous'),
+                         (datetime.date(2026, 2, 6), datetime.date(2026, 3, 4)))         # any other: the same length
+        self.assertEqual(compare_period(datetime.date(2026, 5, 31), datetime.date(2026, 5, 31), 'previous'),
+                         (datetime.date(2026, 5, 30), datetime.date(2026, 5, 30)))
         self.assertEqual(compare_period(datetime.date(2028, 2, 29), datetime.date(2028, 2, 29), 'last_year'),
                          (datetime.date(2027, 2, 28), datetime.date(2027, 2, 28)))
+
+
+class CountsAndCalendarTests(AdvancedBase):
+    """عدد الفواتير بيع بس، يوم الأسبوع من تاريخ الفاتورة، الأسبوع من السبت، والفئة الرئيسية = جذر الشجرة."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        make_invoice(cls.w, 'PURCHASE', lines=[(cls.w.product, 100, 4)], payment_type='CREDIT',
+                     date=TODAY - datetime.timedelta(days=60))
+
+    def test_invoices_are_sales_only_and_the_average_is_per_sale(self):
+        for _ in range(3):
+            make_invoice(self.w, lines=[(self.w.product, 10, 10)], payment_type='CREDIT')
+        make_invoice(self.w, 'RETURN_SALE', lines=[(self.w.product, 5, 10)], payment_type='CREDIT')
+        t = self.engine(measures=['net_sales', 'invoices', 'return_invoices', 'avg_invoice']).totals
+        self.assertEqual((t['net_sales'], t['invoices'], t['return_invoices']), (D('250'), 3, 1))
+        self.assertEqual(round(t['avg_invoice'], 2), D('83.33'))
+        assertInventoryMatchesLedger(self)
+
+    def test_the_weekday_is_the_invoice_date_not_when_it_was_keyed_in(self):
+        import zoneinfo
+        from apps.tenant.invoicing.models import Invoice
+        thursday = TODAY - datetime.timedelta(days=(TODAY.isoweekday() - 4) % 7)
+        saturday = thursday + datetime.timedelta(days=2)
+        inv = make_invoice(self.w, lines=[(self.w.product, 1, 10)], payment_type='CREDIT', date=thursday)
+        keyed = datetime.datetime.combine(saturday, datetime.time(14, 30), zoneinfo.ZoneInfo('Africa/Cairo'))
+        Invoice.objects.filter(pk=inv.pk).update(created_at=keyed)
+        period = {'period': 'custom', 'date_from': thursday.isoformat(), 'date_to': thursday.isoformat()}
+        self.assertEqual([r['keys'][0][2] for r in self.engine('weekday', ['net_sales'], **period).rows], ['الخميس'])
+        self.assertEqual([r['keys'][0][2] for r in self.engine('day', ['net_sales'], **period).rows],
+                         [f'الخميس {thursday.isoformat()}'])
+        self.assertEqual([r['keys'][0][1] for r in self.engine('hour', ['net_sales'], **period).rows], [14])
+
+    def test_the_week_starts_on_saturday(self):
+        from apps.tenant.advanced_reports.engine.periods import week_start
+        saturday = week_start(TODAY)
+        friday = saturday - datetime.timedelta(days=1)
+        make_invoice(self.w, lines=[(self.w.product, 1, 10)], payment_type='CREDIT', date=friday)
+        make_invoice(self.w, lines=[(self.w.product, 2, 10)], payment_type='CREDIT', date=saturday)
+        if TODAY != saturday:
+            make_invoice(self.w, lines=[(self.w.product, 4, 10)], payment_type='CREDIT')
+        rows = self.engine('week', ['net_sales'], period='custom', date_from=friday.isoformat(),
+                           date_to=TODAY.isoformat()).rows
+        self.assertEqual([r['keys'][0][1] for r in rows], [saturday - datetime.timedelta(days=7), saturday])
+        self.assertEqual(rows[0]['keys'][0][2], f'أسبوع يبدأ \u200e{friday - datetime.timedelta(days=6)}\u200e')
+        this_week = self.engine('branch', ['net_sales'], period='this_week')
+        self.assertEqual(this_week.date_from, saturday)
+        self.assertEqual(this_week.totals['net_sales'], rows[1]['values']['net_sales'])
+
+    def test_the_top_category_is_the_root_of_the_tree(self):
+        from apps.tenant.inventory.models import Category
+        drinks = Category.objects.create(name='مشروبات')
+        soda = Category.objects.create(name='مياه غازية', parent=drinks)
+        cans = Category.objects.create(name='كانز', parent=soda)
+        can = make_product(cans, 'كانز كولا', sale_price=D('10'))
+        make_invoice(self.w, 'PURCHASE', lines=[(can, 10, 4)], payment_type='CREDIT')
+        make_invoice(self.w, lines=[(can, 3, 10)], payment_type='CREDIT')
+        rows = self.engine('parent_category', ['net_sales'], filters={'parent_category': [str(drinks.pk)]}).rows
+        self.assertEqual([(r['keys'][0][1], r['keys'][0][2], r['values']['net_sales']) for r in rows],
+                         [(drinks.pk, 'مشروبات', D('30'))])
