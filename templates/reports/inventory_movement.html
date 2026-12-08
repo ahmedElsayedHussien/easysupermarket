@@ -63,7 +63,7 @@
 <div class="card" style="margin-bottom: 1.5rem; background: var(--bg-tertiary); border-left: 4px solid var(--neon-blue);">
     <div style="display: flex; justify-content: space-between; align-items: center;">
         <h3 style="margin: 0; color: var(--text-primary);">الرصيد الافتتاحي للصنف قبل تاريخ <span style="color: var(--neon-cyan);">{{ date_from|default:"بداية النظام" }}</span></h3>
-        <h2 style="margin: 0; color: var(--neon-blue);">{{ opening_balance|floatformat:"-2" }} وحدة</h2>
+        <h2 style="margin: 0; color: var(--neon-blue);">{{ opening_balance|floatformat:"-2" }} وحدة{% if perms.core.view_cost_figures %} — بقيمة {{ opening_value|floatformat:"2g" }}{% endif %}</h2>
     </div>
 </div>
 {% else %}
@@ -85,7 +85,8 @@
                     <th style="text-align: center;">الكمية</th>
                     <th style="text-align: center; color: #10b981;">سعر الشراء</th>
                     <th style="text-align: center; color: var(--neon-gold);">سعر البيع</th>
-                    {% if show_balances %}<th style="text-align: center; color: var(--neon-cyan);">الرصيد التراكمي</th>{% endif %}
+                    {% if perms.core.view_cost_figures %}<th style="text-align: center;">القيمة</th>{% endif %}
+                    {% if show_balances %}<th style="text-align: center; color: var(--neon-cyan);">الرصيد التراكمي</th>{% if perms.core.view_cost_figures %}<th style="text-align: center; color: var(--neon-cyan);">رصيد القيمة</th>{% endif %}{% endif %}
                     <th>المرجع / الفاتورة</th>
                 </tr>
             </thead>
@@ -96,29 +97,31 @@
                     <td style="color: var(--text-muted); font-size: 0.8rem;">#{{ m.id }}</td>
                     <td>{{ m.warehouse.name }}</td>
                     <td>
-                        {% if 'IN' in m.movement_type or m.movement_type == 'OPENING_BALANCE' %}
+                        {% if m.is_in %}
                             <span class="badge badge-success">{{ m.get_movement_type_display }}</span>
                         {% else %}
                             <span class="badge badge-danger">{{ m.get_movement_type_display }}</span>
                         {% endif %}
                     </td>
                     <td style="text-align: center;">
-                        <span class="badge {% if 'IN' in m.movement_type or m.movement_type == 'OPENING_BALANCE' %}badge-success{% else %}badge-danger{% endif %}" style="font-size: 0.95rem;">
-                            {% if 'IN' in m.movement_type or m.movement_type == 'OPENING_BALANCE' %}+{% else %}-{% endif %} {{ m.quantity|floatformat:"-2" }}
+                        <span class="badge {% if m.is_in %}badge-success{% else %}badge-danger{% endif %}" style="font-size: 0.95rem;">
+                            {% if m.is_in %}+{% else %}-{% endif %} {{ m.quantity|floatformat:"-2" }}
                         </span>
                     </td>
                     <td style="text-align: center; font-weight: 600; color: #10b981;">{% if m.purchase_price is None %}-{% else %}{{ m.purchase_price|floatformat:"2" }}{% endif %}</td>
                     <td style="text-align: center; font-weight: 600; color: var(--neon-gold);">{% if m.selling_price is None %}-{% else %}{{ m.selling_price|floatformat:"2" }}{% endif %}</td>
+                    {% if perms.core.view_cost_figures %}<td style="text-align: center;">{% if m.is_in %}+{% else %}-{% endif %} {{ m.value|floatformat:"2g" }}</td>{% endif %}
                     {% if show_balances %}
                     <td style="text-align: center; font-weight: bold; color: var(--text-primary);">
                         {{ m.running_balance|floatformat:"-2" }}
                     </td>
+                    {% if perms.core.view_cost_figures %}<td style="text-align: center; font-weight: bold;">{{ m.running_value|floatformat:"2g" }}</td>{% endif %}
                     {% endif %}
                     <td style="font-family: monospace;">{{ m.reference|default:"-" }}</td>
                 </tr>
                 {% empty %}
                 <tr>
-                    <td colspan="{% if show_balances %}9{% else %}8{% endif %}" style="text-align: center; padding: 2rem;">لا توجد حركات مخزنية</td>
+                    <td colspan="11" style="text-align: center; padding: 2rem;">لا توجد حركات مخزنية</td>
                 </tr>
                 {% endfor %}
             </tbody>
@@ -146,7 +149,7 @@
 <div class="card" style="margin-top: 1.5rem; background: var(--bg-tertiary); border-right: 4px solid var(--neon-gold);">
     <div style="display: flex; justify-content: space-between; align-items: center;">
         <h3 style="margin: 0; color: var(--text-primary);">الرصيد المتبقي (النهائي) للصنف</h3>
-        <h2 style="margin: 0; color: var(--neon-gold);">{{ closing_balance|floatformat:"-2" }} وحدة</h2>
+        <h2 style="margin: 0; color: var(--neon-gold);">{{ closing_balance|floatformat:"-2" }} وحدة{% if perms.core.view_cost_figures %} — بقيمة {{ closing_value|floatformat:"2g" }}{% endif %}</h2>
     </div>
 </div>
 {% endif %}

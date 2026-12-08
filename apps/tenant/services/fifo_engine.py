@@ -108,10 +108,19 @@ def _offset_deficits(product, warehouse, batch, user=None):
         else:
             # actual cost < estimated: COGS was overstated, 1140 understated
             lines = [(inv_acc, abs_diff, Decimal('0'), stock_desc), (cogs_acc, Decimal('0'), abs_diff, cost_desc)]
-        post_entry(date=timezone.localdate(),
-                   reference=f'ADJ-DEF-{batch.id}-{int(timezone.now().timestamp())}',
+        from apps.tenant.inventory.models import StockMovement
+        from apps.tenant.inventory.movement_date import current_document_date
+        from apps.tenant.inventory.stock_value import COST_ADJ_IN, COST_ADJ_OUT
+        reference = f'ADJ-DEF-{batch.id}-{int(timezone.now().timestamp())}'
+        post_entry(date=current_document_date(),            # the document's date, like its movements
+                   reference=reference,
                    description=f'تسوية فروق تكلفة عجز المخزون (سالب) لصنف {product.name} مع دفعة #{batch.id}',
                    lines=lines, user=user, source=product)
+        # the same difference on the stock's own ledger: a cost adjustment of this product in this warehouse
+        StockMovement.objects.create(
+            product=product, warehouse=warehouse, batch=batch, quantity=Decimal('0'), unit_cost=Decimal('0'),
+            movement_type=COST_ADJ_OUT if total_cost_diff > 0 else COST_ADJ_IN, value=abs_diff, reference=reference,
+            notes=f'{stock_desc} — العجز اتغطّى بتكلفة غير المقدّرة')
 
     return batch
 

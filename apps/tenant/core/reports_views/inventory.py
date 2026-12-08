@@ -361,11 +361,12 @@ class ItemMovementReportView(CsvExportMixin, CustomPermissionRequiredMixin, List
     paginate_by = 50
     csv_filename = "item_movement_report.csv"
 
-    IN_TYPES = ('IN', 'TRANSFER_IN', 'ADJUSTMENT_IN', 'OPENING_BALANCE', 'OPENING_ADJ_IN', 'RETURN_IN', 'CANCEL_IN')
-    OUT_TYPES = ('OUT', 'TRANSFER_OUT', 'ADJUSTMENT_OUT', 'OPENING_ADJ_OUT', 'RETURN_OUT', 'CANCEL_OUT')
+    # the directions (inventory.stock_value); a cost adjustment: quantity 0, value only
+    from apps.tenant.inventory.stock_value import VALUE_IN_TYPES as IN_TYPES, VALUE_OUT_TYPES as OUT_TYPES
 
     def get_csv_headers(self):
-        return ['التاريخ', 'اسم الصنف', 'المستودع', 'نوع الحركة', 'الكمية', 'سعر الشراء', 'سعر البيع', 'الرصيد بعد الحركة', 'المرجع', 'ملاحظات']
+        return ['التاريخ', 'اسم الصنف', 'المستودع', 'نوع الحركة', 'الكمية', 'سعر الشراء', 'سعر البيع', 'القيمة',
+                'الرصيد بعد الحركة', 'رصيد القيمة', 'المرجع', 'ملاحظات']
 
     def get_csv_row(self, obj):
         def price(value):
@@ -378,7 +379,9 @@ class ItemMovementReportView(CsvExportMixin, CustomPermissionRequiredMixin, List
             obj.quantity,
             price(getattr(obj, 'purchase_price', None)),
             price(getattr(obj, 'selling_price', None)),
+            obj.value if obj.movement_type in self.IN_TYPES else -obj.value,
             getattr(obj, 'running_balance', '-'),
+            getattr(obj, 'running_value', '-'),
             obj.reference or '-',
             obj.notes or '-'
         ]
@@ -410,11 +413,13 @@ class ItemMovementReportView(CsvExportMixin, CustomPermissionRequiredMixin, List
         return qs.order_by('document_date', 'id')
 
     def _in_out(self, qs):
-        """(quantity in, quantity out) of a movement queryset in ONE query."""
+        """(net quantity, net value) of a movement queryset in ONE query."""
         from django.db.models import Sum, Q
-        agg = qs.order_by().aggregate(i=Sum('quantity', filter=Q(movement_type__in=self.IN_TYPES)),
-                                      o=Sum('quantity', filter=Q(movement_type__in=self.OUT_TYPES)))
-        return agg['i'] or Decimal('0'), agg['o'] or Decimal('0')
+        is_in, is_out = Q(movement_type__in=self.IN_TYPES), Q(movement_type__in=self.OUT_TYPES)
+        agg = qs.order_by().aggregate(i=Sum('quantity', filter=is_in), o=Sum('quantity', filter=is_out),
+                                      vi=Sum('value', filter=is_in), vo=Sum('value', filter=is_out))
+        zero = Decimal('0')
+        return ((agg['i'] or zero) - (agg['o'] or zero)), ((agg['vi'] or zero) - (agg['vo'] or zero))
 
     def _set_prices(self, movements):
         from apps.tenant.invoicing.models import Invoice, InvoiceLine
@@ -464,24 +469,25 @@ class ItemMovementReportView(CsvExportMixin, CustomPermissionRequiredMixin, List
         movements = list(context.get('object_list') or [])
         self._set_prices(movements)
 
+        for m in movements:
+            m.is_in = m.movement_type in self.IN_TYPES
         if product_id and str(product_id).isdigit():
-            opening = Decimal('0')
+            opening = opening_value = Decimal('0')
             if date_from:
-                i, o = self._in_out(self._base_queryset().filter(document_date__lt=date_from))
-                opening = i - o
-            balance = opening
+                opening, opening_value = self._in_out(self._base_queryset().filter(document_date__lt=date_from))
             if movements:
                 first = movements[0]
-                i, o = self._in_out(self.get_queryset().filter(
+                q, v = self._in_out(self.get_queryset().filter(
                     Q(document_date__lt=first.document_date) | Q(document_date=first.document_date, id__lt=first.id)))
-                balance = opening + i - o              # the earlier pages
+                balance, value = opening + q, opening_value + v              # the earlier pages
                 for m in movements:
-                    balance += m.quantity if m.movement_type in self.IN_TYPES else -m.quantity
-                    m.running_balance = balance
-            i, o = self._in_out(self.get_queryset())
+                    balance += m.quantity if m.is_in else -m.quantity
+                    value += m.value if m.is_in else -m.value
+                    m.running_balance, m.running_value = balance, value
+            q, v = self._in_out(self.get_queryset())
             context['show_balances'] = True
-            context['opening_balance'] = opening
-            context['closing_balance'] = opening + i - o
+            context['opening_balance'], context['opening_value'] = opening, opening_value
+            context['closing_balance'], context['closing_value'] = opening + q, opening_value + v
         else:
             context['show_balances'] = False
         return context

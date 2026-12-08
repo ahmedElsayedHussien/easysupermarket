@@ -7,7 +7,7 @@ import datetime
 from decimal import Decimal
 
 from django.db import transaction
-from django.db.models import DecimalField, F, Sum
+from django.db.models import Sum
 
 from .models import StockMovement, StockTransfer, StockTransferLine
 
@@ -41,7 +41,7 @@ def post_transfer(from_wh, to_wh, items, user=None, notes='', date=None, skip_ex
                 raise ValueError(f'"{product.name}": {e}')
             cost = StockMovement.objects.filter(reference=doc.number, product=product,
                                                 movement_type='TRANSFER_OUT').aggregate(
-                c=Sum(F('quantity') * F('unit_cost'), output_field=DecimalField(max_digits=30, decimal_places=8))
+                c=Sum('value')
             )['c'] or Decimal('0')
             StockTransferLine.objects.create(
                 transfer=doc, product=product, uom=item.get('uom'), quantity=item['qty'],

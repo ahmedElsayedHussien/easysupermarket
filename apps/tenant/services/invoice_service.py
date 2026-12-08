@@ -1033,7 +1033,9 @@ def confirm_invoice(invoice_id: int):
     from apps.tenant.inventory.movement_date import stock_document_date
     from apps.tenant.invoicing.models import Invoice
     date = Invoice.objects.filter(pk=invoice_id).values_list('date', flat=True).first()
-    with transaction.atomic(), stock_document_date(date):      # its stock movements carry the invoice's date
+    from apps.tenant.inventory.stock_value import stock_operation
+    with transaction.atomic(), stock_document_date(date), stock_operation(reference=f'invoice #{invoice_id}'):
+        # its stock movements carry the invoice's date; what its entry puts on 1140 beyond them is a cost adjustment
         invoice = _guarded_money_out(invoice_id, lambda: _confirm_invoice_core(invoice_id))
         _queue_einvoice(invoice)
     return invoice
@@ -1063,7 +1065,8 @@ def _guarded_money_out(invoice_id, operation, cancelling=False):
 def cancel_invoice(invoice_id: int, user=None):
     """Cancel an invoice (see _cancel_invoice_core), then update its e-invoice queue entry."""
     from django.db import transaction
-    with transaction.atomic():
+    from apps.tenant.inventory.stock_value import stock_operation
+    with transaction.atomic(), stock_operation(reference=f'cancel invoice #{invoice_id}'):
         from apps.tenant.invoicing import rep_shortage
         from apps.tenant.invoicing.models import Invoice
         before = Invoice.objects.select_related('partner', 'sales_rep__treasury').filter(pk=invoice_id).first()

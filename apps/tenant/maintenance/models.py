@@ -428,7 +428,9 @@ class TicketPart(models.Model):
 
     def save(self, *args, **kwargs):
         """Deduct inventory and calculate actual COGS on first save (atomic: no stock out without the part)."""
-        with transaction.atomic():
+        from apps.tenant.inventory.stock_value import stock_operation
+        with transaction.atomic(), stock_operation(product=self.product, warehouse=self.warehouse,
+                                                   reference=f'صيانة-#{self.ticket_id}'):
             if self._ticket_status() in MaintenanceTicket.CLOSED_STATUSES:
                 raise ValueError(self.CLOSED_MSG)
             first = not self.pk and not self.stock_deducted
@@ -457,7 +459,9 @@ class TicketPart(models.Model):
 
     def delete(self, *args, **kwargs):
         """Removing a part of an open ticket puts its stock back (same cost / the same serial)."""
-        with transaction.atomic():
+        from apps.tenant.inventory.stock_value import stock_operation
+        with transaction.atomic(), stock_operation(product=self.product, warehouse=self.warehouse,
+                                                   reference=f'صيانة-#{self.ticket_id}'):
             if self._ticket_status() in MaintenanceTicket.CLOSED_STATUSES:
                 raise ValueError(self.CLOSED_MSG)
             if self.stock_deducted:

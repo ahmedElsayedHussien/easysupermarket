@@ -182,6 +182,7 @@ class StockTests(Base):
         from apps.tenant.advanced_reports.engine.registry import DATASETS
         from apps.tenant.advanced_reports.engine.query import _totals
         from apps.tenant.advanced_reports.sources.stock import FROM_MOVEMENTS
+        from apps.tenant.inventory.models import StockMovement
         ds = DATASETS['stock_balance']
         request = RequestFactory().get('/')
         request.user = self.w.admin
@@ -190,13 +191,14 @@ class StockTests(Base):
         self.assertEqual((moved['qty'], moved['value']), (batches['qty'], batches['value']))
         assertInventoryMatchesLedger(self)
 
-    def test_negative_stock_settled_at_another_cost_is_the_one_gap_of_the_movements_value(self):
-        """Sold below zero at the estimated cost (4), covered later by a batch at 6: the ledger and the batches
-        move the 5 × 2 difference, no movement records it — the value from the movements is off by exactly that
-        (the quantity stays exact). Known and kept visible: an earlier date's value is the movements'."""
+    def test_negative_stock_settled_at_another_cost_is_a_cost_adjustment_movement(self):
+        """Sold below zero at the estimated cost (4), covered later by a batch at 6: the 5 × 2 difference the
+        ledger moves is a cost adjustment movement (quantity 0, value 10) — the movements' value = the batches =
+        1140."""
         from apps.tenant.advanced_reports.engine.query import _totals
         from apps.tenant.advanced_reports.engine.registry import DATASETS
         from apps.tenant.advanced_reports.sources.stock import FROM_MOVEMENTS
+        from apps.tenant.inventory.models import StockMovement
         from apps.tenant.core.tests.factories import system_settings
         system_settings(allow_negative_stock=True)
         make_invoice(self.w, 'PURCHASE', lines=[(self.w.product, 10, 4)], payment_type='CREDIT')
@@ -209,7 +211,9 @@ class StockTests(Base):
         batches = self.balance_on(TODAY)
         self.assertEqual(moved['qty'], batches['qty'])
         self.assertEqual((batches['value'], balance('1140')), (D('90'), D('90')))
-        self.assertEqual(moved['value'] - batches['value'], D('10'))      # 5 units × (6 − 4)
+        self.assertEqual(moved['value'], batches['value'])
+        adj = StockMovement.objects.get(movement_type='COST_ADJ_OUT')
+        self.assertEqual((adj.quantity, adj.value, adj.product_id), (D('0'), D('10'), self.w.product.pk))
         assertInventoryMatchesLedger(self)
 
     def test_net_movement_of_a_period_is_the_change_of_the_balance(self):
@@ -242,9 +246,9 @@ class StockTests(Base):
         self.assertEqual({k: (v['qty_in'], v['qty_out']) for k, v in rows.items()},
                          {'IN': (D('50'), D('0')), 'TRANSFER_OUT': (D('0'), D('3')), 'TRANSFER_IN': (D('3'), D('0')),
                           'ADJUSTMENT_IN': (D('5'), D('0')), 'ADJUSTMENT_OUT': (D('0'), D('2'))})
-        r = self.client.get(screen_url(PRESETS['damaged_by_warehouse'].selection))
-        self.assertEqual([(x['keys'][0][1], x['values']['qty_in']) for x in r.context['result'].rows],
-                         [(damaged.pk, D('3'))])
+        r = self.client.get(screen_url(PRESETS['shortage_by_warehouse'].selection))
+        self.assertEqual([(x['keys'][0][1], x['values']['qty_out'], x['values']['value_out'])
+                          for x in r.context['result'].rows], [(self.w.warehouse.pk, D('2'), D('8'))])
         r = self.client.get(screen_url(PRESETS['stocktake_results'].selection))
         self.assertEqual(r.context['result'].totals['net_value'], D('12'))      # +5 × 4 − 2 × 4
         r = self.client.get(screen_url(PRESETS['transfers_between_warehouses'].selection))

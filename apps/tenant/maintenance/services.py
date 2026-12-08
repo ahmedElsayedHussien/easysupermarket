@@ -130,10 +130,16 @@ def post_maintenance_journal(ticket, user) -> JournalEntry:
         lines.append((_get_system_account('1140'), Decimal('0'), stock_cost, 'خصم تكلفة قطع الغيار من المخزون'))
 
     from apps.tenant.accounting.posting import post_entry
-    return post_entry(
-        date=ticket.delivered_at.date(), reference=f'صيانة-#{ticket.id}',
-        description=f'تسليم تذكرة صيانة #{ticket.id} — {ticket.device_model} ({ticket.get_payment_method_display()})',
-        lines=lines, user=user, source=ticket)
+    from apps.tenant.inventory.stock_value import stock_operation
+    # an older part (added before «تحت التنفيذ») leaves 1140 only now, its goods long gone: a cost adjustment
+    legacy = next((p for p in ticket.parts.all() if not p.wip_entry_id and (p.actual_cost or 0) > 0), None)
+    with stock_operation(product=legacy.product if legacy else None, warehouse=legacy.warehouse if legacy else None,
+                         reference=f'صيانة-#{ticket.id}'):
+        return post_entry(
+            date=ticket.delivered_at.date(), reference=f'صيانة-#{ticket.id}',
+            description=f'تسليم تذكرة صيانة #{ticket.id} — {ticket.device_model} '
+                        f'({ticket.get_payment_method_display()})',
+            lines=lines, user=user, source=ticket)
 
 
 def wip_report():

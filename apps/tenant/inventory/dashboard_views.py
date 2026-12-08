@@ -23,14 +23,16 @@ from apps.tenant.core.access import filter_by_branch, get_branch_scope
 from apps.tenant.core.settings_helpers import setting
 
 from .models import Category, InventoryBatch, Product, SerialItem, StockAdjustment, StockMovement, Warehouse
+from .stock_value import VALUE_IN_TYPES, VALUE_OUT_TYPES
 
 ZERO = Decimal('0')
 FLOW_DAYS = 30
 TOP_CATEGORIES = 8
 INVENTORY_VIEW_PERMS = ('inventory.view_product', 'inventory.view_inventorybatch', 'inventory.view_stockadjustment',
                         'inventory.view_warehouse')
-IN_TYPES = ('IN', 'ADJUSTMENT_IN', 'OPENING_BALANCE', 'OPENING_ADJ_IN', 'RETURN_IN', 'CANCEL_IN')
-OUT_TYPES = ('OUT', 'ADJUSTMENT_OUT', 'OPENING_ADJ_OUT', 'RETURN_OUT', 'CANCEL_OUT')   # transfers: internal moves, excluded
+# value in / out (cost adjustments included); transfers: internal moves, excluded
+IN_TYPES = tuple(t for t in VALUE_IN_TYPES if t != 'TRANSFER_IN')
+OUT_TYPES = tuple(t for t in VALUE_OUT_TYPES if t != 'TRANSFER_OUT')
 
 MONEY = DecimalField(max_digits=20, decimal_places=4)
 
@@ -152,7 +154,7 @@ def inventory_dashboard(request):
              .annotate(day=TruncDate('created_at')))
     flow = {}
     for row in (moves.filter(movement_type__in=IN_TYPES + OUT_TYPES)
-                .values('day', 'movement_type').annotate(v=Sum(_value_expr('quantity', 'unit_cost')))):
+                .values('day', 'movement_type').annotate(v=Sum('value'))):
         d = flow.setdefault(row['day'], {'in': 0.0, 'out': 0.0})
         d['in' if row['movement_type'] in IN_TYPES else 'out'] += float(row['v'] or 0)
     labels, flow_in, flow_out = [], [], []

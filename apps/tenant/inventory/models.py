@@ -601,6 +601,10 @@ class StockMovement(models.Model):
         ('CANCEL_OUT', 'إلغاء مرتجع — خروج من دفعة المرتجع'),
         ('OPENING_ADJ_IN', 'تعديل رصيد أول المدة — زيادة'),
         ('OPENING_ADJ_OUT', 'تعديل رصيد أول المدة — نقص'),
+        # quantity 0, value only: what the ledger moved on the inventory account (1140) with no goods moving —
+        # a deficit covered at another cost, a rounding, a revaluation (stock_value.settle_stock_value)
+        ('COST_ADJ_IN', 'تسوية تكلفة — زيادة'),
+        ('COST_ADJ_OUT', 'تسوية تكلفة — نقص'),
     ]
 
     product = models.ForeignKey(
@@ -643,8 +647,15 @@ class StockMovement(models.Model):
     # the date of the document that moved the stock (the invoice's date, not the day it was keyed in): the item
     # card filters, sorts and runs its balance on it — see movement_date.stock_document_date
     document_date = models.DateField(db_index=True, verbose_name=_('تاريخ المستند'))
+    # the movement's value on the inventory account, positive (its direction is its type's, like the quantity):
+    # quantity × unit cost for goods; a cost adjustment carries its own (quantity 0). The movements are the
+    # subsidiary ledger of 1140: their signed values up to any date = the account's balance up to it.
+    value = models.DecimalField(max_digits=20, decimal_places=4, default=Decimal('0'), verbose_name=_('القيمة'))
 
     def save(self, *args, **kwargs):
+        from .stock_value import COST_ADJ_TYPES, goods_value
+        if self.movement_type not in COST_ADJ_TYPES:
+            self.value = goods_value(self.quantity, self.unit_cost)
         if self.created_by_id is None and self._state.adding:
             from apps.tenant.core.audit import _current_user
             self.created_by = _current_user()          # the user of the current request (None for jobs)
@@ -652,6 +663,8 @@ class StockMovement(models.Model):
             from .movement_date import current_document_date
             self.document_date = current_document_date()
         super().save(*args, **kwargs)
+        from .stock_value import collect_movement
+        collect_movement(self)
 
     class Meta:
         verbose_name = _('حركة مخزون')

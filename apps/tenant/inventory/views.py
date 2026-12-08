@@ -609,260 +609,263 @@ def product_bulk_import(request):
         chunk_size = 500
         raw_rows = list(enumerate(rows[header_row_idx + 1:], start=header_row_idx + 2))
 
-        for chunk_start in range(0, len(raw_rows), chunk_size):
-            chunk = raw_rows[chunk_start:chunk_start + chunk_size]
-            with transaction.atomic():
-                for row_num, row_data in chunk:
-                    if not row_data or all(c is None or str(c).strip() == '' for c in row_data):
-                        continue
+        from .stock_value import stock_operation
+        # the rows' opening movements and the one opening entry: their 1140 difference (rounding) is settled
+        with stock_operation(reference='استيراد رصيد افتتاحي'):
+            for chunk_start in range(0, len(raw_rows), chunk_size):
+                chunk = raw_rows[chunk_start:chunk_start + chunk_size]
+                with transaction.atomic():
+                    for row_num, row_data in chunk:
+                        if not row_data or all(c is None or str(c).strip() == '' for c in row_data):
+                            continue
     
-                    def get_col(field_key):
-                        col_i = col_map.get(field_key)
-                        if col_i is not None and col_i < len(row_data):
-                            return row_data[col_i]
-                        return None
+                        def get_col(field_key):
+                            col_i = col_map.get(field_key)
+                            if col_i is not None and col_i < len(row_data):
+                                return row_data[col_i]
+                            return None
     
-                    raw_name = get_col('name')
-                    if not raw_name or str(raw_name).strip() == '':
-                        continue
-                    name = str(raw_name).strip()
-                    norm_name = normalize_name(name)
-                    if not norm_name:
-                        continue
+                        raw_name = get_col('name')
+                        if not raw_name or str(raw_name).strip() == '':
+                            continue
+                        name = str(raw_name).strip()
+                        norm_name = normalize_name(name)
+                        if not norm_name:
+                            continue
     
-                    # تخطي الصفوف الاسترشادية التوضيحية لو لم يحذفها المستخدم
-                    if name in sample_names and row_num <= 4:
-                        continue
+                        # تخطي الصفوف الاسترشادية التوضيحية لو لم يحذفها المستخدم
+                        if name in sample_names and row_num <= 4:
+                            continue
 
-                    # Warehouse of this row: column "المخزن" (validated above) or the screen's choice
-                    row_wh = row_warehouses.get(row_num, warehouse)
+                        # Warehouse of this row: column "المخزن" (validated above) or the screen's choice
+                        row_wh = row_warehouses.get(row_num, warehouse)
     
-                    # الباركود: اختياري تماماً
-                    raw_barcode = get_col('barcode')
-                    barcode = None
-                    if raw_barcode is not None:
-                        b_str = str(raw_barcode).strip()
-                        if b_str and b_str.lower() not in ('none', 'null', 'nan', '', '-'):
-                            if b_str.endswith('.0') and b_str[:-2].isdigit():
-                                b_str = b_str[:-2]
-                            barcode = b_str
+                        # الباركود: اختياري تماماً
+                        raw_barcode = get_col('barcode')
+                        barcode = None
+                        if raw_barcode is not None:
+                            b_str = str(raw_barcode).strip()
+                            if b_str and b_str.lower() not in ('none', 'null', 'nan', '', '-'):
+                                if b_str.endswith('.0') and b_str[:-2].isdigit():
+                                    b_str = b_str[:-2]
+                                barcode = b_str
     
-                    # سعر البيع
-                    raw_sale = get_col('sale_price')
-                    try:
-                        sale_price = Decimal(str(raw_sale).replace(',', '').strip()) if raw_sale not in (None, '') else Decimal('0')
-                        if sale_price < Decimal('0'):
-                            sale_price = Decimal('0')
-                    except (InvalidOperation, ValueError):
-                        sale_price = Decimal('0')
-    
-                    # سعر التكلفة
-                    raw_cost = get_col('cost_price')
-                    try:
-                        cost_price = Decimal(str(raw_cost).replace(',', '').strip()) if raw_cost not in (None, '') else Decimal('0')
-                        if cost_price < Decimal('0'):
-                            cost_price = Decimal('0')
-                    except (InvalidOperation, ValueError):
-                        cost_price = Decimal('0')
-    
-                    # الكمية (مع حماية تصفير الأرصدة السالبة تلقائياً)
-                    raw_qty = get_col('quantity')
-                    quantity = Decimal('0')
-                    if raw_qty not in (None, ''):
+                        # سعر البيع
+                        raw_sale = get_col('sale_price')
                         try:
-                            clean_q = str(raw_qty).replace(',', '').strip()
-                            if clean_q.startswith('(') and clean_q.endswith(')'):
-                                clean_q = '-' + clean_q[1:-1].strip()
-                            parsed_qty = Decimal(clean_q)
-                            if parsed_qty < Decimal('0'):
-                                quantity = Decimal('0')
-                                zeroed_negative_qty_count += 1
-                            else:
-                                quantity = parsed_qty
+                            sale_price = Decimal(str(raw_sale).replace(',', '').strip()) if raw_sale not in (None, '') else Decimal('0')
+                            if sale_price < Decimal('0'):
+                                sale_price = Decimal('0')
                         except (InvalidOperation, ValueError):
-                            quantity = Decimal('0')
+                            sale_price = Decimal('0')
     
-                    # الحد الأدنى
-                    raw_min = get_col('min_stock')
-                    try:
-                        min_stock = Decimal(str(raw_min).replace(',', '').strip()) if raw_min not in (None, '') else Decimal('0')
-                        if min_stock < Decimal('0'):
-                            min_stock = Decimal('0')
-                    except (InvalidOperation, ValueError):
-                        min_stock = Decimal('0')
+                        # سعر التكلفة
+                        raw_cost = get_col('cost_price')
+                        try:
+                            cost_price = Decimal(str(raw_cost).replace(',', '').strip()) if raw_cost not in (None, '') else Decimal('0')
+                            if cost_price < Decimal('0'):
+                                cost_price = Decimal('0')
+                        except (InvalidOperation, ValueError):
+                            cost_price = Decimal('0')
     
-                    # القسم (باستخدام الكاش لتسريع الأداء)
-                    raw_cat = get_col('category')
-                    cat_name = str(raw_cat).strip() if raw_cat not in (None, '') else 'عام'
-                    norm_cat_name = normalize_name(cat_name)
-                    if norm_cat_name in category_cache:
-                        category = category_cache[norm_cat_name]
-                    else:
-                        category, _ = Category.objects.get_or_create(name=cat_name)
-                        category_cache[norm_cat_name] = category
-    
-                    # الوحدة
-                    raw_unit = get_col('unit')
-                    unit_code = 'PIECE'
-                    if raw_unit not in (None, ''):
-                        clean_u = str(raw_unit).strip().lower()
-                        unit_code = UNIT_MAP.get(clean_u, 'PIECE')
-    
-                    # Per-row savepoint: a failing row is rolled back on its own and
-                    # counters / caches / opening total only include committed rows.
-                    row_created = 0
-                    row_updated = 0
-                    row_skipped = 0
-                    row_cost = Decimal('0')
-                    cache_updates = []  # (dict, key, product) applied only after commit
-                    sheet_marks = []    # (set, key)
-                    try:
-                        with transaction.atomic():
-                            # مطابقة الصنف: أولاً بالباركود، وثانياً باسم الصنف المطابق
-                            existing_product = None
-                            if barcode and barcode in existing_products_by_barcode:
-                                existing_product = existing_products_by_barcode[barcode]
-                            if not existing_product and norm_name in existing_products_by_name:
-                                existing_product = existing_products_by_name[norm_name]
-
-                            if existing_product:
-                                if duplicate_action == 'update':
-                                    update_fields = ['updated_at']
-                                    if sale_price > Decimal('0'):
-                                        existing_product.sale_price = sale_price
-                                        update_fields.append('sale_price')
-                                    if cost_price > Decimal('0'):
-                                        existing_product.last_purchase_price = cost_price
-                                        update_fields.append('last_purchase_price')
-                                    if min_stock > Decimal('0'):
-                                        existing_product.min_stock_level = min_stock
-                                        update_fields.append('min_stock_level')
-                                    if barcode and not existing_product.barcode:
-                                        existing_product.barcode = barcode
-                                        update_fields.append('barcode')
-                                        cache_updates.append((existing_products_by_barcode, barcode, existing_product))
-                                    if category and not existing_product.category:
-                                        existing_product.category = category
-                                        update_fields.append('category')
-                                    if unit_code and not existing_product.unit:
-                                        existing_product.unit = unit_code
-                                        update_fields.append('unit')
-                                    existing_product.save(update_fields=list(set(update_fields)))
-
-                                    if quantity > Decimal('0') and row_wh:
-                                        unit_cost_used = cost_price if cost_price > 0 else (existing_product.get_average_cost(row_wh) or Decimal('0'))
-                                        add_inventory_batch(
-                                            product=existing_product,
-                                            warehouse=row_wh,
-                                            quantity=quantity,
-                                            unit_cost=unit_cost_used,
-                                            batch_number=f'رصيد {timezone.localdate().strftime("%Y%m%d")}',
-                                            reference='رصيد افتتاحي (استيراد إكسيل)',
-                                            movement_type='OPENING_BALANCE'
-                                        )
-                                        row_cost += (quantity * unit_cost_used)
-
-                                    row_updated = 1
+                        # الكمية (مع حماية تصفير الأرصدة السالبة تلقائياً)
+                        raw_qty = get_col('quantity')
+                        quantity = Decimal('0')
+                        if raw_qty not in (None, ''):
+                            try:
+                                clean_q = str(raw_qty).replace(',', '').strip()
+                                if clean_q.startswith('(') and clean_q.endswith(')'):
+                                    clean_q = '-' + clean_q[1:-1].strip()
+                                parsed_qty = Decimal(clean_q)
+                                if parsed_qty < Decimal('0'):
+                                    quantity = Decimal('0')
+                                    zeroed_negative_qty_count += 1
                                 else:
-                                    row_skipped = 1
-                            else:
-                                in_sheet_dup = (barcode and barcode in seen_barcodes_in_sheet) or (norm_name in seen_names_in_sheet)
-                                in_sheet_prod = None
-                                if in_sheet_dup:
-                                    if duplicate_action == 'skip':
-                                        row_skipped = 1
+                                    quantity = parsed_qty
+                            except (InvalidOperation, ValueError):
+                                quantity = Decimal('0')
+    
+                        # الحد الأدنى
+                        raw_min = get_col('min_stock')
+                        try:
+                            min_stock = Decimal(str(raw_min).replace(',', '').strip()) if raw_min not in (None, '') else Decimal('0')
+                            if min_stock < Decimal('0'):
+                                min_stock = Decimal('0')
+                        except (InvalidOperation, ValueError):
+                            min_stock = Decimal('0')
+    
+                        # القسم (باستخدام الكاش لتسريع الأداء)
+                        raw_cat = get_col('category')
+                        cat_name = str(raw_cat).strip() if raw_cat not in (None, '') else 'عام'
+                        norm_cat_name = normalize_name(cat_name)
+                        if norm_cat_name in category_cache:
+                            category = category_cache[norm_cat_name]
+                        else:
+                            category, _ = Category.objects.get_or_create(name=cat_name)
+                            category_cache[norm_cat_name] = category
+    
+                        # الوحدة
+                        raw_unit = get_col('unit')
+                        unit_code = 'PIECE'
+                        if raw_unit not in (None, ''):
+                            clean_u = str(raw_unit).strip().lower()
+                            unit_code = UNIT_MAP.get(clean_u, 'PIECE')
+    
+                        # Per-row savepoint: a failing row is rolled back on its own and
+                        # counters / caches / opening total only include committed rows.
+                        row_created = 0
+                        row_updated = 0
+                        row_skipped = 0
+                        row_cost = Decimal('0')
+                        cache_updates = []  # (dict, key, product) applied only after commit
+                        sheet_marks = []    # (set, key)
+                        try:
+                            with transaction.atomic():
+                                # مطابقة الصنف: أولاً بالباركود، وثانياً باسم الصنف المطابق
+                                existing_product = None
+                                if barcode and barcode in existing_products_by_barcode:
+                                    existing_product = existing_products_by_barcode[barcode]
+                                if not existing_product and norm_name in existing_products_by_name:
+                                    existing_product = existing_products_by_name[norm_name]
+
+                                if existing_product:
+                                    if duplicate_action == 'update':
+                                        update_fields = ['updated_at']
+                                        if sale_price > Decimal('0'):
+                                            existing_product.sale_price = sale_price
+                                            update_fields.append('sale_price')
+                                        if cost_price > Decimal('0'):
+                                            existing_product.last_purchase_price = cost_price
+                                            update_fields.append('last_purchase_price')
+                                        if min_stock > Decimal('0'):
+                                            existing_product.min_stock_level = min_stock
+                                            update_fields.append('min_stock_level')
+                                        if barcode and not existing_product.barcode:
+                                            existing_product.barcode = barcode
+                                            update_fields.append('barcode')
+                                            cache_updates.append((existing_products_by_barcode, barcode, existing_product))
+                                        if category and not existing_product.category:
+                                            existing_product.category = category
+                                            update_fields.append('category')
+                                        if unit_code and not existing_product.unit:
+                                            existing_product.unit = unit_code
+                                            update_fields.append('unit')
+                                        existing_product.save(update_fields=list(set(update_fields)))
+
+                                        if quantity > Decimal('0') and row_wh:
+                                            unit_cost_used = cost_price if cost_price > 0 else (existing_product.get_average_cost(row_wh) or Decimal('0'))
+                                            add_inventory_batch(
+                                                product=existing_product,
+                                                warehouse=row_wh,
+                                                quantity=quantity,
+                                                unit_cost=unit_cost_used,
+                                                batch_number=f'رصيد {timezone.localdate().strftime("%Y%m%d")}',
+                                                reference='رصيد افتتاحي (استيراد إكسيل)',
+                                                movement_type='OPENING_BALANCE'
+                                            )
+                                            row_cost += (quantity * unit_cost_used)
+
+                                        row_updated = 1
                                     else:
-                                        # في حالة التحديث: الصنف تم إنشاؤه في صف سابق من نفس الشيت، فلنحدّثه
-                                        in_sheet_prod = existing_products_by_barcode.get(barcode) if barcode else existing_products_by_name.get(norm_name)
-                                if in_sheet_dup and in_sheet_prod:
-                                    if sale_price > Decimal('0'):
-                                        in_sheet_prod.sale_price = sale_price
-                                        in_sheet_prod.save(update_fields=['sale_price', 'updated_at'])
-                                    if quantity > Decimal('0') and row_wh:
-                                        unit_cost_used = cost_price if cost_price > 0 else (in_sheet_prod.get_average_cost(row_wh) or Decimal('0'))
-                                        add_inventory_batch(
-                                            product=in_sheet_prod,
-                                            warehouse=row_wh,
-                                            quantity=quantity,
-                                            unit_cost=unit_cost_used,
-                                            batch_number=f'رصيد {timezone.localdate().strftime("%Y%m%d")}',
-                                            reference='رصيد افتتاحي (استيراد إكسيل)',
-                                            movement_type='OPENING_BALANCE'
+                                        row_skipped = 1
+                                else:
+                                    in_sheet_dup = (barcode and barcode in seen_barcodes_in_sheet) or (norm_name in seen_names_in_sheet)
+                                    in_sheet_prod = None
+                                    if in_sheet_dup:
+                                        if duplicate_action == 'skip':
+                                            row_skipped = 1
+                                        else:
+                                            # في حالة التحديث: الصنف تم إنشاؤه في صف سابق من نفس الشيت، فلنحدّثه
+                                            in_sheet_prod = existing_products_by_barcode.get(barcode) if barcode else existing_products_by_name.get(norm_name)
+                                    if in_sheet_dup and in_sheet_prod:
+                                        if sale_price > Decimal('0'):
+                                            in_sheet_prod.sale_price = sale_price
+                                            in_sheet_prod.save(update_fields=['sale_price', 'updated_at'])
+                                        if quantity > Decimal('0') and row_wh:
+                                            unit_cost_used = cost_price if cost_price > 0 else (in_sheet_prod.get_average_cost(row_wh) or Decimal('0'))
+                                            add_inventory_batch(
+                                                product=in_sheet_prod,
+                                                warehouse=row_wh,
+                                                quantity=quantity,
+                                                unit_cost=unit_cost_used,
+                                                batch_number=f'رصيد {timezone.localdate().strftime("%Y%m%d")}',
+                                                reference='رصيد افتتاحي (استيراد إكسيل)',
+                                                movement_type='OPENING_BALANCE'
+                                            )
+                                            row_cost += (quantity * unit_cost_used)
+                                        row_updated = 1
+                                    elif not in_sheet_dup or duplicate_action != 'skip':
+                                        new_prod = Product.objects.create(
+                                            name=name,
+                                            barcode=barcode,
+                                            sale_price=sale_price,
+                                            last_purchase_price=cost_price,
+                                            category=category,
+                                            unit=unit_code,
+                                            min_stock_level=min_stock,
+                                            is_active=True,
+                                            product_type='PRODUCT'
                                         )
-                                        row_cost += (quantity * unit_cost_used)
-                                    row_updated = 1
-                                elif not in_sheet_dup or duplicate_action != 'skip':
-                                    new_prod = Product.objects.create(
-                                        name=name,
-                                        barcode=barcode,
-                                        sale_price=sale_price,
-                                        last_purchase_price=cost_price,
-                                        category=category,
-                                        unit=unit_code,
-                                        min_stock_level=min_stock,
-                                        is_active=True,
-                                        product_type='PRODUCT'
-                                    )
 
-                                    if barcode:
-                                        cache_updates.append((existing_products_by_barcode, barcode, new_prod))
-                                        sheet_marks.append((seen_barcodes_in_sheet, barcode))
-                                    cache_updates.append((existing_products_by_name, norm_name, new_prod))
-                                    sheet_marks.append((seen_names_in_sheet, norm_name))
+                                        if barcode:
+                                            cache_updates.append((existing_products_by_barcode, barcode, new_prod))
+                                            sheet_marks.append((seen_barcodes_in_sheet, barcode))
+                                        cache_updates.append((existing_products_by_name, norm_name, new_prod))
+                                        sheet_marks.append((seen_names_in_sheet, norm_name))
 
-                                    if quantity > Decimal('0') and row_wh:
-                                        add_inventory_batch(
-                                            product=new_prod,
-                                            warehouse=row_wh,
-                                            quantity=quantity,
-                                            unit_cost=cost_price,
-                                            batch_number=f'رصيد {timezone.localdate().strftime("%Y%m%d")}',
-                                            reference='رصيد افتتاحي (استيراد إكسيل)',
-                                            movement_type='OPENING_BALANCE'
-                                        )
-                                        row_cost += (quantity * cost_price)
+                                        if quantity > Decimal('0') and row_wh:
+                                            add_inventory_batch(
+                                                product=new_prod,
+                                                warehouse=row_wh,
+                                                quantity=quantity,
+                                                unit_cost=cost_price,
+                                                batch_number=f'رصيد {timezone.localdate().strftime("%Y%m%d")}',
+                                                reference='رصيد افتتاحي (استيراد إكسيل)',
+                                                movement_type='OPENING_BALANCE'
+                                            )
+                                            row_cost += (quantity * cost_price)
 
-                                    row_created = 1
-                    except Exception as row_err:
-                        errors.append(f'الصف {row_num} ({name}): خطأ أثناء الحفظ - {str(row_err)}')
-                        continue
+                                        row_created = 1
+                        except Exception as row_err:
+                            errors.append(f'الصف {row_num} ({name}): خطأ أثناء الحفظ - {str(row_err)}')
+                            continue
 
-                    # Row committed (to its savepoint): apply counters and caches
-                    created_count += row_created
-                    updated_count += row_updated
-                    skipped_count += row_skipped
-                    total_opening_cost += row_cost
-                    if row_cost and row_wh:
-                        warehouse_costs[row_wh.name] = warehouse_costs.get(row_wh.name, Decimal('0')) + row_cost
-                    for cache, key, prod in cache_updates:
-                        cache[key] = prod
-                    for seen, key in sheet_marks:
-                        seen.add(key)
+                        # Row committed (to its savepoint): apply counters and caches
+                        created_count += row_created
+                        updated_count += row_updated
+                        skipped_count += row_skipped
+                        total_opening_cost += row_cost
+                        if row_cost and row_wh:
+                            warehouse_costs[row_wh.name] = warehouse_costs.get(row_wh.name, Decimal('0')) + row_cost
+                        for cache, key, prod in cache_updates:
+                            cache[key] = prod
+                        for seen, key in sheet_marks:
+                            seen.add(key)
 
-        # إنشاء قيد افتتاحي متوازن إذا كانت هناك كميات وتكلفة
-        if total_opening_cost > Decimal('0'):
-            wh_names = '، '.join(sorted(warehouse_costs)) or (warehouse.name if warehouse else '')
-            try:
-                inv_acc = _get_system_account('1140')
-                opening_acc = _get_system_account('3999')
-                je = JournalEntry.objects.create(
-                    date=timezone.localdate(),
-                    reference=f'OPN-EXCEL-{int(datetime.datetime.now().timestamp())}',
-                    description=f'رصيد افتتاحي بضاعة - استيراد إكسيل ({created_count + updated_count} صنف)',
-                    status=JournalEntry.DRAFT,
-                    created_by=request.user
-                )
-                JournalItem.objects.create(
-                    entry=je, account=inv_acc, debit=total_opening_cost, credit=Decimal('0'),
-                    description=f'إجمالي تكلفة بضاعة رصيد افتتاحي (استيراد إكسيل) - {wh_names}'
-                )
-                JournalItem.objects.create(
-                    entry=je, account=opening_acc, debit=Decimal('0'), credit=total_opening_cost,
-                    description=f'أرصدة افتتاحية رأس مال بضاعة (استيراد إكسيل) - {wh_names}'
-                )
-                je.post()
-            except Exception as je_err:
-                errors.append(f'تنبيه محاسبي: تم تسجيل البضاعة في المخزن ولكن تعذر ترحيل القيد الافتتاحي تلقائياً: {str(je_err)}')
+            # إنشاء قيد افتتاحي متوازن إذا كانت هناك كميات وتكلفة
+            if total_opening_cost > Decimal('0'):
+                wh_names = '، '.join(sorted(warehouse_costs)) or (warehouse.name if warehouse else '')
+                try:
+                    inv_acc = _get_system_account('1140')
+                    opening_acc = _get_system_account('3999')
+                    je = JournalEntry.objects.create(
+                        date=timezone.localdate(),
+                        reference=f'OPN-EXCEL-{int(datetime.datetime.now().timestamp())}',
+                        description=f'رصيد افتتاحي بضاعة - استيراد إكسيل ({created_count + updated_count} صنف)',
+                        status=JournalEntry.DRAFT,
+                        created_by=request.user
+                    )
+                    JournalItem.objects.create(
+                        entry=je, account=inv_acc, debit=total_opening_cost, credit=Decimal('0'),
+                        description=f'إجمالي تكلفة بضاعة رصيد افتتاحي (استيراد إكسيل) - {wh_names}'
+                    )
+                    JournalItem.objects.create(
+                        entry=je, account=opening_acc, debit=Decimal('0'), credit=total_opening_cost,
+                        description=f'أرصدة افتتاحية رأس مال بضاعة (استيراد إكسيل) - {wh_names}'
+                    )
+                    je.post()
+                except Exception as je_err:
+                    errors.append(f'تنبيه محاسبي: تم تسجيل البضاعة في المخزن ولكن تعذر ترحيل القيد الافتتاحي تلقائياً: {str(je_err)}')
 
         summary_msg = f'تمت المعالجة بنجاح: تم إنشاء {created_count} صنف جديد'
         if updated_count > 0:
@@ -1310,7 +1313,8 @@ def adjustment_confirm(request, pk):
     from .movement_date import stock_document_date
     adj_date = StockAdjustment.objects.filter(pk=pk).values_list('date', flat=True).first()
     try:
-        with transaction.atomic(), stock_document_date(adj_date):
+        from .stock_value import stock_operation
+        with transaction.atomic(), stock_document_date(adj_date), stock_operation(reference=f'adjustment #{pk}'):
             # Lock the draft: a second concurrent confirm waits here and then sees POSTED.
             adj = StockAdjustment.objects.select_for_update(of=('self',)).filter(pk=pk, status='DRAFT').first()
             if adj is None:

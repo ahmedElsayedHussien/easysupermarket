@@ -589,6 +589,9 @@ class JournalEntry(models.Model):
                 self.save(update_fields=['status', 'posted_at', 'posted_by', 'updated_at'])
             finally:
                 self._posting = False
+            # inside a stock operation: its 1140 lines are matched with the operation's stock movements
+            from apps.tenant.inventory.stock_value import collect_entry
+            collect_entry(self)
         return self
 
 

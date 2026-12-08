@@ -165,19 +165,21 @@ def get_product_opening_info(product: Product, warehouse: Warehouse = None):
     }
 
 
-@transaction.atomic
-def update_or_create_product_opening_stock(
-    product: Product,
-    warehouse: Warehouse,
-    new_quantity: Decimal,
-    unit_cost: Decimal,
-    user=None,
-    reason: str = ''
-):
+def update_or_create_product_opening_stock(product: Product, warehouse: Warehouse, new_quantity: Decimal,
+                                          unit_cost: Decimal, user=None, reason: str = ''):
     """
     Creates or updates the opening balance for a product in a warehouse.
     Updates the FIFO InventoryBatch, logs a StockMovement, and creates/adjusts the JournalEntry (1140 vs 3999).
+    A revaluation (a new cost on what is still on hand) moves 1140 with no goods moving: it is written as a cost
+    adjustment movement on the product and warehouse (stock_value.stock_operation).
     """
+    from apps.tenant.inventory.stock_value import stock_operation
+    with transaction.atomic(), stock_operation(product=product, warehouse=warehouse,
+                                               reference=f'رصيد أول المدة {getattr(product, "pk", "")}'):
+        return _update_or_create_product_opening_stock(product, warehouse, new_quantity, unit_cost, user, reason)
+
+
+def _update_or_create_product_opening_stock(product, warehouse, new_quantity, unit_cost, user=None, reason=''):
     if getattr(product, 'product_type', None) == 'SERVICE':
         raise ValidationError('لا يمكن إدخال رصيد مخزني للمنتجات الخدمية.')
     if warehouse is not None and not opening_warehouses().filter(pk=warehouse.pk).exists():

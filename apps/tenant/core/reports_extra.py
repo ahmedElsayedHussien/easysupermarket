@@ -102,7 +102,7 @@ def wastage_report(request):
     moves = StockMovement.objects.filter(
         warehouse__in=_warehouses(request), movement_type__in=['ADJUSTMENT_OUT', 'ADJUSTMENT_IN'],
         created_at__date__gte=date_from, created_at__date__lte=date_to)
-    value = F('quantity') * F('unit_cost')
+    value = F('value')   # the movement's own value (the subsidiary ledger of 1140)
     by_product = list(moves.order_by().values('product__name').annotate(
         lost_qty=Coalesce(Sum('quantity', filter=Q(movement_type='ADJUSTMENT_OUT')), Value(ZERO), output_field=QTY),
         lost=Coalesce(Sum(value, filter=Q(movement_type='ADJUSTMENT_OUT'), output_field=MONEY), Value(ZERO), output_field=MONEY),
@@ -112,7 +112,7 @@ def wastage_report(request):
     totals = moves.aggregate(
         lost=Coalesce(Sum(value, filter=Q(movement_type='ADJUSTMENT_OUT'), output_field=MONEY), Value(ZERO), output_field=MONEY),
         gained=Coalesce(Sum(value, filter=Q(movement_type='ADJUSTMENT_IN'), output_field=MONEY), Value(ZERO), output_field=MONEY))
-    details = list(moves.select_related('product', 'warehouse').annotate(value=value).order_by('-created_at')[:200])
+    details = list(moves.select_related('product', 'warehouse').order_by('-created_at')[:200])
     return render(request, 'reports/wastage.html', {
         'title': 'الهالك والعجز', 'by_product': by_product, 'totals': totals, 'details': details,
         'date_from': date_from, 'date_to': date_to, 'net': totals['gained'] - totals['lost'],

@@ -1,14 +1,16 @@
 """The stock sources.
 
 stock_movements: every StockMovement on its DOCUMENT date — in (+) / out (−) by its type (the item card's own
-lists), the value from the movement's cost.
+lists), the value is the movement's own (cost adjustments: value only).
 
 stock_balance: a picture on one date ('as_of'). Today: the batches (InventoryBatch, negative ones included) — the
-figure that matches account 1140. An earlier date: the movements up to it (the quantity exact, the value from the
-movements' costs)."""
+figure that matches account 1140. An earlier date: the movements up to it (the quantity exact, the value = 1140 up to
+that date)."""
 from django.db.models import Count, F, Q
 from django.utils import timezone
 from django.utils.functional import cached_property
+
+from apps.tenant.inventory.stock_value import VALUE_IN_TYPES, VALUE_OUT_TYPES
 
 from ..engine import dimensions as dims
 from ..engine.datasets import Dataset, Dimension, Measure, Ratio, safe_div
@@ -17,19 +19,18 @@ from ..engine.expressions import plain_sum, signed_sum
 COST_PERMISSION = 'core.view_cost_figures'
 INVENTORY_PERMISSION = 'core.view_inventory_reports'
 
-# the item card's directions (core.reports_views.inventory.ItemMovementReportView)
-IN_TYPES = ('IN', 'TRANSFER_IN', 'ADJUSTMENT_IN', 'OPENING_BALANCE', 'OPENING_ADJ_IN', 'RETURN_IN', 'CANCEL_IN')
-OUT_TYPES = ('OUT', 'TRANSFER_OUT', 'ADJUSTMENT_OUT', 'OPENING_ADJ_OUT', 'RETURN_OUT', 'CANCEL_OUT')
-IS_OUT = Q(movement_type__in=OUT_TYPES)
-IS_IN = Q(movement_type__in=IN_TYPES)
+# the directions (inventory.stock_value — the item card's too); a cost adjustment moves value only (quantity 0)
+IS_OUT = Q(movement_type__in=VALUE_OUT_TYPES)
+IS_IN = Q(movement_type__in=VALUE_IN_TYPES)
 MOVEMENT_TYPES = {
     'IN': 'شراء (وارد)', 'OUT': 'بيع (صادر)', 'RETURN_IN': 'مرتجع بيع (وارد)', 'RETURN_OUT': 'مرتجع شراء (صادر)',
     'TRANSFER_IN': 'تحويل وارد', 'TRANSFER_OUT': 'تحويل صادر', 'ADJUSTMENT_IN': 'تسوية جرد — زيادة',
     'ADJUSTMENT_OUT': 'تسوية جرد — عجز', 'OPENING_BALANCE': 'رصيد افتتاحي',
     'OPENING_ADJ_IN': 'تعديل رصيد أول المدة — زيادة', 'OPENING_ADJ_OUT': 'تعديل رصيد أول المدة — نقص',
     'CANCEL_IN': 'إلغاء بيع (رجوع للمخزن)', 'CANCEL_OUT': 'إلغاء مرتجع (خروج)',
+    'COST_ADJ_IN': 'تسوية تكلفة — زيادة', 'COST_ADJ_OUT': 'تسوية تكلفة — نقص',
 }
-VALUE = F('quantity') * F('unit_cost')
+VALUE = F('value')          # the movement's own value: the subsidiary ledger of 1140
 
 
 def _branch_scoped(qs, request, allowed):
