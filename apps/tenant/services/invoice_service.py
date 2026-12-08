@@ -435,7 +435,13 @@ def _process_purchase_invoice(invoice, lines):
                 line.serial_item.is_sold = False
                 line.serial_item.save()
                 line.stock_warehouse = target
-                line.save(update_fields=['stock_warehouse'])
+                fields = ['stock_warehouse']
+                if invoice.invoice_type == Invoice.RETURN_SALE:
+                    # the unit comes back at its cost (like any returned line): the return's entry takes it off
+                    # cost of sales and back on the inventory account (1140), as the movement does
+                    line.cogs_amount = unit((line.serial_item.actual_cost or Decimal('0')) * line.quantity)
+                    fields.append('cogs_amount')
+                line.save(update_fields=fields)
                 _serial_movement(line.serial_item, target,
                                  'RETURN_IN' if invoice.invoice_type == Invoice.RETURN_SALE else 'IN',
                                  invoice.invoice_number)

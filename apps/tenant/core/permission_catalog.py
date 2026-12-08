@@ -142,6 +142,8 @@ SECTIONS = [
         ('accounting.delete_expense', 'حذف مصروف'),
         ('accounting.view_journalentry', 'عرض القيود اليومية ولوحة المحاسبة'),
         ('accounting.add_journalentry', 'إنشاء قيد يدوي'),
+        ('accounting.view_stockvaluealert', 'عرض فروق قيمة المخزون المحتاجة مراجعة (كارت لوحة المحاسبة)'),
+        ('accounting.change_stockvaluealert', 'تعليم فرق قيمة المخزون «اتراجع»'),
         ('partners.change_opening_balance', 'تعديل الرصيد الافتتاحي للعميل / المورد بعد إنشائه (بسبب، وبيتسجل)'),
         ('maintenance.revert_ticket', 'إلغاء تسليم تذكرة صيانة (بقيد عكسي، وبسبب، وبيتسجل)'),
         ('accounting.revert_fixedasset', 'تصليح الأصول: إلغاء آخر إهلاك وإلغاء الاستبعاد (بقيد، وبيتسجل)'),

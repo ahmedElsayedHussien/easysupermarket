@@ -27,7 +27,9 @@ class Command(BaseCommand):
             v=Sum(F('quantity_remaining') * F('unit_cost'), output_field=DecimalField(max_digits=20, decimal_places=4))
         )['v'] or Decimal('0.0000')
 
-        total_diff = total_batches_val - ledger_balance
+        from apps.tenant.inventory.stock_value import stock_on_hand_value
+        serials_val = stock_on_hand_value() - total_batches_val      # serial-numbered units: no batch
+        total_diff = total_batches_val + serials_val - ledger_balance
 
         self.stdout.write("=" * 80)
         self.stdout.write("فحص ومطابقة تقييم المخزون (الدفعات) مع حساب الأستاذ 1140")
@@ -46,6 +48,7 @@ class Command(BaseCommand):
 
         self.stdout.write("-" * 65)
         self.stdout.write(f"{'إجمالي قيمة الدفعات:':<43} {total_batches_val:>20.2f}")
+        self.stdout.write(f"{'قيمة أجهزة السيريال في المخازن:':<43} {serials_val:>20.2f}")
         self.stdout.write(f"{'رصيد حساب 1140 في الأستاذ:':<43} {ledger_balance:>20.2f}")
         self.stdout.write(f"{'الفارق الإجمالي:':<43} {total_diff:>20.2f}")
         self.stdout.write("=" * 80)

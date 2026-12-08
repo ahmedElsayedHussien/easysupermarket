@@ -63,3 +63,7 @@ LOGGING = {
 # every posted invoice: its entry's tax accounts == its tax lines, its total == net + added − deducted taxes,
 # and its e-invoice per tax == the booked amount up to rounding (journal_service.check_invoice_tax_posting)
 TAX_POSTING_STRICT = True
+
+# a stock operation's 1140 lines and movements differing beyond what its reason allows fails the test
+# (inventory.stock_value.StockValueMismatch) — in production it is an alert for the accountant
+STOCK_VALUE_STRICT = True

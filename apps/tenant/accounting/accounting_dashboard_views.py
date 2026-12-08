@@ -15,11 +15,9 @@ import datetime
 from decimal import Decimal
 
 from django.contrib.auth.decorators import login_required
-from django.db.models import Count, DecimalField, F, Q, Sum, Value
+from django.db.models import Count, DecimalField, Q, Sum, Value
 from django.db.models.functions import Coalesce, TruncMonth
 from django.shortcuts import redirect, render
-
-from apps.tenant.inventory.models import InventoryBatch
 
 ZERO = Decimal('0')
 MONEY = DecimalField(max_digits=20, decimal_places=4)
@@ -74,7 +72,7 @@ def accounting_dashboard(request):
 
     from apps.tenant.core.settings_helpers import accounting_lock_date
     from .models import (Account, AssetDepreciationLog, Cheque, ChequeStatus, ChequeType, Expense,
-                         FixedAsset, InternalTransfer, JournalEntry, JournalItem, LoanInstallment, Voucher)
+                         FixedAsset, InternalTransfer, JournalEntry, JournalItem, LoanInstallment, StockValueAlert, Voucher)
     from .views import scope_expenses, scope_transfers, scope_vouchers
 
     today = timezone.localdate()
@@ -154,9 +152,8 @@ def accounting_dashboard(request):
 
     inv_acc = Account.objects.filter(code='1140').first()
     inv_ledger_val = inv_acc.current_balance if inv_acc else ZERO
-    inv_batches_val = InventoryBatch.objects.exclude(quantity_remaining=ZERO).aggregate(
-        v=Sum(F('quantity_remaining') * F('unit_cost'), output_field=MONEY)
-    )['v'] or ZERO
+    from apps.tenant.inventory.stock_value import stock_on_hand_value
+    inv_batches_val = stock_on_hand_value()          # the batches and the serial-numbered units in stock
     inventory_diff = inv_batches_val - inv_ledger_val
     if abs(inventory_diff) < Decimal('0.01'):
         inventory_diff = ZERO
@@ -190,5 +187,7 @@ def accounting_dashboard(request):
         'lock_date': accounting_lock_date(),
         'due_days': DUE_SOON_DAYS,
         'recent_entries': recent_entries,
+        'stock_value_alerts': (StockValueAlert.objects.filter(reviewed=False).count()
+                               if request.user.has_perm('accounting.view_stockvaluealert') else None),
     }
     return render(request, 'accounting/accounting_dashboard.html', context)

@@ -6,8 +6,8 @@ new type can not slip past the reports' sums."""
 import datetime
 from decimal import Decimal as D
 
-from django.db.models import F, Q, Sum
-from django.test import TestCase
+from django.db.models import Q, Sum
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -35,8 +35,8 @@ def ledger_value(day):
 
 
 def batches_value():
-    from apps.tenant.inventory.models import InventoryBatch
-    return InventoryBatch.objects.aggregate(v=Sum(F('quantity_remaining') * F('unit_cost')))['v'] or ZERO
+    from apps.tenant.inventory.stock_value import stock_on_hand_value
+    return stock_on_hand_value()                  # the batches and the serial-numbered units in stock
 
 
 class MovementTypesAreClassifiedTests(TestCase):
@@ -128,3 +128,98 @@ class MovementsAreTheLedgerOf1140Tests(TestCase):
         # the batches carry unrounded quantity × cost: within the ledger check's own tolerance
         self.assertLessEqual(abs(movements_value(today) - batches_value()), D('0.01'))
         assertInventoryMatchesLedger(self)
+
+
+class CostAdjustmentHidesNoMistakeTests(TestCase):
+    """A cost adjustment settles rounding only: a bigger difference fails a test (StockValueMismatch) and, in
+    production, is still settled but kept as an alert on the accounting dashboard."""
+
+    def setUp(self):
+        self.w = build_world()
+        login(self.client, self.w.admin)
+
+    def test_a_small_fifo_rounding_is_settled_with_no_alert(self):
+        from apps.tenant.accounting.models import StockValueAlert
+        from apps.tenant.inventory.models import StockMovement
+        make_invoice(self.w, 'PURCHASE', lines=[(self.w.product, 3, D('3.3333'))], payment_type='CREDIT')
+        make_invoice(self.w, lines=[(self.w.product, 1, 10)], payment_type='CREDIT')
+        make_invoice(self.w, lines=[(self.w.product, 1, 10)], payment_type='CREDIT')
+        adjustments = StockMovement.objects.filter(movement_type__in=COST_ADJ_TYPES)
+        self.assertTrue(adjustments.exists())                                  # the rounding was settled
+        self.assertTrue(all(a.value <= D('0.05') for a in adjustments))
+        self.assertFalse(StockValueAlert.objects.exists())
+        self.assertEqual(movements_value(timezone.localdate()), ledger_value(timezone.localdate()))
+        assertInventoryMatchesLedger(self)
+
+    def fifty_too_much(self, with_goods=True):
+        """An operation whose entry puts 50 more on 1140 than its movements (and, with no goods, nowhere to go)."""
+        from apps.tenant.accounting.posting import post_entry
+        from apps.tenant.inventory.stock_value import stock_operation
+        from apps.tenant.services.fifo_engine import add_inventory_batch
+        from apps.tenant.services.journal_service import _get_system_account
+        inventory, equity = _get_system_account('1140'), _get_system_account('3999')
+        with stock_operation(reference='عملية غلط'):
+            amount = D('50')
+            if with_goods:
+                add_inventory_batch(product=self.w.product, warehouse=self.w.warehouse, quantity=D('1'),
+                                    unit_cost=D('10'), batch_number='T', reference='T-1', movement_type='IN',
+                                    update_last_purchase_price=False)
+                amount += D('10')
+            post_entry(reference='WRONG-1', description='قيد غلط', user=self.w.admin,
+                       lines=[(inventory, amount, D('0'), 'مخزون'), (equity, D('0'), amount, 'مقابل')])
+
+    def test_fifty_too_much_fails_the_test(self):
+        from apps.tenant.inventory.stock_value import StockValueMismatch
+        with self.assertRaises(StockValueMismatch) as caught:
+            self.fifty_too_much()
+        message = str(caught.exception)
+        for part in ('عملية غلط', '50', 'WRONG-1', 'T-1'):
+            self.assertIn(part, message)
+
+    def test_nowhere_to_put_it_fails_the_test(self):
+        from apps.tenant.inventory.stock_value import StockValueMismatch
+        with self.assertRaisesMessage(StockValueMismatch, 'مفيش صنف أو مخزن'):
+            self.fifty_too_much(with_goods=False)
+
+    @override_settings(STOCK_VALUE_STRICT=False)
+    def test_in_production_it_is_settled_and_kept_as_an_alert(self):
+        from apps.tenant.accounting.models import StockValueAlert
+        from apps.tenant.inventory.models import StockMovement
+        self.fifty_too_much()
+        adjustment = StockMovement.objects.get(movement_type='COST_ADJ_IN')
+        self.assertEqual((adjustment.quantity, adjustment.value), (D('0'), D('50')))
+        alert = StockValueAlert.objects.get()
+        self.assertEqual((alert.gap, alert.reference, alert.product_id, alert.warehouse_id, alert.adjustment_id,
+                          alert.reviewed), (D('50'), 'عملية غلط', self.w.product.pk, self.w.warehouse.pk,
+                                            adjustment.pk, False))
+        self.assertIn('WRONG-1', alert.details)
+        self.assertEqual(movements_value(timezone.localdate()), ledger_value(timezone.localdate()))   # books equal
+        r = self.client.get(reverse('accounting:accounting_dashboard'))
+        self.assertEqual(r.context['stock_value_alerts'], 1)
+        self.assertContains(r, 'فروق قيمة مخزون محتاجة مراجعة')
+        r = self.client.get(reverse('accounting:stock_value_alerts'))
+        self.assertContains(r, 'عملية غلط')
+        self.client.post(reverse('accounting:stock_value_alert_review', args=[alert.pk]))
+        alert.refresh_from_db()
+        self.assertEqual((alert.reviewed, alert.reviewed_by_id), (True, self.w.admin.pk))
+        r = self.client.get(reverse('accounting:accounting_dashboard'))
+        self.assertEqual(r.context['stock_value_alerts'], 0)
+        # the deliberate mistake: 1140 holds 50 the batches do not — exactly what the alert is there to find
+        self.assertEqual(ledger_value(timezone.localdate()) - batches_value(), D('50'))
+
+    @override_settings(STOCK_VALUE_STRICT=False)
+    def test_in_production_nowhere_to_put_it_is_an_alert_not_a_lost_difference(self):
+        from apps.tenant.accounting.models import StockValueAlert
+        self.fifty_too_much(with_goods=False)
+        alert = StockValueAlert.objects.get()
+        self.assertEqual((alert.gap, alert.adjustment_id, alert.product_id), (D('50'), None, None))
+
+    def test_a_user_without_the_permission_sees_no_card_and_no_list(self):
+        from apps.tenant.core.tests.factories import make_user
+        clerk = make_user(perms=('accounting.view_journalentry',))
+        login(self.client, clerk)
+        r = self.client.get(reverse('accounting:accounting_dashboard'))
+        self.assertIsNone(r.context['stock_value_alerts'])
+        self.assertNotContains(r, 'فروق قيمة مخزون محتاجة مراجعة')
+        r = self.client.get(reverse('accounting:stock_value_alerts'))
+        self.assertEqual(r.status_code, 302)

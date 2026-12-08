@@ -1,6 +1,7 @@
 from django.urls import path
 from django.views.generic import RedirectView
 from . import intermediary_views
+from . import stock_value_alert_views
 from . import views
 from . import liquidity_views
 from . import accounting_dashboard_views
@@ -107,6 +108,9 @@ urlpatterns = [
     path('tax-settlement/', custody_views.tax_settlement_view, name='tax_settlement'),
     path('intermediaries/', intermediary_views.intermediaries, name='intermediaries'),
     path('account-mapping/', intermediary_views.account_mapping_view, name='account_mapping'),
+    path('stock-value-alerts/', stock_value_alert_views.stock_value_alerts, name='stock_value_alerts'),
+    path('stock-value-alerts/<int:pk>/review/', stock_value_alert_views.stock_value_alert_review,
+         name='stock_value_alert_review'),
     path('fiscal-years/', custody_views.fiscal_years_view, name='fiscal_years'),
     path('custody/', custody_views.custody_list, name='custody_list'),
     path('custody/<int:pk>/', custody_views.custody_detail, name='custody_detail'),

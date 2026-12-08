@@ -176,6 +176,25 @@ class SerialDamagedReturnTests(TestCase):
         self.assertEqual((self.serial.warehouse_id, self.serial.is_sold), (self.w.warehouse.id, False))
         assertInventoryMatchesLedger(self)
 
+    def test_the_returned_unit_comes_back_on_1140_at_its_cost(self):
+        """The unit's cost goes back on the inventory account and off cost of sales — not left as a 5000
+        «cost adjustment» (the serial has no batch, so the batches-vs-1140 check never saw it)."""
+        from django.db.models import Sum
+        from apps.tenant.accounting.models import JournalItem
+        from apps.tenant.inventory.models import StockMovement
+        from apps.tenant.inventory.stock_value import inventory_account_ids
+
+        def net(**f):
+            agg = JournalItem.objects.filter(entry__status='POSTED', **f).aggregate(d=Sum('debit'), c=Sum('credit'))
+            return (agg['d'] or D('0')) - (agg['c'] or D('0'))
+        self.assertEqual(self.give_back('SOUND').get('status'), 'success')
+        ret = Invoice.objects.get(invoice_type=Invoice.RETURN_SALE)
+        self.assertEqual(ret.lines.get().cogs_amount, D('5000'))
+        self.assertEqual(net(account_id__in=inventory_account_ids()), D('5000'))   # bought, sold, back
+        self.assertEqual(net(account__code='5100'), D('0'))                          # sold, then returned
+        self.assertFalse(StockMovement.objects.filter(movement_type__in=('COST_ADJ_IN', 'COST_ADJ_OUT')).exists())
+        assertInventoryMatchesLedger(self)
+
     def test_refused_without_a_damaged_warehouse(self):
         data = self.give_back('DAMAGED')
         self.assertEqual(data.get('status'), 'error')

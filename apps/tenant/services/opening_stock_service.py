@@ -276,6 +276,11 @@ def _update_or_create_product_opening_stock(product, warehouse, new_quantity, un
         new_total_val = money(consumed_val + new_remaining * unit_cost)
         delta_val = money(new_total_val - old_total_val)
 
+        if unit_cost != old_cost and new_remaining:
+            # the one revaluation: the cost of stock still on hand changes — its difference is a cost adjustment
+            from apps.tenant.inventory.stock_value import allow_revaluation
+            allow_revaluation()
+
         # Update batch
         batch.quantity_original = new_quantity
         batch.quantity_remaining = new_remaining

@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% load i18n %}
+
+{% block title %}{{ title }}{% endblock %}
+{% block extra_css %}{% include "invoicing/_van_css.html" %}{% endblock %}
+
+{% block content %}
+<div class="vn">
+    <div class="vn-panel">
+        <div class="vn-head"><h1>⚠️ {{ title }}</h1>
+            <span class="st PENDING" style="margin-inline-start:auto;">محتاجة مراجعة: {{ open_count }}</span></div>
+        <p class="note">عملية حركت المخزون وقيد حساب المخزون (1140) فيها اختلف عن قيمة حركاتها أكتر من المسموح
+            (تقريب لحد 0.05)، أو مكانش فيه صنف أو مخزن يتحط عليه الفرق. الفرق اتكتب «تسوية تكلفة» فالدفاتر متطابقة —
+            لكن السبب لازم يتراجع.</p>
+        <p><a class="vn-btn" href="?show={% if show == 'all' %}open{% else %}all{% endif %}">
+            {% if show == 'all' %}اللي محتاجة مراجعة بس{% else %}عرض الكل (واللي اتراجع){% endif %}</a></p>
+    </div>
+
+    <div class="vn-panel">
+        {% if alerts %}
+        <table class="tbl">
+            <thead><tr><th>التاريخ</th><th>المرجع</th><th>الفرق</th><th>الصنف</th><th>المخزن</th><th>التفاصيل</th><th></th></tr></thead>
+            <tbody>
+                {% for a in alerts %}
+                <tr {% if a.reviewed %}style="opacity:.55;"{% endif %}>
+                    <td>{{ a.date|date:"Y-m-d" }}</td>
+                    <td>{{ a.reference|default:"—" }}</td>
+                    <td><bdi dir="ltr">{{ a.gap|floatformat:"2g" }}</bdi></td>
+                    <td>{{ a.product.name|default:"—" }}</td>
+                    <td>{{ a.warehouse.name|default:"—" }}</td>
+                    <td><details><summary>عرض</summary><pre style="white-space:pre-wrap;font-size:.8rem;">{{ a.details }}</pre></details></td>
+                    <td>{% if a.reviewed %}اتراجع{% if a.reviewed_by %} — {{ a.reviewed_by.get_full_name|default:a.reviewed_by.username }}{% endif %}
+                        {% elif can_review %}<form method="post" action="{% url 'accounting:stock_value_alert_review' a.pk %}">{% csrf_token %}
+                        <button class="vn-btn">اتراجعت</button></form>{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p class="note">مفيش فروق محتاجة مراجعة.</p>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

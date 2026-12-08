@@ -4234,3 +4234,33 @@ class TaxType(models.Model):
             s = TaxIntegrationSettings.objects.first()
             return ((s.wht_subtype if s else '') or TaxIntegrationSettings._meta.get_field('wht_subtype').default)
         return ''
+
+
+class StockValueAlert(models.Model):
+    """An operation whose 1140 lines and stock movements differed beyond what its reason allows (or with no
+    product / warehouse to put the difference on) — inventory.stock_value. The cost adjustment was still written
+    (the books stay equal); this row is for the accountant to look into and mark reviewed."""
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='اتسجل')
+    date = models.DateField(verbose_name='التاريخ')
+    reference = models.CharField(max_length=200, blank=True, verbose_name='المرجع')
+    reason = models.CharField(max_length=20, blank=True, verbose_name='السبب المسموح')
+    gap = models.DecimalField(max_digits=20, decimal_places=4, verbose_name='الفرق')
+    product = models.ForeignKey('inventory.Product', on_delete=models.SET_NULL, null=True, blank=True,
+                                related_name='+', verbose_name='الصنف')
+    warehouse = models.ForeignKey('inventory.Warehouse', on_delete=models.SET_NULL, null=True, blank=True,
+                                  related_name='+', verbose_name='المخزن')
+    adjustment = models.ForeignKey('inventory.StockMovement', on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name='+', verbose_name='حركة التسوية')
+    details = models.TextField(blank=True, verbose_name='التفاصيل')
+    reviewed = models.BooleanField(default=False, db_index=True, verbose_name='اتراجع')
+    reviewed_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+                                    verbose_name='راجعه')
+    reviewed_at = models.DateTimeField(null=True, blank=True, verbose_name='وقت المراجعة')
+
+    class Meta:
+        ordering = ['-created_at']
+        verbose_name = 'فرق قيمة مخزون'
+        verbose_name_plural = 'فروق قيمة المخزون'
+
+    def __str__(self):
+        return f'{self.date} {self.reference} {self.gap}'
