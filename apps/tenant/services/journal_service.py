@@ -671,15 +671,37 @@ def post_purchase_invoice(invoice) -> 'JournalEntry':
 
     items_to_create = []
 
-    # Dr: Inventory (net cost)
-    inventory_value, price_gap = net_subtotal, Decimal('0')
+    # SERVICE lines (transport, installation…): an expense — the product's own expense account, else
+    # «مصروفات خدمات مشتراة» (5270, ربط الحسابات) — never the inventory account
+    from django.db.models import Sum as _Sum
+    services = {}
+    for row in (invoice.lines.filter(product__product_type='SERVICE').order_by()
+                .values('product__expense_account_id').annotate(net=_Sum('subtotal'))):
+        services[row['product__expense_account_id']] = (services.get(row['product__expense_account_id'],
+                                                                      Decimal('0')) + money(row['net'] or 0))
+    services_total = sum(services.values(), Decimal('0'))
+    if services_total:
+        from apps.tenant.accounting.models import Account
+        from apps.tenant.accounting.promotions_account import purchased_services_account
+        for acc_id, amount in services.items():
+            if not amount:
+                continue
+            acc = (Account.objects.filter(pk=acc_id, is_active=True).first() if acc_id else None) \
+                or purchased_services_account()
+            items_to_create.append(JournalItem(            # the whole entry is mirrored below for a return
+                entry=entry, account=acc, debit=amount if amount > 0 else Decimal('0'),
+                credit=-amount if amount < 0 else Decimal('0'),
+                description=f'خدمات مشتراة - {invoice.invoice_number}'
+            ))
+
+    # Dr: Inventory (the goods' net cost)
+    goods_net = net_subtotal - services_total
+    inventory_value, price_gap = goods_net, Decimal('0')
     if is_return:
-        from django.db.models import Sum as _Sum
-        goods = invoice.lines.exclude(product__product_type='SERVICE').aggregate(
-            net=_Sum('subtotal'), cost=_Sum('cogs_amount'))
-        goods_net, goods_cost = goods['net'] or Decimal('0'), goods['cost'] or Decimal('0')
+        goods_cost = invoice.lines.exclude(product__product_type='SERVICE').aggregate(
+            cost=_Sum('cogs_amount'))['cost'] or Decimal('0')
         if goods_cost > 0:
-            inventory_value = net_subtotal - goods_net + goods_cost      # stock leaves at its batch cost
+            inventory_value = goods_cost                                  # stock leaves at its batch cost
             price_gap = goods_net - goods_cost                            # + : returned above cost
     if inventory_value > 0:
         items_to_create.append(JournalItem(

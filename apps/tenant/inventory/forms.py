@@ -35,7 +35,7 @@ class ProductForm(BaseGlassForm):
     class Meta:
         model = Product
         fields = [
-            'name', 'name_en', 'product_type', 'has_imei', 'has_serial', 'barcode', 'sku', 'egs_code', 'gpc_code',
+            'name', 'name_en', 'product_type', 'expense_account', 'has_imei', 'has_serial', 'barcode', 'sku', 'egs_code', 'gpc_code',
             'category', 'sale_price', 'min_sale_price', 'is_taxable',
             'min_stock_level', 'max_stock_level', 'is_active',
             'allow_negative_stock', 'has_expiry', 'description', 'image'
@@ -45,6 +45,9 @@ class ProductForm(BaseGlassForm):
         super().__init__(*args, **kwargs)
         if 'barcode' in self.fields:
             self.fields['barcode'].required = True
+        if 'expense_account' in self.fields:              # a posting (leaf) expense account
+            self.fields['expense_account'].queryset = self.fields['expense_account'].queryset.filter(
+                children__isnull=True).order_by('code')
         if 'egs_code' in self.fields:
             self.fields['egs_code'].help_text = ('اختياري: اتركه فارغاً — يُرسل الصنف بكود EGS لفئته. '
                                                  'أكواد الفئات من: منظومة الضرائب ← تسجيل أكواد الأصناف.')
@@ -53,6 +56,12 @@ class ProductForm(BaseGlassForm):
             self.fields['image'].help_text = 'تُحوَّل الصورة تلقائياً إلى WebP خفيف (أقصى بُعد 800px).'
 
     IMAGE_MAX_BYTES = 15 * 1024 * 1024
+
+    def clean(self):
+        data = super().clean()
+        if data.get('product_type') != 'SERVICE':
+            data['expense_account'] = None                 # only a service carries one
+        return data
 
     def clean_barcode(self):
         """The main barcode must not be another product's / unit's / extra barcode."""

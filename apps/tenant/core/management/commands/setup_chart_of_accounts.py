@@ -127,8 +127,10 @@ def setup_chart_of_accounts_data():
     _get_or_create(code='5242', defaults={'name': 'مصروف مياه', 'account_type': Account.EXPENSE, 'parent': op_exp, 'allow_direct_payment': True})
     _get_or_create(code='5250', defaults={'name': 'مصاريف تالف وهالك وعجز مخزون', 'account_type': Account.EXPENSE, 'parent': op_exp, 'allow_direct_payment': False})
     # the cost of the free goods of «اشتري X خد Y» promotions — found by its MAPPING (5260 may be taken by hand)
-    from apps.tenant.accounting.promotions_account import ensure_promotions_account
+    from apps.tenant.accounting.promotions_account import ensure_promotions_account, ensure_purchased_services_account
     ensure_promotions_account(op_exp)
+    # a purchase's service lines (transport, installation…) — an expense, never the inventory account
+    ensure_purchased_services_account(op_exp)
     
     admin_exp, _ = _get_or_create(code='5300', defaults={'name': 'مصاريف إدارية وعمولات بنكية', 'account_type': Account.EXPENSE, 'parent': exp, 'allow_direct_payment': False})
     _get_or_create(code='5305', defaults={'name': 'عمولات ماكينات الدفع والمحافظ والبنوك', 'account_type': Account.EXPENSE, 'parent': admin_exp, 'allow_direct_payment': False})

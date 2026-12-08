@@ -88,7 +88,36 @@ class MovementsAreTheLedgerOf1140Tests(TestCase):
         self.stocktake('IN', D('2'), D('5'))
         self.stocktake('OUT', D('1'), D('5'))
 
+        self.assert_every_day_matches()
         self.assertTrue(StockMovement.objects.filter(movement_type__in=COST_ADJ_TYPES, quantity=0).exists())
+        assertInventoryMatchesLedger(self)
+
+    def test_an_old_opening_draft_posted_today_moves_its_movements_to_today(self):
+        from django.contrib.contenttypes.models import ContentType
+        from apps.tenant.accounting.models import JournalEntry
+        from apps.tenant.inventory.models import Product, StockMovement
+        from apps.tenant.inventory.movement_date import stock_document_date
+        from apps.tenant.services.fifo_engine import add_inventory_batch
+        from apps.tenant.services.opening_stock_service import update_or_create_product_opening_stock as upd
+        p, wh, old = self.w.product, self.w.warehouse, self.day(20)
+        with stock_document_date(old):                     # an opening entered long ago, its entry left a draft
+            add_inventory_batch(product=p, warehouse=wh, quantity=D('10'), unit_cost=D('5'),
+                                batch_number='رصيد-قديم', reference=f'رصيد افتتاحي - {p.id}',
+                                movement_type='OPENING_BALANCE', update_last_purchase_price=False)
+        draft = JournalEntry.objects.create(
+            date=old, reference=f'OPN-PRD-{p.id}-{wh.id}', description='رصيد أول المدة (مسودة)',
+            status=JournalEntry.DRAFT, content_type=ContentType.objects.get_for_model(Product), object_id=p.id)
+        upd(p, wh, D('10'), D('5'), user=self.w.admin)       # posted now
+        draft.refresh_from_db()
+        opening = StockMovement.objects.get(product=p, movement_type='OPENING_BALANCE')
+        today = timezone.localdate()
+        self.assertEqual((draft.status, draft.date, opening.document_date), (JournalEntry.POSTED, today, today))
+        self.assertFalse(StockMovement.objects.filter(movement_type__in=COST_ADJ_TYPES).exists())
+        self.assert_every_day_matches()
+        assertInventoryMatchesLedger(self)
+
+    def assert_every_day_matches(self):
+        from apps.tenant.inventory.models import StockMovement
         first = StockMovement.objects.order_by('document_date').first().document_date
         day = first - datetime.timedelta(days=1)
         while day <= timezone.localdate():

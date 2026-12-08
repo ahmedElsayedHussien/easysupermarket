@@ -209,6 +209,14 @@ class Product(models.Model):
         max_length=15, choices=PRODUCT_TYPE_CHOICES, default='PRODUCT',
         verbose_name=_('نوع المنتج')
     )
+    # a SERVICE bought on a purchase invoice is an expense here (empty: «مصروفات خدمات مشتراة» — ربط الحسابات),
+    # never the inventory account
+    expense_account = models.ForeignKey(
+        'accounting.Account', on_delete=models.PROTECT, null=True, blank=True, related_name='service_products',
+        limit_choices_to={'account_type': 'EXPENSE', 'is_active': True},
+        verbose_name=_('حساب مصروف الخدمة'),
+        help_text=_('للخدمات بس: فاتورة الشراء بتقيّد الخدمة عليه. فاضي = «مصروفات خدمات مشتراة».'),
+    )
     has_serial = models.BooleanField(
         default=False, verbose_name=_('له رقم تسلسلي (S/N)')
     )

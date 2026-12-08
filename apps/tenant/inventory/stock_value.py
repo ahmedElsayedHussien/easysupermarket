@@ -47,6 +47,7 @@ class _Operation:
     def __init__(self, product=None, warehouse=None, reference=''):
         self.product, self.warehouse, self.reference = product, warehouse, reference
         self.movements = []                   # the movements written (ids are read back: a savepoint may undo some)
+        self.seen = set()                     # their ids (a movement is counted once)
         self.entries = []                     # the entries posted
 
 
@@ -72,7 +73,8 @@ def stock_operation(product=None, warehouse=None, reference=''):
 
 def collect_movement(movement):
     op = _OPERATION.get()
-    if op is not None:
+    if op is not None and movement.pk not in op.seen:
+        op.seen.add(movement.pk)
         op.movements.append(movement)
 
 

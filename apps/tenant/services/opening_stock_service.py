@@ -328,6 +328,15 @@ def _update_or_create_product_opening_stock(product, warehouse, new_quantity, un
                     description=f'تسوية رصيد أول المدة رأس المال - {prod_locked.name}'
                 )
             if new_total_val > Decimal('0'):
+                # the entry and the batch's opening movements carry ONE date (``today``, set above): the draft
+                # never reached 1140, so its movements move to the day it does — and the entry posts their value
+                # (they join this operation: no cost adjustment repeats it)
+                from apps.tenant.inventory.stock_value import collect_movement
+                opening_moves = StockMovement.objects.filter(
+                    batch=batch, movement_type__in=('OPENING_BALANCE', 'OPENING_ADJ_IN', 'OPENING_ADJ_OUT'))
+                opening_moves.exclude(document_date=today).update(document_date=today)
+                for m in opening_moves:
+                    collect_movement(m)
                 dedicated_entry.post(user)        # lines first, then the checked posting
             je = dedicated_entry
         else:

@@ -763,9 +763,6 @@ def _generate_quotation_number() -> str:
     return f'{full_prefix}{num:05d}'
 
 
-# Notes prefix written by the legacy confirm_quotation() (which deducted stock on confirm)
-LEGACY_QUOTATION_OUT_NOTE = 'ترحيل عرض سعر رقم'
-LEGACY_QUOTATION_RESTORE_NOTE = 'استرجاع مخزون عرض سعر'
 
 
 class Quotation(_TaxDisplay, models.Model):
@@ -900,62 +897,6 @@ class Quotation(_TaxDisplay, models.Model):
             raise ValidationError('لا يمكن تأكيد عرض سعر بدون بنود.')
         self.status = self.POSTED
         self.save(update_fields=['status', 'updated_at'])
-
-    # ------------------------------------------------------------------
-    # Legacy stock handling (quotations confirmed by the old logic deducted stock)
-    # ------------------------------------------------------------------
-    def legacy_stock_movements(self):
-        """OUT movements created by the old confirm_quotation() for this quotation."""
-        from apps.tenant.inventory.models import StockMovement
-        if not self.quotation_number:
-            return StockMovement.objects.none()
-        return StockMovement.objects.filter(
-            reference=self.quotation_number,
-            movement_type='OUT',
-            notes__startswith=LEGACY_QUOTATION_OUT_NOTE,
-        )
-
-    def has_unrestored_legacy_stock(self):
-        from apps.tenant.inventory.models import StockMovement
-        if not self.legacy_stock_movements().exists():
-            return False
-        return not StockMovement.objects.filter(
-            reference=self.quotation_number,
-            notes__startswith=LEGACY_QUOTATION_RESTORE_NOTE,
-        ).exists()
-
-    def restore_legacy_stock(self):
-        """
-        Puts back stock that the old confirm_quotation() deducted (same product,
-        warehouse, quantity and unit cost of every consumed batch). Idempotent.
-        Returns the list of (product, warehouse, qty, unit_cost) restored.
-        """
-        from django.db import transaction
-        from apps.tenant.services.fifo_engine import add_inventory_batch
-
-        restored = []
-        with transaction.atomic():
-            # Lock the quotation row so two restores cannot run concurrently
-            Quotation.objects.select_for_update(of=('self',)).filter(pk=self.pk).first()
-            if not self.has_unrestored_legacy_stock():
-                return restored
-            for mv in self.legacy_stock_movements().select_related('product', 'warehouse', 'batch'):
-                if mv.quantity <= 0:
-                    continue
-                add_inventory_batch(
-                    product=mv.product,
-                    warehouse=mv.warehouse,
-                    quantity=mv.quantity,
-                    unit_cost=mv.unit_cost or Decimal('0'),
-                    expiry_date=getattr(mv.batch, 'expiry_date', None) if mv.batch_id else None,
-                    batch_number=f'QUOTE-RESTORE-{self.quotation_number}'[:100],
-                    reference=self.quotation_number,
-                    movement_type='RETURN_IN',
-                    update_last_purchase_price=False,
-                    notes=f'{LEGACY_QUOTATION_RESTORE_NOTE} {self.quotation_number}',
-                )
-                restored.append((mv.product, mv.warehouse, mv.quantity, mv.unit_cost))
-        return restored
 
     def convert_to_invoice(self, user=None):
         """«تحويل»: the office invoice's path (invoicing.office_sale.convert_quotation) — returns the POSTED invoice;

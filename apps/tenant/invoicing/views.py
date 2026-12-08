@@ -2676,9 +2676,6 @@ def quotation_edit(request, quotation_id):
         elif form.is_valid() and formset.is_valid():
             from django.db import transaction
             with transaction.atomic():
-                # Quotations confirmed under the old logic deducted stock; give it back
-                # before the lines/warehouse change (quotations no longer move stock).
-                quotation.restore_legacy_stock()
                 form.save()
                 formset.save()
                 from .line_taxes import apply_quotation_taxes
@@ -2732,7 +2729,6 @@ def quotation_delete(request, quotation_id):
         num = quotation.quotation_number
         try:
             with transaction.atomic():
-                quotation.restore_legacy_stock()
                 quotation.delete()
         except Exception as e:
             messages.error(request, f'تعذر حذف عرض السعر: {str(e)}')

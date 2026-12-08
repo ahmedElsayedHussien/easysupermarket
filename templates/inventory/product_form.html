@@ -465,6 +465,17 @@
         }
     }
 
+    // the expense account: a service's only
+    const expenseAccount = document.getElementById('id_expense_account');
+    function toggleExpenseAccount() {
+        const wrap = expenseAccount ? expenseAccount.closest('.form-group, .col-md-4, div') : null;
+        if (wrap) wrap.style.display = (productTypeSelect && productTypeSelect.value === 'SERVICE') ? '' : 'none';
+    }
+    if (productTypeSelect && expenseAccount) {
+        productTypeSelect.addEventListener('change', toggleExpenseAccount);
+        toggleExpenseAccount();
+    }
+
     if (productTypeSelect) {
         productTypeSelect.addEventListener('change', handleProductTypeChange);
         handleProductTypeChange(); // Run on load

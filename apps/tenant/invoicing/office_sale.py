@@ -575,12 +575,11 @@ def convert_quotation(quotation, user):
     """«تحويل» a quotation: the office invoice's own path, on credit, in one transaction — save_office_sale with its
     lines and quoted prices (linked to it), then post_office_sale. So every rule of a sale applies: the credit limit
     and the overdue block, no credit to the walk-in customer, a quotation confirmed, valid and for that customer,
-    the discount cap, no van, the bonus earned. Stock an old confirmed quotation took is put back first.
+    the discount cap, no van, the bonus earned.
     Returns the posted invoice; ValidationError (nothing saved) with a hint to open it as an office sale."""
     from .models import Quotation
     try:
         with transaction.atomic():
-            quotation.restore_legacy_stock()
             q = Quotation.objects.select_for_update(of=('self',)).select_related('partner').get(pk=quotation.pk)
             check_quotation_open(q)
             _prices, reason = quotation_prices(q, timezone.localdate(), q.partner)
