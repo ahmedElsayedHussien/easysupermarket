@@ -64,9 +64,12 @@ class OpeningEditVisibilityTests(TestCase):
         from apps.tenant.services.opening_stock_service import update_or_create_product_opening_stock as upd
         upd(self.p, self.w.warehouse, D('10'), D('50'), user=self.w.admin)
         upd(self.p, self.w.warehouse, D('6'), D('50'), user=self.w.admin)      # 10 -> 6
-        n = StockMovement.objects.filter(product=self.p).count()
+        goods = StockMovement.objects.filter(product=self.p).exclude(movement_type__in=['COST_ADJ_IN', 'COST_ADJ_OUT'])
+        n = goods.count()
         upd(self.p, self.w.warehouse, D('6'), D('70'), user=self.w.admin)      # cost only
-        self.assertEqual(StockMovement.objects.filter(product=self.p).count(), n)   # no quantity movement
+        self.assertEqual(goods.count(), n)                                       # no quantity movement
+        adj = StockMovement.objects.get(product=self.p, movement_type='COST_ADJ_IN')   # the revaluation's value
+        self.assertEqual((adj.quantity, adj.value), (D('0'), D('120')))          # 6 × (70 − 50)
         mv = StockMovement.objects.filter(product=self.p, warehouse=self.w.warehouse)
         ins = mv.filter(movement_type__in=['OPENING_BALANCE', 'OPENING_ADJ_IN']).aggregate(s=Sum('quantity'))['s']
         outs = mv.filter(movement_type='OPENING_ADJ_OUT').aggregate(s=Sum('quantity'))['s'] or 0
