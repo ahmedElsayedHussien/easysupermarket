@@ -183,6 +183,46 @@ def _totals(ds, qs, needed, ratio_keys, measures=None):
     return _ratios(ds, ratio_keys, values)
 
 
+def _query_parts(ds, parts, dims, needed, ratio_keys, sort='', desc=True, top=0, limit=SCREEN_MAX_ROWS):
+    """_query over a source's parts: one part — the database sorts and cuts; more — each part grouped, the rows of
+    the same keys summed, then sorted and cut here."""
+    if len(parts) == 1:
+        qs, measures = parts[0]
+        return _query(ds, qs, dims, needed, ratio_keys, sort, desc, top, limit, measures)
+    merged = {}
+    for qs, measures in parts:
+        for r in _query(ds, qs, dims, needed, ratio_keys, limit=limit, measures=measures):
+            key = tuple(v for _, v, _ in r['keys'])
+            if key not in merged:
+                merged[key] = r
+            else:
+                values = merged[key]['values']
+                for k in needed:
+                    values[k] = (values.get(k) or Decimal('0')) + (r['values'].get(k) or Decimal('0'))
+    rows = list(merged.values())
+    for r in rows:
+        _ratios(ds, ratio_keys, r['values'])
+    if sort:
+        none_last = Decimal('-1e30') if desc else Decimal('1e30')
+        rows.sort(key=lambda x: x['values'].get(sort) if x['values'].get(sort) is not None else none_last,
+                  reverse=desc)
+    else:
+        rows.sort(key=lambda x: tuple((v is None, str(v) if v is not None else '') for _, v, _ in x['keys']))
+    if top:
+        rows = rows[:top]
+    return rows[:limit + 1]
+
+
+def _totals_parts(ds, parts, needed, ratio_keys):
+    if len(parts) == 1:
+        return _totals(ds, parts[0][0], needed, ratio_keys, parts[0][1])
+    values = {}
+    for qs, measures in parts:
+        for k, v in _totals(ds, qs, needed, [], measures).items():
+            values[k] = (values.get(k) or Decimal('0')) + (v or Decimal('0'))
+    return _ratios(ds, ratio_keys, values)
+
+
 def _compare_cell(cur, prev):
     if cur is None and prev is None:
         return None
@@ -224,26 +264,26 @@ def _run(selection, request, limit):
     desc = selection.direction != 'asc'
 
     def scoped(start, end):
-        qs, measures = ds.source(request, start, end)
-        return _search(_apply_filters(qs, ds, filters), ds, selection.q), measures
+        return [(_search(_apply_filters(qs, ds, filters), ds, selection.q), measures)
+                for qs, measures in ds.sources(request, start, end)]
 
-    qs, measures = scoped(date_from, date_to)
-    rows = _query(ds, qs, dims, needed, ratio_keys, sort, desc, selection.top, limit, measures)
+    parts = scoped(date_from, date_to)
+    rows = _query_parts(ds, parts, dims, needed, ratio_keys, sort, desc, selection.top, limit)
     truncated = len(rows) > limit
     rows = rows[:limit]
-    result = Result(selection, ds, dims, columns, rows, _totals(ds, qs, needed, ratio_keys, measures), date_from,
+    result = Result(selection, ds, dims, columns, rows, _totals_parts(ds, parts, needed, ratio_keys), date_from,
                     date_to, next_dim=next_dim(ds, selection), filters=filters, truncated=truncated)
     if selection.d2:
-        result.row_totals = _query(ds, qs, [selection.d1], needed, ratio_keys, sort, desc, 0, limit,
-                                   measures)[:limit]
-        result.col_totals = _query(ds, qs, [selection.d2], needed, ratio_keys, '', desc, 0, limit, measures)[:limit]
+        result.row_totals = _query_parts(ds, parts, [selection.d1], needed, ratio_keys, sort, desc, 0,
+                                         limit)[:limit]
+        result.col_totals = _query_parts(ds, parts, [selection.d2], needed, ratio_keys, '', desc, 0, limit)[:limit]
 
     other = periods.compare_for(ds, date_from, date_to, selection.compare)         if selection.compare in ('previous', 'last_year') else None
     if other:
-        cqs, cmeasures = scoped(*other)
+        cparts = scoped(*other)
         prev_rows = {tuple(v for _, v, _ in r['keys']): r['values']
-                     for r in _query(ds, cqs, dims, needed, ratio_keys, limit=limit, measures=cmeasures)}
-        prev_totals = _totals(ds, cqs, needed, ratio_keys, cmeasures)
+                     for r in _query_parts(ds, cparts, dims, needed, ratio_keys, limit=limit)}
+        prev_totals = _totals_parts(ds, cparts, needed, ratio_keys)
         for r in rows:
             prev = prev_rows.get(tuple(v for _, v, _ in r['keys']), {})
             r['compare'] = {k: _compare_cell(r['values'].get(k), prev.get(k)) for k in shown}

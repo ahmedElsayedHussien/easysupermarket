@@ -3,10 +3,13 @@
 stock_movements: every StockMovement on its DOCUMENT date — in (+) / out (−) by its type (the item card's own
 lists), the value is the movement's own (cost adjustments: value only).
 
-stock_balance: a picture on one date ('as_of'). Today: the batches (InventoryBatch, negative ones included) — the
-figure that matches account 1140. An earlier date: the movements up to it (the quantity exact, the value = 1140 up to
+stock_balance: a picture on one date ('as_of'). Today: the batches (InventoryBatch, negative ones included) AND
+the serial-numbered units in a warehouse (a serial has no batch: each at its own cost) — the figure that matches
+account 1140 (inventory.stock_value.stock_on_hand_value). An earlier date: the movements up to it (the quantity exact, the value = 1140 up to
 that date)."""
-from django.db.models import Count, F, Q
+from decimal import Decimal
+
+from django.db.models import Count, F, Q, Value
 from django.utils import timezone
 from django.utils.functional import cached_property
 
@@ -94,6 +97,11 @@ FROM_BATCHES = {
     'value': Measure('القيمة', lambda: plain_sum(BATCH_VALUE), permission=COST_PERMISSION),
     'products': PRODUCTS,
 }
+FROM_SERIALS = {                       # a serial-numbered unit in a warehouse: quantity 1, its own cost
+    'qty': Measure('الكمية', lambda: plain_sum(Value(Decimal('1'))), 'qty'),
+    'value': Measure('القيمة', lambda: plain_sum(F('actual_cost')), permission=COST_PERMISSION),
+    'products': PRODUCTS,
+}
 FROM_MOVEMENTS = {
     'qty': Measure('الكمية', lambda: signed_sum(F('quantity'), IS_OUT), 'qty'),
     'value': Measure('القيمة', lambda: signed_sum(VALUE, IS_OUT), permission=COST_PERMISSION),
@@ -124,11 +132,23 @@ class StockBalance(Dataset):
         return _branch_scoped(StockMovement.objects.filter(document_date__lte=day), request,
                               self.allowed(request.user))
 
+    def serials_in_stock(self, request):
+        from apps.tenant.inventory.models import SerialItem
+        return _branch_scoped(SerialItem.objects.filter(warehouse__isnull=False, is_sold=False, is_returned=False),
+                              request, self.allowed(request.user))
+
     def source(self, request, date_from, date_to):
         """Today (or later): the batches. An earlier date: the movements up to the end of it."""
         if date_to >= timezone.localdate():
             return self.base_queryset(request), FROM_BATCHES
         return self.movements_until(request, date_to), FROM_MOVEMENTS
+
+    def sources(self, request, date_from, date_to):
+        """Today (or later): the batches AND the serial-numbered units in stock (a serialized product has no
+        batch, so the two never share a product). An earlier date: the movements."""
+        if date_to >= timezone.localdate():
+            return [(self.base_queryset(request), FROM_BATCHES), (self.serials_in_stock(request), FROM_SERIALS)]
+        return [self.source(request, date_from, date_to)]
 
     @cached_property
     def dimensions(self):

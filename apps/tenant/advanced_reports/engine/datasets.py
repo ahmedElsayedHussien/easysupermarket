@@ -176,6 +176,13 @@ class Dataset:
                                                    f'{self.date_field}__lte': date_to})
         return qs, self.measures
 
+    def sources(self, request, date_from, date_to):
+        """[(queryset, measures), …] summed into one report — one part (``source``) unless the figures live in
+        more than one table (stock on hand: the batches AND the serial-numbered units). The parts share the
+        dimension paths and the measure keys; a two-level count (products) is summed, so its groups must not
+        overlap between the parts."""
+        return [self.source(request, date_from, date_to)]
+
     def visible(self, user, keys):
         """The measure / ratio keys of ``keys`` the user may see (a ratio needs its measures too)."""
         out = []

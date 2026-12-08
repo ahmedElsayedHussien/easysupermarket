@@ -216,6 +216,52 @@ class StockTests(Base):
         self.assertEqual((adj.quantity, adj.value, adj.product_id), (D('0'), D('10'), self.w.product.pk))
         assertInventoryMatchesLedger(self)
 
+    def test_today_counts_the_serial_numbered_units_in_stock(self):
+        """A serial-numbered unit has no batch: today's balance is the batches AND the units in a warehouse, each
+        at its own cost — the figure 1140 holds; a sold one is not counted."""
+        from apps.tenant.inventory.models import SerialItem
+        from apps.tenant.invoicing.models import Invoice, InvoiceLine
+        from apps.tenant.services.invoice_service import confirm_invoice
+        phone = make_product(self.w.category, 'موبايل سيريال', barcode='6221000000949', product_type='SERIALIZED')
+        units = [SerialItem.objects.create(product=phone, imei_1=imei, actual_cost=D('5000'))
+                 for imei in ('356938035643809', '356938035643817')]
+        bought = make_invoice(self.w, 'PURCHASE', lines=[], confirm=False, payment_type='CREDIT')
+        for u in units:
+            InvoiceLine.objects.create(invoice=bought, product=phone, quantity=D('1'), unit_price=D('5000'),
+                                       serial_item=u)
+        bought.recalculate_totals()
+        confirm_invoice(bought.id)
+        sale = make_invoice(self.w, lines=[], confirm=False, payment_type='CREDIT')
+        InvoiceLine.objects.create(invoice=sale, product=phone, quantity=D('1'), unit_price=D('6000'),
+                                   serial_item=units[0])
+        sale.recalculate_totals()
+        confirm_invoice(sale.id)
+        self.assertEqual(Invoice.objects.filter(status=Invoice.POSTED).count(), 2)
+        make_invoice(self.w, 'PURCHASE', lines=[(self.w.product, 10, 4)], payment_type='CREDIT')
+
+        t = self.balance_on(TODAY, measures=('qty', 'value', 'products'))
+        self.assertEqual((t['qty'], t['value'], t['products']), (D('11'), D('5040'), 2))
+        self.assertEqual(t['value'], balance('1140'))
+        rows = {r['keys'][0][1]: r['values'] for r in
+                self.engine('stock_balance', 'product', ['qty', 'value'], period='today', sort='value').rows}
+        self.assertEqual(rows[phone.pk], {'qty': D('1'), 'value': D('5000')})
+        self.assertEqual(rows[self.w.product.pk], {'qty': D('10'), 'value': D('40')})
+        r = self.engine('stock_balance', 'product', ['value'], period='today', sort='value')
+        self.assertEqual([x['keys'][0][1] for x in r.rows], [phone.pk, self.w.product.pk])     # sorted across both
+        by_wh = self.engine('stock_balance', 'warehouse', ['qty', 'value'], period='today').rows
+        self.assertEqual([(x['keys'][0][1], x['values']['qty'], x['values']['value']) for x in by_wh],
+                         [(self.w.warehouse.pk, D('11'), D('5040'))])
+        pivot = self.engine('stock_balance', 'warehouse', ['value'], d2='product', period='today', view='pivot')
+        self.assertEqual(pivot.totals['value'], D('5040'))
+        self.assertEqual(sorted(x['values']['value'] for x in pivot.col_totals), [D('40'), D('5000')])
+        only_phone = self.balance_on(TODAY, phone)
+        self.assertEqual((only_phone['qty'], only_phone['value']), (D('1'), D('5000')))
+        r = self.client.get(screen_url(Selection('stock_balance', d1='category', measures=['qty', 'value'],
+                                                 period='today', compare='previous')))
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.context['result'].totals['value'], D('5040'))
+        assertInventoryMatchesLedger(self)
+
     def test_net_movement_of_a_period_is_the_change_of_the_balance(self):
         self.history()
         for start, end in ((self.day(45), self.day(15)), (self.day(30), TODAY), (self.day(60), self.day(6))):
