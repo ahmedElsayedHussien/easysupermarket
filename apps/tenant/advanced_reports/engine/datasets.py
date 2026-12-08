@@ -75,6 +75,14 @@ class Attribute:
 
 
 @dataclass(frozen=True)
+class Option:
+    """An on/off choice of a source («اعرض قيود الإقفال»): while it is off, the rows ``hides()`` matches are left
+    out (a Q, built when the report runs)."""
+    label: str
+    hides: Callable
+
+
+@dataclass(frozen=True)
 class Dimension:
     label: str
     group: object                         # a field path or an expression the rows are grouped by
@@ -200,6 +208,7 @@ class Dataset:
     dimensions = {}
     measures = {}
     ratios = {}
+    options = {}                          # {key: Option}
 
     def allowed(self, user):
         return not self.permission or user.has_perm(self.permission)

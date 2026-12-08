@@ -4,12 +4,19 @@ from .engine.definition import Preset, Selection
 from .engine.registry import register_dataset, register_preset
 from .sources.purchase_lines import PurchaseLines
 from .sources.sales_lines import SalesLines
+from .sources.cheques import OPEN, Cheques
+from .sources.ledger import AccountBalances, CashMovements, JournalLines
 from .sources.stock import StockBalance, StockMovements
 
+# the section's page shows them in this order: المبيعات / المشتريات / المخزون / الحسابات / الخزن والشيكات
 register_dataset(SalesLines())
 register_dataset(PurchaseLines())
 register_dataset(StockMovements())
 register_dataset(StockBalance())
+register_dataset(JournalLines())
+register_dataset(AccountBalances())
+register_dataset(CashMovements())
+register_dataset(Cheques())
 
 SALES = 'المبيعات'
 TIME = 'الوقت'
@@ -120,5 +127,63 @@ for p in (
     Preset('movements_by_type', 'حركة الأصناف حسب النوع',
            M('movement_type', ['qty_in', 'qty_out', 'net_qty', 'net_value', 'movements'], drill=['product']), STOCK,
            'اختار صنف من الفلاتر علشان تشوف حركته'),
+):
+    register_preset(p)
+
+
+# --- accounts ------------------------------------------------------------------------------------------------------
+def J(d1, measures, **kw):
+    return Selection('journal_lines', d1=d1, measures=list(measures), **kw)
+
+
+ACCOUNTS = 'الحسابات'
+for p in (
+    Preset('expenses_account_month', 'المصروفات حسب الحساب × الشهر',
+           J('account', ['net'], d2='month', period='this_year', view='pivot',
+             filters={'account_type': ['EXPENSE']}), ACCOUNTS, 'الحسابات صفوف والشهور أعمدة'),
+    Preset('revenue_branch_month', 'الإيرادات حسب الفرع × الشهر',
+           J('branch', ['net_by_nature'], d2='month', period='this_year', view='pivot',
+             filters={'account_type': ['REVENUE']}), ACCOUNTS, 'الفرع من المستند اللي عمل القيد'),
+    Preset('account_by_document_type', 'حركة حساب حسب نوع المستند',
+           J('document_type', ['debit', 'credit', 'net', 'entries'], drill=['entry']), ACCOUNTS,
+           'اختار الحساب من الفلاتر'),
+    Preset('account_balances_on_date', 'أرصدة الحسابات في تاريخ',
+           Selection('account_balances', d1='parent_account', measures=['debit', 'credit', 'net_by_nature'],
+                     period='today', drill=['account']), ACCOUNTS,
+           'الحساب الرئيسي، وانزل منه للحسابات — نفس رصيد آخر المدة في ميزان المراجعة'),
+):
+    register_preset(p)
+
+
+# --- money boxes and cheques ---------------------------------------------------------------------------------------
+def C(d1, measures, **kw):
+    return Selection('cash_movements', d1=d1, measures=list(measures), **kw)
+
+
+def Q(d1, measures, **kw):
+    return Selection('cheques', d1=d1, measures=list(measures), **kw)
+
+
+MONEY = 'الخزن والشيكات'
+for p in (
+    Preset('cash_box_daily', 'حركة كل خزنة يوم بيوم', C('treasury', ['received', 'paid', 'net'], d2='day'), MONEY,
+           'كل خزنة وتحتها أيامها، وإجمالي الخزنة تحتها'),
+    Preset('collections_by_rep', 'التحصيلات حسب المندوب',
+           C('sales_rep', ['received', 'movements'], sort='received',
+             filters={'document_type': ['VCH_RECEIPT', 'INV_SALE']}, drill=['partner']), MONEY,
+           'سندات القبض وفواتير البيع اللي دخلت خزن المناديب'),
+    Preset('payments_by_supplier', 'المدفوعات حسب المورد',
+           C('partner', ['paid', 'movements'], sort='paid',
+             filters={'document_type': ['VCH_PAYMENT', 'INV_PURCHASE']}, drill=['entry']), MONEY),
+    Preset('cash_by_document_type', 'المقبوض والمدفوع حسب نوع المستند',
+           C('document_type', ['received', 'paid', 'net', 'movements'], drill=['entry']), MONEY),
+    Preset('cheque_due_schedule', 'جدول استحقاق الشيكات (أسبوع × اتجاه)',
+           Q('week', ['amount', 'count'], d2='direction', period='this_year', view='pivot', pivot_measure='amount',
+             filters={'status': list(OPEN)}), MONEY, 'الشيكات اللي لسه ما اتحصلتش أو ما اتصرفتش'),
+    Preset('bounced_cheques_by_customer', 'الشيكات المرتدة حسب العميل',
+           Q('partner', ['amount', 'count'], period='this_year', sort='amount', drill=['cheque'],
+             filters={'status': ['BOUNCED'], 'direction': ['RECEIVABLE']}), MONEY),
+    Preset('cheques_by_bank', 'الشيكات حسب البنك',
+           Q('bank', ['amount', 'count'], period='this_year', sort='amount', drill=['cheque']), MONEY),
 ):
     register_preset(p)

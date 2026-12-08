@@ -272,6 +272,7 @@ def source(request, dataset):
            'dimensions': [(k, d.label) for k, d in ds.dimensions.items()],
            'measures': [(k, (ds.measures.get(k) or ds.ratios.get(k)).label, k in sel.measures)
                         for k in ds.visible(request.user, [*ds.measures, *ds.ratios])],
+           'source_options': [(k, o.label, k in sel.options) for k, o in ds.options.items()],
            'can_share': request.user.has_perm(SHARE_PERMISSION),
            'query': sel.query(), 'export_url': screen_url(sel, export='excel'),
            'dims_state': {'dims': sel.dims, 'attrs': sel.attrs, 'max': MAX_DIMS, 'two_dim_views': TWO_DIM_VIEWS,

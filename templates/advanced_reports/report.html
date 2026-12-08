@@ -86,6 +86,13 @@
             {% endfor %}
         </div>
     </div>
+    {% if source_options %}
+    <div style="margin-top: 0.5rem; display: flex; gap: 0.25rem 1rem; flex-wrap: wrap;">
+        {% for k, lbl, on in source_options %}
+        <label style="display: inline-flex; gap: 0.3rem; align-items: center;"><input type="checkbox" name="o" value="{{ k }}" {% if on %}checked{% endif %}> {{ lbl }}</label>
+        {% endfor %}
+    </div>
+    {% endif %}
 
     <details style="margin-top: 0.75rem;" {% if chips %}open{% endif %}>
         <summary style="cursor: pointer; font-weight: bold;">الفلاتر</summary>

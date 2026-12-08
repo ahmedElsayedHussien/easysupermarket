@@ -298,9 +298,15 @@ def _run(selection, request, limit):
     filters = _parsed_filters(ds, selection)
     sort, desc = effective_order(selection, shown)
 
+    hidden = [opt.hides() for k, opt in ds.options.items() if k not in selection.options]
+
     def scoped(start, end):
-        return [(_search(_apply_filters(qs, ds, filters), ds, selection.q), measures)
-                for qs, measures in ds.sources(request, start, end)]
+        out = []
+        for qs, measures in ds.sources(request, start, end):
+            for q in hidden:
+                qs = qs.exclude(q)
+            out.append((_search(_apply_filters(qs, ds, filters), ds, selection.q), measures))
+        return out
 
     parts = scoped(date_from, date_to)
     rows = _query_parts(ds, parts, dims, needed, ratio_keys, sort, desc, selection.top, limit, attrs)

@@ -37,6 +37,7 @@ class Selection:
     q: str = ''
     attrs: dict = field(default_factory=dict)        # {dimension key: [attribute keys]} shown beside it
     subtotals: bool = True                # more than one dimension: a subtotal under each group of the first
+    options: list = field(default_factory=list)      # the source's on/off choices turned on (Dataset.options)
 
     @property
     def dims(self):
@@ -53,6 +54,7 @@ class Selection:
             out += [(f'a_{dim}', k) for k in keys]
         if not self.subtotals:
             out.append(('sub', '0'))
+        out += [('o', k) for k in self.options]
         out += [('m', m) for m in self.measures]
         for k, values in self.filters.items():
             out += [(f'f_{k}', v) for v in values]
@@ -127,6 +129,7 @@ class Selection:
                 attrs[dim] = good
         sel.attrs = attrs
         sel.subtotals = one('sub', '1' if sel.subtotals else '0') != '0'
+        sel.options = [k for k in dict.fromkeys(get_list('o') if given else sel.options) if k in ds.options]
 
         asked = get_list('m') if given else sel.measures
         unknown = [m for m in asked if m not in ds.measures and m not in ds.ratios]
