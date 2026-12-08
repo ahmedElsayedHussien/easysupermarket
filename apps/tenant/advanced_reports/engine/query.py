@@ -117,16 +117,40 @@ def _ratios(ds, keys, values):
     return values
 
 
-def _query(ds, qs, dims, needed, ratio_keys, sort='', desc=True, top=0, limit=SCREEN_MAX_ROWS):
+def _split(measures, needed):
+    """(the plain aggregates, the two-level non-zero counts) of the needed measure keys."""
+    return ([k for k in needed if not measures[k].nonzero_of], [k for k in needed if measures[k].nonzero_of])
+
+
+def _nonzero_counts(qs, measures, keys, group):
+    """{measure key: {group key tuple: count}} — ONE grouped query per such measure."""
+    out = {}
+    for k in keys:
+        m = measures[k]
+        counts = {}
+        rows = (qs.values(*group, m.nonzero_of).annotate(_v=measures[m.nonzero_by].expr())
+                .filter(~Q(_v=0)).order_by())
+        for r in rows:
+            key = tuple(r[g] for g in group)
+            counts[key] = counts.get(key, 0) + 1
+        out[k] = counts
+    return out
+
+
+def _query(ds, qs, dims, needed, ratio_keys, sort='', desc=True, top=0, limit=SCREEN_MAX_ROWS, measures=None):
     """The grouped rows, at most ``limit`` + 1 (the extra one tells the result was cut)."""
+    measures = measures or ds.measures
+    plain, nonzero = _split(measures, needed)
     annots = {}
     for k in dims:
         d = ds.dimensions[k]
         annots[f'g_{k}'] = d.group_expr()
         if d.display_expr() is not None:
             annots[f'l_{k}'] = d.display_expr()
-    grouped = qs.annotate(**annots).values(*annots).annotate(**{f'm_{k}': ds.measures[k].expr() for k in needed})
-    db_sorted = sort in needed
+    annotated = qs.annotate(**annots)
+    grouped = annotated.values(*annots).annotate(**{f'm_{k}': measures[k].expr() for k in plain})
+    counts = _nonzero_counts(annotated, measures, nonzero, [f'g_{k}' for k in dims]) if nonzero else {}
+    db_sorted = sort in plain
     if db_sorted:
         grouped = grouped.order_by(('-' if desc else '') + f'm_{sort}', *[f'g_{k}' for k in dims])
     else:
@@ -134,11 +158,13 @@ def _query(ds, qs, dims, needed, ratio_keys, sort='', desc=True, top=0, limit=SC
     cut = min(top, limit + 1) if top and (db_sorted or not sort) else limit + 1
     rows = []
     for r in grouped[:cut]:
-        values = {k: r[f'm_{k}'] if r[f'm_{k}'] is not None else Decimal('0') for k in needed}
+        values = {k: r[f'm_{k}'] if r[f'm_{k}'] is not None else Decimal('0') for k in plain}
+        for k in nonzero:
+            values[k] = counts[k].get(tuple(r[f'g_{d}'] for d in dims), 0)
         _ratios(ds, ratio_keys, values)
         keys = [(k, r[f'g_{k}'], ds.dimensions[k].label_of(r[f'g_{k}'], r.get(f'l_{k}'))) for k in dims]
         rows.append({'keys': keys, 'values': values, 'compare': {}})
-    if sort and sort in ratio_keys:              # a ratio is known only after aggregation: sorted here
+    if sort and (sort in ratio_keys or sort in nonzero):              # a ratio is known only after aggregation: sorted here
         none_last = Decimal('-1e30') if desc else Decimal('1e30')
         rows.sort(key=lambda x: x['values'].get(sort) if x['values'].get(sort) is not None else none_last,
                   reverse=desc)
@@ -147,9 +173,13 @@ def _query(ds, qs, dims, needed, ratio_keys, sort='', desc=True, top=0, limit=SC
     return rows
 
 
-def _totals(ds, qs, needed, ratio_keys):
-    agg = qs.aggregate(**{f'm_{k}': ds.measures[k].expr() for k in needed})
-    values = {k: agg[f'm_{k}'] if agg[f'm_{k}'] is not None else Decimal('0') for k in needed}
+def _totals(ds, qs, needed, ratio_keys, measures=None):
+    measures = measures or ds.measures
+    plain, nonzero = _split(measures, needed)
+    agg = qs.aggregate(**{f'm_{k}': measures[k].expr() for k in plain}) if plain else {}
+    values = {k: agg[f'm_{k}'] if agg[f'm_{k}'] is not None else Decimal('0') for k in plain}
+    for k, counts in _nonzero_counts(qs, measures, nonzero, []).items():
+        values[k] = counts.get((), 0)
     return _ratios(ds, ratio_keys, values)
 
 
@@ -188,32 +218,32 @@ def _run(selection, request, limit):
     columns = [Column(k, (ds.ratios.get(k) or ds.measures[k]).label, (ds.ratios.get(k) or ds.measures[k]).format,
                       k in ds.ratios) for k in shown]
 
-    date_from, date_to = periods.resolve(selection.period, selection.date_from, selection.date_to)
+    date_from, date_to = periods.resolve_for(ds, selection.period, selection.date_from, selection.date_to)
     filters = _parsed_filters(ds, selection)
     sort = selection.sort if selection.sort in shown else ''
     desc = selection.direction != 'asc'
 
     def scoped(start, end):
-        qs = ds.base_queryset(request).filter(**{f'{ds.date_field}__gte': start, f'{ds.date_field}__lte': end})
-        return _search(_apply_filters(qs, ds, filters), ds, selection.q)
+        qs, measures = ds.source(request, start, end)
+        return _search(_apply_filters(qs, ds, filters), ds, selection.q), measures
 
-    qs = scoped(date_from, date_to)
-    rows = _query(ds, qs, dims, needed, ratio_keys, sort, desc, selection.top, limit)
+    qs, measures = scoped(date_from, date_to)
+    rows = _query(ds, qs, dims, needed, ratio_keys, sort, desc, selection.top, limit, measures)
     truncated = len(rows) > limit
     rows = rows[:limit]
-    result = Result(selection, ds, dims, columns, rows, _totals(ds, qs, needed, ratio_keys), date_from, date_to,
-                    next_dim=next_dim(ds, selection), filters=filters, truncated=truncated)
+    result = Result(selection, ds, dims, columns, rows, _totals(ds, qs, needed, ratio_keys, measures), date_from,
+                    date_to, next_dim=next_dim(ds, selection), filters=filters, truncated=truncated)
     if selection.d2:
-        result.row_totals = _query(ds, qs, [selection.d1], needed, ratio_keys, sort, desc, 0, limit)[:limit]
-        result.col_totals = _query(ds, qs, [selection.d2], needed, ratio_keys, '', desc, 0, limit)[:limit]
+        result.row_totals = _query(ds, qs, [selection.d1], needed, ratio_keys, sort, desc, 0, limit,
+                                   measures)[:limit]
+        result.col_totals = _query(ds, qs, [selection.d2], needed, ratio_keys, '', desc, 0, limit, measures)[:limit]
 
-    other = periods.compare_period(date_from, date_to, selection.compare) \
-        if selection.compare in ('previous', 'last_year') else None
+    other = periods.compare_for(ds, date_from, date_to, selection.compare)         if selection.compare in ('previous', 'last_year') else None
     if other:
-        cqs = scoped(*other)
+        cqs, cmeasures = scoped(*other)
         prev_rows = {tuple(v for _, v, _ in r['keys']): r['values']
-                     for r in _query(ds, cqs, dims, needed, ratio_keys, limit=limit)}
-        prev_totals = _totals(ds, cqs, needed, ratio_keys)
+                     for r in _query(ds, cqs, dims, needed, ratio_keys, limit=limit, measures=cmeasures)}
+        prev_totals = _totals(ds, cqs, needed, ratio_keys, cmeasures)
         for r in rows:
             prev = prev_rows.get(tuple(v for _, v, _ in r['keys']), {})
             r['compare'] = {k: _compare_cell(r['values'].get(k), prev.get(k)) for k in shown}

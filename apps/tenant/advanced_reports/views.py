@@ -84,18 +84,25 @@ def _is_admin(user):
 
 @reports_user
 def index(request):
+    """The ready-made reports, the user's saved reports and a new report — section by section (المبيعات /
+    المشتريات / المخزون), only of the sources the user may open."""
     user = request.user
-    groups = {}
+    sections = {}
+    for ds in DATASETS.values():
+        if ds.allowed(user):
+            sec = sections.setdefault(ds.section or ds.label, {'sources': [], 'saved': [], 'presets': []})
+            sec['sources'].append({'label': ds.label, 'url': reverse('advanced_reports:source', args=[ds.key])})
     for p in PRESETS.values():
-        if DATASETS[p.selection.dataset].allowed(user):
-            groups.setdefault(p.group or 'تقارير', []).append({'title': p.title, 'description': p.description,
-                                                               'url': screen_url(p.selection, preset=p.key)})
-    sources = [{'label': ds.label, 'url': reverse('advanced_reports:source', args=[ds.key])}
-               for ds in DATASETS.values() if ds.allowed(user)]
-    saved = [s for s in SavedReport.visible_to(user).select_related('owner')
-             if s.dataset in DATASETS and DATASETS[s.dataset].allowed(user)]
-    return render(request, 'advanced_reports/index.html', {
-        'title': 'تقارير متقدمة', 'groups': groups, 'sources': sources, 'saved': saved})
+        ds = DATASETS[p.selection.dataset]
+        if ds.allowed(user):
+            sections[ds.section or ds.label]['presets'].append({
+                'title': p.title, 'description': p.description, 'source': ds.label,
+                'url': screen_url(p.selection, preset=p.key)})
+    for s in SavedReport.visible_to(user).select_related('owner'):
+        ds = DATASETS.get(s.dataset)
+        if ds is not None and ds.allowed(user):
+            sections[ds.section or ds.label]['saved'].append({'report': s, 'source': ds.label})
+    return render(request, 'advanced_reports/index.html', {'title': 'تقارير متقدمة', 'sections': sections})
 
 
 @reports_user
@@ -200,7 +207,7 @@ def source(request, dataset):
         result = None
 
     ctx = {'title': title, 'ds': ds, 'sel': sel, 'result': result, 'saved_report': saved,
-           'periods': periods.PERIODS, 'compares': periods.COMPARES,
+           'periods': periods.periods_for(ds), 'compares': periods.compares_for(ds),
            'views': [(k, lbl) for k, lbl in VIEWS if sel.d2 or k not in ('pivot', 'heatmap')],
            'dimensions': [(k, d.label) for k, d in ds.dimensions.items()],
            'measures': [(k, (ds.measures.get(k) or ds.ratios.get(k)).label, k in sel.measures)

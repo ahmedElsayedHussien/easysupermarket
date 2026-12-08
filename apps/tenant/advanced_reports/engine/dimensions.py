@@ -3,7 +3,7 @@ rows, under the SAME key — so a later report can put figures of several source
 by side on one dimension."""
 import datetime
 
-from django.db.models import DateField, F, Func, OuterRef, Subquery
+from django.db.models import Case, CharField, DateField, F, Func, OuterRef, Subquery, Value, When
 from django.db.models.functions import ExtractHour, ExtractIsoWeekDay, ExtractYear, TruncMonth, TruncQuarter
 
 from .datasets import Dimension, Lookup
@@ -73,6 +73,16 @@ def branch(path='invoice__branch'):
 def warehouse(path='invoice__warehouse'):
     return Dimension('المخزن', f'{path}_id', f'{path}__name', drill_filter=f'{path}_id',
                      lookup=Lookup('inventory.Warehouse', 'name', small=True, branch_field='branch_id'))
+
+
+WAREHOUSE_KINDS = {'NORMAL': 'مخزن عادي', 'DAMAGED': 'مخزن توالف'}
+
+
+def warehouse_kind(path='warehouse'):
+    """A normal warehouse, or a damaged-goods one (is_damaged: what enters it is «تالف»)."""
+    return Dimension('نوع المخزن', Case(When(**{f'{path}__is_damaged': True}, then=Value('DAMAGED')),
+                                        default=Value('NORMAL'), output_field=CharField()),
+                     kind='text', choices=WAREHOUSE_KINDS)
 
 
 def user(path, label='المستخدم', empty_label='—'):

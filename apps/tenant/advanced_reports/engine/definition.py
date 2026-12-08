@@ -81,9 +81,10 @@ class Selection:
         def one(key, default=''):
             values = get_list(key)
             return values[-1] if values else default
-        base = base or cls(ds.key, d1=ds.default_dims[0], measures=list(ds.default_measures))
+        base = base or cls(ds.key, d1=ds.default_dims[0], measures=list(ds.default_measures),
+                           period=ds.default_period)
         given = bool(one('d1') or get_list('m'))
-        sel = base.replace() if not given else cls(ds.key, d1=ds.default_dims[0])
+        sel = base.replace() if not given else cls(ds.key, d1=ds.default_dims[0], period=ds.default_period)
 
         d1 = one('d1', sel.d1)
         if d1 not in ds.dimensions:
@@ -124,12 +125,13 @@ class Selection:
         sel.filters = filters
 
         sel.period = one('period', sel.period)
-        if sel.period not in dict(periods.PERIODS):
-            warnings.append('فترة مش معروفة — اتعرض الشهر ده.')
-            sel.period = 'this_month'
+        choices = dict(periods.periods_for(ds))
+        if sel.period not in choices:
+            warnings.append(f'فترة مش معروفة — اتعرض «{choices[ds.default_period]}».')
+            sel.period = ds.default_period
         sel.date_from, sel.date_to = one('date_from', sel.date_from), one('date_to', sel.date_to)
         sel.compare = one('compare', sel.compare)
-        if sel.compare not in dict(periods.COMPARES):
+        if sel.compare not in dict(periods.compares_for(ds)):
             sel.compare = 'none'
         sel.sort = one('sort', sel.sort)
         if sel.sort and sel.sort not in sel.measures:

@@ -38,6 +38,7 @@ def _invoice_link(value):
 class SalesLines(Dataset):
     key = 'sales_lines'
     label = 'المبيعات (سطور الفواتير)'
+    section = 'المبيعات'
     permission = 'core.view_sales_reports'
     date_field = 'invoice__date'
     search_fields = ('product__name', 'product__barcode', 'invoice__invoice_number', 'invoice__partner__name')

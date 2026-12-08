@@ -9,6 +9,11 @@ PERIODS = [
     ('last_month', 'الشهر اللي فات'), ('this_quarter', 'الربع ده'), ('this_year', 'السنة دي'), ('custom', 'من - إلى'),
 ]
 COMPARES = [('none', 'من غير مقارنة'), ('previous', 'الفترة اللي قبلها'), ('last_year', 'نفس الفترة السنة اللي فاتت')]
+# a source that is a picture on one date ('as_of'): the date, and what it compares with
+AS_OF_PERIODS = [('today', 'النهارده'), ('end_last_month', 'آخر الشهر اللي فات'),
+                 ('end_last_year', 'آخر السنة اللي فاتت'), ('custom', 'في تاريخ')]
+AS_OF_COMPARES = [('none', 'من غير مقارنة'), ('previous', 'الرصيد في آخر الشهر اللي قبله'),
+                  ('last_year', 'نفس اليوم السنة اللي فاتت')]
 
 
 def _parse(value):
@@ -90,3 +95,45 @@ def compare_period(date_from, date_to, mode):
     if mode == 'last_year':
         return _shift_year(date_from, -1), _shift_year(date_to, -1)
     return None
+
+
+def periods_for(ds):
+    return AS_OF_PERIODS if ds.date_mode == 'as_of' else PERIODS
+
+
+def compares_for(ds):
+    return AS_OF_COMPARES if ds.date_mode == 'as_of' else COMPARES
+
+
+def resolve_as_of(key, date_to=None, today=None):
+    """(day, day) of an 'as_of' period: today, the end of last month / last year, or the chosen date."""
+    today = today or timezone.localdate()
+    if key == 'end_last_month':
+        day = _month_start(today) - datetime.timedelta(days=1)
+    elif key == 'end_last_year':
+        day = today.replace(month=1, day=1) - datetime.timedelta(days=1)
+    elif key == 'custom':
+        day = _parse(date_to) or today
+    else:
+        day = today
+    return day, day
+
+
+def resolve_for(ds, key, date_from=None, date_to=None):
+    if ds.date_mode == 'as_of':
+        return resolve_as_of(key, date_to)
+    return resolve(key, date_from, date_to)
+
+
+def compare_for(ds, date_from, date_to, mode):
+    """The other period / date a comparison runs on. 'as_of': 'previous' = the end of the month before the date,
+    'last_year' = the same day a year earlier."""
+    if ds.date_mode != 'as_of':
+        return compare_period(date_from, date_to, mode)
+    if mode == 'previous':
+        day = _month_start(date_to) - datetime.timedelta(days=1)
+    elif mode == 'last_year':
+        day = _shift_year(date_to, -1)
+    else:
+        return None
+    return day, day

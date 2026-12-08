@@ -122,9 +122,13 @@ class Dimension:
 @dataclass(frozen=True)
 class Measure:
     label: str
-    expr: Callable                        # () -> an aggregate expression
+    expr: Callable = None                 # () -> an aggregate expression
     format: str = 'money'                 # money / qty / pct / count
     permission: str = ''                  # '' = anyone who may open the dataset
+    # a count of the distinct ``nonzero_of`` (e.g. the products) whose ``nonzero_by`` measure is not zero within
+    # each row — two-level, so the engine reads it with its own grouped query (never a row at a time)
+    nonzero_of: str = ''
+    nonzero_by: str = ''
 
 
 @dataclass(frozen=True)
@@ -144,6 +148,9 @@ def safe_div(a, b, scale=Decimal('1')):
 class Dataset:
     key = ''
     label = ''
+    section = ''                          # the section's page groups its sources under this (المبيعات …)
+    date_mode = 'range'                   # 'range': a period / 'as_of': a picture on one date («الرصيد في»)
+    default_period = 'this_month'
     default_dims = ()                     # the screen's «اعرض حسب» when nothing is chosen
     default_measures = ()
     drill_end = ''                        # the last level a row leads down to (the document)
@@ -161,6 +168,13 @@ class Dataset:
         """Every fixed rule of the source (posted documents only, the user's branch scope, the permission). Every
         report starts here."""
         raise NotImplementedError
+
+    def source(self, request, date_from, date_to):
+        """(queryset, measures) of a period — for an 'as_of' source, of the date ``date_to``. The measures are
+        ``self.measures`` unless the source reads another table for some dates (same keys, labels, permissions)."""
+        qs = self.base_queryset(request).filter(**{f'{self.date_field}__gte': date_from,
+                                                   f'{self.date_field}__lte': date_to})
+        return qs, self.measures
 
     def visible(self, user, keys):
         """The measure / ratio keys of ``keys`` the user may see (a ratio needs its measures too)."""
