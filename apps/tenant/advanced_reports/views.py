@@ -17,7 +17,7 @@ from django.utils.datastructures import MultiValueDict
 from django.views.decorators.http import require_POST
 
 from .engine import periods
-from .engine.definition import VIEWS, Selection
+from .engine.definition import MAX_DIMS, TWO_DIM_VIEWS, VIEWS, Selection
 from .engine.query import TOO_HEAVY, ReportTooHeavy, effective_order, run
 from .engine.registry import DATASETS, PRESETS
 from .engine.titles import order_hint, top_title
@@ -191,20 +191,55 @@ def _pivot(result, measure):
 
 
 def _chart(result, measure, kind):
+    """One series of the first dimension (more dimensions: its groups' totals — the database's)."""
     if kind not in ('bar', 'line', 'pie') or measure is None:
         return None
-    if result.dims[1:] and kind != 'pie':
-        series = result.col_totals[:CHART_SERIES]
-        cells = {(r['keys'][0][1], r['keys'][1][1]): r['values'].get(measure.key) for r in result.rows}
-        base = result.row_totals[:CHART_POINTS]
-        return {'type': kind, 'labels': [r['keys'][0][2] for r in base],
-                'datasets': [{'label': s['keys'][0][2],
-                              'data': [float(cells.get((r['keys'][0][1], s['keys'][0][1])) or 0) for r in base]}
-                             for s in series]}
-    rows = result.row_totals if result.dims[1:] else result.rows
+    rows = result.group_totals if result.dims[1:] else result.rows
     rows = rows if kind == 'line' else rows[:CHART_POINTS]
     return {'type': kind, 'labels': [r['keys'][0][2] for r in rows],
             'datasets': [{'label': measure.label, 'data': [float(r['values'].get(measure.key) or 0) for r in rows]}]}
+
+
+def _attr_text(attribute, value):
+    if value is not None and not attribute.choices and attribute.format in ('money', 'qty', 'count'):
+        return fmt(value, attribute.format)
+    return str(attribute.text(value))
+
+
+def _head_labels(result):
+    ds = result.dataset
+    out = []
+    for k in result.dims:
+        out.append(ds.dimensions[k].label)
+        out += [ds.dimensions[k].attributes[a].label for a in result.attrs.get(k, [])]
+    return out
+
+
+def _grouped(result):
+    """A subtotal under each group of the first dimension: more than one dimension, «إجماليات فرعية» on, a table."""
+    sel = result.selection
+    return bool(result.group_totals) and sel.subtotals and sel.view == 'table' and not sel.is_pivot
+
+
+def _display_rows(result):
+    """The table's lines in order: ('row', row, first of its group) and, after each group, ('sub', its subtotal).
+    The rows came grouped (_group_rows) — the subtotals are the database's (Result.group_totals)."""
+    if not _grouped(result):
+        return [('row', r, True) for r in result.rows]
+    subs = {g['keys'][0][1]: g for g in result.group_totals}
+    out, current = [], object()
+    for r in result.rows:
+        key = r['keys'][0][1]
+        if key != current:
+            if out and current in subs:
+                out.append(('sub', subs[current], False))
+            current = key
+            out.append(('row', r, True))
+        else:
+            out.append(('row', r, False))
+    if out and current in subs:
+        out.append(('sub', subs[current], False))
+    return out
 
 
 @reports_user
@@ -233,12 +268,17 @@ def source(request, dataset):
 
     ctx = {'title': title, 'ds': ds, 'sel': sel, 'result': result, 'saved_report': saved,
            'periods': periods.periods_for(ds), 'compares': periods.compares_for(ds),
-           'views': [(k, lbl) for k, lbl in VIEWS if sel.d2 or k not in ('pivot', 'heatmap')],
+           'views': [(k, lbl) for k, lbl in VIEWS if len(sel.dims) == 2 or k not in TWO_DIM_VIEWS],
            'dimensions': [(k, d.label) for k, d in ds.dimensions.items()],
            'measures': [(k, (ds.measures.get(k) or ds.ratios.get(k)).label, k in sel.measures)
                         for k in ds.visible(request.user, [*ds.measures, *ds.ratios])],
            'can_share': request.user.has_perm(SHARE_PERMISSION),
-           'query': sel.query(), 'export_url': screen_url(sel, export='excel')}
+           'query': sel.query(), 'export_url': screen_url(sel, export='excel'),
+           'dims_state': {'dims': sel.dims, 'attrs': sel.attrs, 'max': MAX_DIMS, 'two_dim_views': TWO_DIM_VIEWS,
+                          'options': [[k, d.label] for k, d in ds.dimensions.items()],
+                          'attributes': {k: [[a, d.attributes[a].label]
+                                             for a in ds.visible_attributes(request.user, k, list(d.attributes))]
+                                         for k, d in ds.dimensions.items() if d.attributes}}}
     boxes, hidden, chips = _filter_boxes(request, ds, sel, result.filters if result else {})
     ctx.update(filter_boxes=boxes, hidden=hidden, chips=chips)
     shown = ds.visible(request.user, sel.measures)
@@ -253,29 +293,48 @@ def source(request, dataset):
     cols = result.columns
     measure = next((c for c in cols if c.key == sel.pivot_measure), cols[0] if cols else None)
 
-    def row_view(r):
+    def cells(values, compare):
+        return [{'text': fmt(values.get(c.key), c.format), 'cmp': _cmp(compare.get(c.key), c.format, c.better)}
+                for c in cols]
+
+    def row_view(r, first):
         labels = []
-        for dim_key, value, label in r['keys']:
+        for i, (dim_key, value, label) in enumerate(r['keys']):
             dim = ds.dimensions[dim_key]
-            labels.append({'label': label, 'link': dim.link(value) if dim.link else ''})
+            blank = i == 0 and not first
+            labels.append({'label': '' if blank else label, 'link': dim.link(value) if dim.link and not blank else ''})
+            attributes = dim.attributes
+            for a, v in zip(result.attrs.get(dim_key, []), r.get('attrs', {}).get(dim_key, [])):
+                labels.append({'label': '' if blank else _attr_text(attributes[a], v), 'link': ''})
         drill = ''
-        if result.next_dim:
+        if result.next_dim and first:
             dim = ds.dimensions[sel.d1]
-            down = sel.replace(d1=result.next_dim, drill=sel.drill[1:] if sel.drill else [], top=0, view='table',
+            down = sel.replace(d1=result.next_dim, d2='', d3='', d4='', attrs={},
+                               drill=sel.drill[1:] if sel.drill else [], top=0, view='table',
                                pivot_measure='', sort=sel.sort,
                                filters={**sel.filters, sel.d1: [dim.url_value(r['keys'][0][1])]})
             drill = screen_url(down)
-        return {'labels': labels, 'drill_url': drill,
-                'cells': [{'text': fmt(r['values'].get(c.key), c.format), 'cmp': _cmp(r['compare'].get(c.key), c.format, c.better)}
-                          for c in cols]}
+        return {'labels': labels, 'drill_url': drill, 'cells': cells(r['values'], r['compare'])}
 
-    page = Paginator(result.rows, PAGE_SIZE).get_page(request.GET.get('page'))
+    def line_view(item):
+        kind, r, first = item
+        if kind == 'sub':
+            return {'subtotal': True, 'label': f'إجمالي {r["keys"][0][2]}', 'cells': cells(r['values'], r['compare'])}
+        return row_view(r, first)
+
+    page = Paginator(_display_rows(result), PAGE_SIZE).get_page(request.GET.get('page'))
+    lines = []
+    for i, item in enumerate(page.object_list):
+        if i == 0 and item[0] == 'row':
+            item = ('row', item[1], True)                 # a page starts with its group's name
+        lines.append(line_view(item))
+    head = _head_labels(result)
     ctx.update({
-        'columns': cols, 'dim_labels': [ds.dimensions[k].label for k in result.dims],
-        'rows': [row_view(r) for r in page.object_list], 'page_obj': page,
+        'columns': cols, 'dim_labels': [ds.dimensions[k].label for k in result.dims], 'head_labels': head,
+        'rows': lines, 'page_obj': page,
         'totals': [{'text': fmt(result.totals.get(c.key), c.format),
                     'cmp': _cmp(result.compare_totals.get(c.key), c.format, c.better)} for c in cols],
-        'pivot': _pivot(result, measure) if sel.d2 and measure else None,
+        'pivot': _pivot(result, measure) if sel.is_pivot and measure else None,
         'chart': _chart(result, measure, sel.view),
         'next_label': ds.dimensions[result.next_dim].label if result.next_dim else '',
         'pivot_measure': measure,
@@ -378,7 +437,8 @@ def _excel(result, title, report_name=''):
     ws.sheet_view.rightToLeft = True
     ds = result.dataset
     compare = result.compare_mode != 'none'
-    head = [ds.dimensions[k].label for k in result.dims]
+    head = _head_labels(result)
+    width = len(head)
     for c in result.columns:
         head.append(c.label)
         if compare:
@@ -397,21 +457,36 @@ def _excel(result, title, report_name=''):
         if prev == 0:
             return 'جديد' if diff else None
         return round(float(diff * 100 / abs(prev)), 1)
-    for r in result.rows:
-        line = [label for _, _, label in r['keys']]
+
+    def figures(values, compare_cells):
+        out = []
         for c in result.columns:
-            line.append(number(r['values'].get(c.key)))
+            out.append(number(values.get(c.key)))
             if compare:
-                cmp = r['compare'].get(c.key) or {}
-                line += [number(cmp.get('prev')), change(cmp)]
-        ws.append(line)
-    total = ['الإجمالي'] + [''] * (len(result.dims) - 1)
-    for c in result.columns:
-        total.append(number(result.totals.get(c.key)))
-        if compare:
-            cmp = result.compare_totals.get(c.key) or {}
-            total += [number(cmp.get('prev')), change(cmp)]
-    ws.append(total)
+                cmp = compare_cells.get(c.key) or {}
+                out += [number(cmp.get('prev')), change(cmp)]
+        return out
+
+    def attr_value(attribute, v):
+        if v is not None and not attribute.choices and attribute.format in ('money', 'qty', 'count'):
+            return number(v)
+        text = attribute.text(v)
+        return None if text == '—' else text
+
+    for kind, r, first in _display_rows(result):
+        if kind == 'sub':
+            ws.append([f'إجمالي {r["keys"][0][2]}'] + [''] * (width - 1) + figures(r['values'], r['compare']))
+            for cell in ws[ws.max_row]:
+                cell.font = Font(bold=True)
+            continue
+        line = []
+        for dim_key, _, label in r['keys']:
+            attributes = ds.dimensions[dim_key].attributes
+            line.append(label)
+            line += [attr_value(attributes[a], v)
+                     for a, v in zip(result.attrs.get(dim_key, []), r.get('attrs', {}).get(dim_key, []))]
+        ws.append(line + figures(r['values'], r['compare']))
+    ws.append(['الإجمالي'] + [''] * (width - 1) + figures(result.totals, result.compare_totals))
     out = io.BytesIO()
     wb.save(out)
     response = HttpResponse(out.getvalue(),

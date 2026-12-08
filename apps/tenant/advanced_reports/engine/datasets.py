@@ -46,6 +46,35 @@ class Lookup:
 
 
 @dataclass(frozen=True)
+class Attribute:
+    """A fixed fact of a dimension's value shown beside it (an invoice's date, a product's barcode) — read with the
+    dimension's group, so it never changes the grouping: it must have ONE value per dimension value (a forward
+    field, or a Subquery for a reverse one)."""
+    label: str
+    field: object                         # a field path or an expression
+    format: str = 'text'                  # text / date / money / qty / count
+    choices: dict = field(default_factory=dict)        # raw value -> label (a payment type, a status)
+    label_fn: Callable = None             # formats the value (e.g. a username)
+    permission: str = ''                  # a sensitive figure: shown only with it, like a measure
+
+    def expr(self):
+        return F(self.field) if isinstance(self.field, str) else self.field
+
+    def text(self, value):
+        if value is None or value == '':
+            return '—'
+        if self.choices:
+            return self.choices.get(value, str(value))
+        if self.label_fn is not None:
+            return self.label_fn(value)
+        if isinstance(value, datetime.datetime):
+            return value.date().isoformat()
+        if isinstance(value, datetime.date):
+            return value.isoformat()
+        return value
+
+
+@dataclass(frozen=True)
 class Dimension:
     label: str
     group: object                         # a field path or an expression the rows are grouped by
@@ -57,6 +86,8 @@ class Dimension:
     empty_label: str = '—'
     link: Callable = None                 # value -> URL of the record (the last drill level)
     lookup: Lookup = None                 # the multi-select filter's options (None + no choices: no filter box)
+    attributes: dict = field(default_factory=dict)     # {key: Attribute} — columns beside it, never a grouping
+    order: tuple = ()                     # the paths its rows are ordered by (an invoice: its date) — else the group
 
     @property
     def filter_ui(self):
@@ -191,6 +222,12 @@ class Dataset:
         dimension paths and the measure keys; a two-level count (products) is summed, so its groups must not
         overlap between the parts."""
         return [self.source(request, date_from, date_to)]
+
+    def visible_attributes(self, user, dim, keys):
+        """The attribute keys of ``keys`` the user may see beside ``dim``."""
+        attributes = self.dimensions[dim].attributes
+        return [k for k in keys if k in attributes
+                and (not attributes[k].permission or user.has_perm(attributes[k].permission))]
 
     def visible(self, user, keys):
         """The measure / ratio keys of ``keys`` the user may see (a ratio needs its measures too)."""

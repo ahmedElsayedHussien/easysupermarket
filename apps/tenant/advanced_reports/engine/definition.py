@@ -10,15 +10,18 @@ from . import periods
 
 VIEWS = [('table', 'جدول'), ('pivot', 'محوري'), ('bar', 'رسم أعمدة'), ('line', 'رسم خطي'), ('pie', 'رسم دايرة'),
          ('heatmap', 'خريطة حرارية')]
-TWO_DIM_VIEWS = ('pivot', 'heatmap')
+TWO_DIM_VIEWS = ('pivot', 'heatmap')            # exactly two dimensions: the second is the columns
 MAX_TOP = 5000
+MAX_DIMS = 4
 
 
 @dataclass
 class Selection:
     dataset: str
     d1: str = ''
-    d2: str = ''                          # optional: the columns of a pivot
+    d2: str = ''                          # more dimensions (in order): each a column of the table, grouped together;
+    d3: str = ''                          # in a pivot (exactly two) the second is the columns
+    d4: str = ''
     measures: list = field(default_factory=list)
     filters: dict = field(default_factory=dict)      # {dimension key: [raw values]}
     period: str = 'this_month'
@@ -32,12 +35,24 @@ class Selection:
     pivot_measure: str = ''               # the figure a pivot / heatmap / two-dimension chart shows
     drill: list = field(default_factory=list)        # the dimensions a row still leads down to, in order
     q: str = ''
+    attrs: dict = field(default_factory=dict)        # {dimension key: [attribute keys]} shown beside it
+    subtotals: bool = True                # more than one dimension: a subtotal under each group of the first
+
+    @property
+    def dims(self):
+        return [d for d in (self.d1, self.d2, self.d3, self.d4) if d]
+
+    @property
+    def is_pivot(self):
+        return self.view in TWO_DIM_VIEWS and len(self.dims) == 2
 
     # --- the URL -------------------------------------------------------------------------------------------------
     def to_params(self):
-        out = [('d1', self.d1)]
-        if self.d2:
-            out.append(('d2', self.d2))
+        out = [(f'd{i}', d) for i, d in enumerate(self.dims, start=1)]
+        for dim, keys in self.attrs.items():
+            out += [(f'a_{dim}', k) for k in keys]
+        if not self.subtotals:
+            out.append(('sub', '0'))
         out += [('m', m) for m in self.measures]
         for k, values in self.filters.items():
             out += [(f'f_{k}', v) for v in values]
@@ -91,11 +106,27 @@ class Selection:
             warnings.append(f'«{d1}» مش من أبعاد المصدر — اتعرض حسب {ds.dimensions[sel.d1 or ds.default_dims[0]].label}.')
             d1 = sel.d1 if sel.d1 in ds.dimensions else ds.default_dims[0]
         sel.d1 = d1
-        d2 = one('d2', sel.d2 if not given else '')
-        if d2 and d2 not in ds.dimensions:
-            warnings.append(f'«{d2}» مش من أبعاد المصدر — اتشال.')
-            d2 = ''
-        sel.d2 = '' if d2 == d1 else d2
+        chosen = [d1]
+        for n in range(2, MAX_DIMS + 1):
+            d = one(f'd{n}', getattr(sel, f'd{n}') if not given else '')
+            if d and d not in ds.dimensions:
+                warnings.append(f'«{d}» مش من أبعاد المصدر — اتشال.')
+            elif d and d not in chosen:
+                chosen.append(d)
+        sel.d2, sel.d3, sel.d4 = (chosen[1:] + ['', '', ''])[:3]
+
+        attrs = {}
+        for dim in sel.dims:
+            dimension = ds.dimensions[dim]
+            asked_attrs = get_list(f'a_{dim}') if given else sel.attrs.get(dim, [])
+            good = [a for a in dict.fromkeys(asked_attrs) if a in dimension.attributes]
+            if len(good) != len(set(asked_attrs)):
+                warnings.append(f'أعمدة مش من {dimension.label} واتشالت.')
+            good = ds.visible_attributes(user, dim, good)
+            if good:
+                attrs[dim] = good
+        sel.attrs = attrs
+        sel.subtotals = one('sub', '1' if sel.subtotals else '0') != '0'
 
         asked = get_list('m') if given else sel.measures
         unknown = [m for m in asked if m not in ds.measures and m not in ds.ratios]
@@ -144,15 +175,13 @@ class Selection:
         except (TypeError, ValueError):
             sel.top = 0
         sel.view = one('view', sel.view)
-        if sel.view not in dict(VIEWS) or (sel.view in TWO_DIM_VIEWS and not sel.d2):
-            sel.view = 'pivot' if sel.d2 else 'table'
-        if sel.d2 and sel.view == 'table':
-            sel.view = 'pivot'                                    # a second dimension IS the columns
+        if sel.view not in dict(VIEWS) or (sel.view in TWO_DIM_VIEWS and len(sel.dims) != 2):
+            sel.view = 'table'                     # a pivot / heatmap: exactly two dimensions, chosen in «العرض»
         sel.pivot_measure = one('pm', sel.pivot_measure)
         if sel.pivot_measure not in sel.measures:
             sel.pivot_measure = ''
         drill = one('drill', ','.join(sel.drill))
-        sel.drill = [d for d in drill.split(',') if d in ds.dimensions and d not in (sel.d1, sel.d2)]
+        sel.drill = [d for d in drill.split(',') if d in ds.dimensions and d not in sel.dims]
         sel.q = one('q', sel.q).strip()
         return sel, warnings
 

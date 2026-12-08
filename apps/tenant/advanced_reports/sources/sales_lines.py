@@ -8,7 +8,7 @@ from django.utils.functional import cached_property
 from django.urls import reverse
 
 from ..engine import dimensions as dims
-from ..engine.datasets import Dataset, Dimension, Lookup, Measure, Ratio, safe_div, with_better
+from ..engine.datasets import Attribute, Dataset, Dimension, Lookup, Measure, Ratio, safe_div, with_better
 from ..engine.expressions import base_qty
 
 DEC = DecimalField(max_digits=24, decimal_places=8)
@@ -82,7 +82,26 @@ class SalesLines(Dataset):
                                  link=_invoice_link,
                                  lookup=Lookup('invoicing.Invoice', 'invoice_number', ('invoice_number',),
                                                branch_field='branch_id',
-                                               extra={'invoice_type__in': (SALE, RETURN), 'status': 'POSTED'})),
+                                               extra={'invoice_type__in': (SALE, RETURN), 'status': 'POSTED'}),
+                                 order=('invoice__date', 'invoice_id'),
+                                 attributes=self.invoice_attributes()),
+        }
+
+    @staticmethod
+    def invoice_attributes():
+        from apps.tenant.einvoicing.models import EInvoiceLog
+        from apps.tenant.invoicing.models import Invoice
+        return {
+            'date': Attribute('التاريخ', 'invoice__date', 'date'),
+            'customer': Attribute('العميل', 'invoice__partner__name'),
+            'cashier': Attribute('الكاشير', 'invoice__cashier__username', label_fn=dims._username),
+            'sales_rep': Attribute('المندوب', 'invoice__sales_rep__employee__user__username', label_fn=dims._username),
+            'payment_type': Attribute('طريقة الدفع', 'invoice__payment_type',
+                                      choices=dict(Invoice.PAYMENT_TYPE_CHOICES)),
+            'source': Attribute('المصدر', 'invoice__source', choices=dict(Invoice.SOURCE_CHOICES)),
+            'total': Attribute('إجمالي الفاتورة', 'invoice__total_amount', 'money'),
+            'einvoice': Attribute('الحالة الإلكترونية', 'invoice__einvoice_log__status',       # one-to-one
+                                  choices=dict(EInvoiceLog.STATUS_CHOICES)),
         }
 
     measures = {

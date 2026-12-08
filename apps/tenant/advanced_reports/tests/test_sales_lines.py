@@ -250,7 +250,7 @@ class CompareDrillPivotTests(AdvancedBase):
         self.assertEqual(result.totals['net_sales'], D('10'))
 
     def test_two_dimensions_are_a_pivot_whose_subtotals_are_the_plain_tables(self):
-        r = self.client.get(screen_url(Selection('sales_lines', d1='category', d2='payment_type',
+        r = self.client.get(screen_url(Selection('sales_lines', d1='category', d2='payment_type', view='pivot',
                                                  measures=['net_sales', 'invoices'])))
         self.assertEqual(r.context['sel'].view, 'pivot')
         pivot = r.context['pivot']

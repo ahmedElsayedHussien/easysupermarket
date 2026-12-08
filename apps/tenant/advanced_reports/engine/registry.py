@@ -13,7 +13,9 @@ def register_preset(preset):
     if sel.dataset not in DATASETS:
         raise KeyError(f'unknown dataset {sel.dataset!r} for report {preset.key!r}')
     ds = DATASETS[sel.dataset]
-    unknown = [k for k in [sel.d1, *([sel.d2] if sel.d2 else []), *sel.drill, *sel.filters] if k not in ds.dimensions]
+    unknown = [k for k in [*sel.dims, *sel.drill, *sel.filters] if k not in ds.dimensions]
+    unknown += [f'{d}.{a}' for d, keys in sel.attrs.items() for a in keys
+                if d not in sel.dims or a not in ds.dimensions[d].attributes]
     unknown += [k for k in sel.measures + ([sel.sort] if sel.sort else []) if k not in ds.measures
                 and k not in ds.ratios]
     if unknown:

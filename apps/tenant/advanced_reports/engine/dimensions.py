@@ -6,7 +6,7 @@ import datetime
 from django.db.models import Case, CharField, DateField, F, Func, OuterRef, Subquery, Value, When
 from django.db.models.functions import ExtractHour, ExtractIsoWeekDay, ExtractYear, TruncMonth, TruncQuarter
 
-from .datasets import Dimension, Lookup
+from .datasets import Attribute, Dimension, Lookup
 
 WEEKDAYS = {1: 'الاتنين', 2: 'التلات', 3: 'الأربع', 4: 'الخميس', 5: 'الجمعة', 6: 'السبت', 7: 'الحد'}
 HOURS = {h: f'{h:02d}:00' for h in range(24)}
@@ -34,9 +34,26 @@ def _username(value):
     return display_username(value) if value else '—'
 
 
+def _base_unit(path):
+    """The product's base unit name — a reverse relation, so a Subquery (one value per product)."""
+    from apps.tenant.inventory.models import ProductUoM
+    return Subquery(ProductUoM.objects.filter(product_id=OuterRef(f'{path}_id'), is_base=True)
+                    .values('uom__name')[:1])
+
+
+def product_attributes(path='product'):
+    return {
+        'barcode': Attribute('الباركود', f'{path}__barcode'),
+        'category': Attribute('الفئة', f'{path}__category__name'),
+        'base_unit': Attribute('الوحدة الأساسية', _base_unit(path)),
+        'sale_price': Attribute('سعر البيع', f'{path}__sale_price', 'money'),
+    }
+
+
 def product(path='product'):
     return Dimension('الصنف', f'{path}_id', f'{path}__name', drill_filter=f'{path}_id',
-                     lookup=Lookup('inventory.Product', 'name', ('name', 'barcode')))
+                     lookup=Lookup('inventory.Product', 'name', ('name', 'barcode')),
+                     attributes=product_attributes(path))
 
 
 def category(path='product__category'):
@@ -56,13 +73,25 @@ def parent_category(path='product__category'):
 def customer(path='invoice__partner'):
     return Dimension('العميل', f'{path}_id', f'{path}__name', drill_filter=f'{path}_id', empty_label='عميل نقدي',
                      lookup=Lookup('partners.Partner', 'name', ('name', 'phone'),
-                                   extra={'partner_type__in': ('CUSTOMER', 'BOTH')}))
+                                   extra={'partner_type__in': ('CUSTOMER', 'BOTH')}),
+                     attributes={
+                         'phone': Attribute('التليفون', f'{path}__phone'),
+                         'region': Attribute('المنطقة', f'{path}__eta_region_city'),
+                         'address': Attribute('العنوان', f'{path}__address'),
+                         'sales_rep': Attribute('المندوب المسئول', f'{path}__sales_rep__employee__user__username',
+                                                label_fn=_username),
+                         'credit_limit': Attribute('حد الائتمان', f'{path}__credit_limit', 'money'),
+                     })
 
 
 def supplier(path='invoice__partner'):
     return Dimension('المورد', f'{path}_id', f'{path}__name', drill_filter=f'{path}_id', empty_label='بدون مورد',
                      lookup=Lookup('partners.Partner', 'name', ('name', 'phone'),
-                                   extra={'partner_type__in': ('SUPPLIER', 'BOTH')}))
+                                   extra={'partner_type__in': ('SUPPLIER', 'BOTH')}),
+                     attributes={
+                         'phone': Attribute('التليفون', f'{path}__phone'),
+                         'tax_id': Attribute('الرقم الضريبي', f'{path}__tax_id'),
+                     })
 
 
 def branch(path='invoice__branch'):

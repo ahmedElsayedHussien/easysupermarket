@@ -8,7 +8,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.db import OperationalError, connection, transaction
-from django.db.models import Q
+from django.db.models import F, Q
 
 from . import periods
 from .datasets import safe_div
@@ -51,6 +51,10 @@ class Result:
     truncated: bool = False               # more rows than the limit: only the first are here
     row_totals: list = field(default_factory=list)     # a pivot: the rows grouped by d1 alone
     col_totals: list = field(default_factory=list)     # a pivot: the rows grouped by d2 alone
+    group_totals: list = field(default_factory=list)   # more than one dimension: the rows grouped by the first
+                                                       # alone (the subtotals — the database's, so a distinct
+                                                       # count is right), in the order of the groups
+    attrs: dict = field(default_factory=dict)          # {dimension key: [attribute keys]} shown
     sort: str = ''                        # the order the rows really have ('' = by the dimension)
     descending: bool = True
 
@@ -140,24 +144,32 @@ def _nonzero_counts(qs, measures, keys, group):
     return out
 
 
-def _query(ds, qs, dims, needed, ratio_keys, sort='', desc=True, top=0, limit=SCREEN_MAX_ROWS, measures=None):
-    """The grouped rows, at most ``limit`` + 1 (the extra one tells the result was cut)."""
+def _query(ds, qs, dims, needed, ratio_keys, sort='', desc=True, top=0, limit=SCREEN_MAX_ROWS, measures=None,
+           attrs=None):
+    """The grouped rows, at most ``limit`` + 1 (the extra one tells the result was cut). ``attrs``: {dimension:
+    [attribute keys]} read with the group (one value per dimension value: the rows stay the same)."""
     measures = measures or ds.measures
     plain, nonzero = _split(measures, needed)
-    annots = {}
+    attrs = attrs or {}
+    annots, order = {}, []
     for k in dims:
         d = ds.dimensions[k]
         annots[f'g_{k}'] = d.group_expr()
         if d.display_expr() is not None:
             annots[f'l_{k}'] = d.display_expr()
+        for a in attrs.get(k, []):
+            annots[f'a_{k}__{a}'] = d.attributes[a].expr()
+        for i, path in enumerate(d.order):
+            annots[f'o_{k}_{i}'] = F(path)
+        order += [f'o_{k}_{i}' for i in range(len(d.order))] + [f'g_{k}']
     annotated = qs.annotate(**annots)
     grouped = annotated.values(*annots).annotate(**{f'm_{k}': measures[k].expr() for k in plain})
     counts = _nonzero_counts(annotated, measures, nonzero, [f'g_{k}' for k in dims]) if nonzero else {}
     db_sorted = sort in plain
     if db_sorted:
-        grouped = grouped.order_by(('-' if desc else '') + f'm_{sort}', *[f'g_{k}' for k in dims])
+        grouped = grouped.order_by(('-' if desc else '') + f'm_{sort}', *order)
     else:
-        grouped = grouped.order_by(*[f'g_{k}' for k in dims])
+        grouped = grouped.order_by(*order)
     cut = min(top, limit + 1) if top and (db_sorted or not sort) else limit + 1
     rows = []
     for r in grouped[:cut]:
@@ -166,7 +178,8 @@ def _query(ds, qs, dims, needed, ratio_keys, sort='', desc=True, top=0, limit=SC
             values[k] = counts[k].get(tuple(r[f'g_{d}'] for d in dims), 0)
         _ratios(ds, ratio_keys, values)
         keys = [(k, r[f'g_{k}'], ds.dimensions[k].label_of(r[f'g_{k}'], r.get(f'l_{k}'))) for k in dims]
-        rows.append({'keys': keys, 'values': values, 'compare': {}})
+        rows.append({'keys': keys, 'values': values, 'compare': {},
+                     'attrs': {k: [r[f'a_{k}__{a}'] for a in attrs.get(k, [])] for k in dims if attrs.get(k)}})
     if sort and (sort in ratio_keys or sort in nonzero):              # a ratio is known only after aggregation: sorted here
         none_last = Decimal('-1e30') if desc else Decimal('1e30')
         rows.sort(key=lambda x: x['values'].get(sort) if x['values'].get(sort) is not None else none_last,
@@ -186,15 +199,16 @@ def _totals(ds, qs, needed, ratio_keys, measures=None):
     return _ratios(ds, ratio_keys, values)
 
 
-def _query_parts(ds, parts, dims, needed, ratio_keys, sort='', desc=True, top=0, limit=SCREEN_MAX_ROWS):
+def _query_parts(ds, parts, dims, needed, ratio_keys, sort='', desc=True, top=0, limit=SCREEN_MAX_ROWS,
+                 attrs=None):
     """_query over a source's parts: one part — the database sorts and cuts; more — each part grouped, the rows of
     the same keys summed, then sorted and cut here."""
     if len(parts) == 1:
         qs, measures = parts[0]
-        return _query(ds, qs, dims, needed, ratio_keys, sort, desc, top, limit, measures)
+        return _query(ds, qs, dims, needed, ratio_keys, sort, desc, top, limit, measures, attrs)
     merged = {}
     for qs, measures in parts:
-        for r in _query(ds, qs, dims, needed, ratio_keys, limit=limit, measures=measures):
+        for r in _query(ds, qs, dims, needed, ratio_keys, limit=limit, measures=measures, attrs=attrs):
             key = tuple(v for _, v, _ in r['keys'])
             if key not in merged:
                 merged[key] = r
@@ -233,6 +247,13 @@ def _compare_cell(cur, prev):
     return {'prev': prev, 'diff': cur - prev, 'pct': safe_div(cur - prev, abs(prev), HUNDRED)}
 
 
+def _group_rows(result):
+    """The rows in the order of their first dimension's groups (the groups ordered like the rows were: by the
+    sort, else by the dimension), each group's own order kept — so a subtotal can follow each group."""
+    rank = {r['keys'][0][1]: i for i, r in enumerate(result.group_totals)}
+    result.rows.sort(key=lambda r: rank.get(r['keys'][0][1], len(rank)))
+
+
 def effective_order(selection, shown):
     """(measure key, descending) the rows are ordered by: the chosen one; with a row count and none chosen,
     the first shown measure, highest first («أعلى N»)."""
@@ -245,11 +266,11 @@ def effective_order(selection, shown):
 
 def next_dim(ds, selection):
     """Where a row of a one-dimension view leads: the drill chain's next, else the source's document."""
-    if selection.d2:
+    if selection.is_pivot:
         return ''
     if selection.drill:
         return selection.drill[0]
-    return ds.drill_end if ds.drill_end and selection.d1 != ds.drill_end else ''
+    return ds.drill_end if ds.drill_end and ds.drill_end not in selection.dims else ''
 
 
 def run(selection, request, limit=SCREEN_MAX_ROWS):
@@ -260,7 +281,9 @@ def run(selection, request, limit=SCREEN_MAX_ROWS):
 def _run(selection, request, limit):
     ds = dataset_of(selection)
     user = request.user
-    dims = [selection.d1] + ([selection.d2] if selection.d2 else [])
+    dims = selection.dims
+    attrs = {d: ds.visible_attributes(user, d, keys) for d, keys in selection.attrs.items() if d in dims}
+    attrs = {d: keys for d, keys in attrs.items() if keys}
     shown = ds.visible(user, selection.measures)
     ratio_keys = [k for k in shown if k in ds.ratios]
     needed = []
@@ -280,16 +303,20 @@ def _run(selection, request, limit):
                 for qs, measures in ds.sources(request, start, end)]
 
     parts = scoped(date_from, date_to)
-    rows = _query_parts(ds, parts, dims, needed, ratio_keys, sort, desc, selection.top, limit)
+    rows = _query_parts(ds, parts, dims, needed, ratio_keys, sort, desc, selection.top, limit, attrs)
     truncated = len(rows) > limit
     rows = rows[:limit]
     result = Result(selection, ds, dims, columns, rows, _totals_parts(ds, parts, needed, ratio_keys), date_from,
                     date_to, next_dim=next_dim(ds, selection), filters=filters, truncated=truncated, sort=sort,
-                    descending=desc)
-    if selection.d2:
-        result.row_totals = _query_parts(ds, parts, [selection.d1], needed, ratio_keys, sort, desc, 0,
-                                         limit)[:limit]
-        result.col_totals = _query_parts(ds, parts, [selection.d2], needed, ratio_keys, '', desc, 0, limit)[:limit]
+                    descending=desc, attrs=attrs)
+    if len(dims) > 1:
+        # the first dimension alone — ONE grouped query, so a distinct count (invoices) is right, never a sum
+        result.group_totals = _query_parts(ds, parts, [dims[0]], needed, ratio_keys, sort, desc, 0, limit)[:limit]
+        if selection.is_pivot:
+            result.row_totals = result.group_totals
+            result.col_totals = _query_parts(ds, parts, [dims[1]], needed, ratio_keys, '', desc, 0, limit)[:limit]
+        elif selection.subtotals and selection.view == 'table':
+            _group_rows(result)
 
     other = periods.compare_for(ds, date_from, date_to, selection.compare)         if selection.compare in ('previous', 'last_year') else None
     if other:
@@ -300,6 +327,12 @@ def _run(selection, request, limit):
         for r in rows:
             prev = prev_rows.get(tuple(v for _, v, _ in r['keys']), {})
             r['compare'] = {k: _compare_cell(r['values'].get(k), prev.get(k)) for k in shown}
+        if result.group_totals:
+            prev_groups = {tuple(v for _, v, _ in r['keys']): r['values']
+                           for r in _query_parts(ds, cparts, [dims[0]], needed, ratio_keys, limit=limit)}
+            for r in result.group_totals:
+                prev = prev_groups.get(tuple(v for _, v, _ in r['keys']), {})
+                r['compare'] = {k: _compare_cell(r['values'].get(k), prev.get(k)) for k in shown}
         result.compare_mode, (result.compare_from, result.compare_to) = selection.compare, other
         result.compare_totals = {k: _compare_cell(result.totals.get(k), prev_totals.get(k)) for k in shown}
     return result

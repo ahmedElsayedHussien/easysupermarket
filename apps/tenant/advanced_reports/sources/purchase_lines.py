@@ -7,7 +7,7 @@ from django.urls import reverse
 from django.utils.functional import cached_property
 
 from ..engine import dimensions as dims
-from ..engine.datasets import Dataset, Dimension, Lookup, Measure, Ratio, safe_div
+from ..engine.datasets import Attribute, Dataset, Dimension, Lookup, Measure, Ratio, safe_div
 from ..engine.expressions import base_qty, plain_sum, signed_sum
 
 HUNDRED = Decimal('100')
@@ -61,7 +61,17 @@ class PurchaseLines(Dataset):
                                  link=_invoice_link,
                                  lookup=Lookup('invoicing.Invoice', 'invoice_number', ('invoice_number',),
                                                branch_field='branch_id',
-                                               extra={'invoice_type__in': (PURCHASE, RETURN), 'status': 'POSTED'})),
+                                               extra={'invoice_type__in': (PURCHASE, RETURN), 'status': 'POSTED'}),
+                                 order=('invoice__date', 'invoice_id'),
+                                 attributes={
+                                     'date': Attribute('التاريخ', 'invoice__date', 'date'),
+                                     'supplier': Attribute('المورد', 'invoice__partner__name'),
+                                     'user': Attribute('المستخدم', 'invoice__cashier__username',
+                                                       label_fn=dims._username),
+                                     'payment_type': Attribute('طريقة الدفع', 'invoice__payment_type',
+                                                               choices=dict(Invoice.PAYMENT_TYPE_CHOICES)),
+                                     'total': Attribute('إجمالي الفاتورة', 'invoice__total_amount', 'money'),
+                                 }),
         }
 
     measures = {

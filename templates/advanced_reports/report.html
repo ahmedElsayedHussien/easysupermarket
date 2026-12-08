@@ -17,20 +17,14 @@
     {% for k, v in hidden %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
     {% if sel.drill %}<input type="hidden" name="drill" value="{{ sel.drill|join:',' }}">{% endif %}
     {% if saved_report %}<input type="hidden" name="saved" value="{{ saved_report.pk }}">{% endif %}
+    <div class="form-group" style="margin-bottom: 0.75rem;">
+        <label class="form-label">اعرض حسب</label>
+        <div id="adv-dims" style="display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: flex-start;"></div>
+        <label style="display: inline-flex; gap: 0.3rem; align-items: center; margin-top: 0.4rem;" id="adv-sub-box">
+            <input type="hidden" name="sub" value="0"><input type="checkbox" name="sub" value="1" {% if sel.subtotals %}checked{% endif %}> إجماليات فرعية
+        </label>
+    </div>
     <div style="display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: flex-end;">
-        <div class="form-group" style="min-width: 160px;">
-            <label class="form-label">اعرض حسب</label>
-            <select name="d1" class="form-control">
-                {% for k, lbl in dimensions %}<option value="{{ k }}" {% if k == sel.d1 %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
-            </select>
-        </div>
-        <div class="form-group" style="min-width: 160px;">
-            <label class="form-label">وكمان حسب (أعمدة)</label>
-            <select name="d2" class="form-control">
-                <option value="">—</option>
-                {% for k, lbl in dimensions %}<option value="{{ k }}" {% if k == sel.d2 %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
-            </select>
-        </div>
         <div class="form-group" style="min-width: 140px;">
             <label class="form-label">{% if ds.date_mode == 'as_of' %}الرصيد في{% else %}الفترة{% endif %}</label>
             <select name="period" class="form-control">
@@ -70,7 +64,7 @@
                 {% for k, lbl in views %}<option value="{{ k }}" {% if k == sel.view %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
             </select>
         </div>
-        {% if sel.d2 or sel.view != 'table' %}
+        {% if sel.view != 'table' %}
         <div class="form-group" style="min-width: 140px;">
             <label class="form-label">رقم المحوري / الرسم</label>
             <select name="pm" class="form-control">
@@ -170,12 +164,20 @@ document.addEventListener('DOMContentLoaded', function () {
 <table class="data-table">
     <thead>
         <tr>
-            {% for l in dim_labels %}<th>{{ l }}</th>{% endfor %}
+            {% for l in head_labels %}<th>{{ l }}</th>{% endfor %}
             {% for c in columns %}<th style="text-align: left;" data-measure="{{ c.key }}">{{ c.label }}</th>{% endfor %}
         </tr>
     </thead>
     <tbody>
     {% for r in rows %}
+        {% if r.subtotal %}
+        <tr class="adv-subtotal">
+            <td colspan="{{ head_labels|length }}">{{ r.label }}</td>
+            {% for cell in r.cells %}
+            <td class="en" style="text-align: left;"{% if cell.cmp %} title="{{ cell.cmp.tip }}"{% endif %}>{{ cell.text }}{% if cell.cmp %}<div class="adv-cmp adv-cmp-{{ cell.cmp.tone }}">{{ cell.cmp.text }}</div>{% endif %}</td>
+            {% endfor %}
+        </tr>
+        {% else %}
         <tr>
             {% for l in r.labels %}
             <td>{% if l.link %}<a href="{{ l.link }}">{{ l.label }}</a>{% elif forloop.first and r.drill_url %}<a href="{{ r.drill_url }}" title="انزل لـ {{ next_label }}">{{ l.label }}</a>{% else %}{{ l.label }}{% endif %}</td>
@@ -184,13 +186,14 @@ document.addEventListener('DOMContentLoaded', function () {
             <td class="en" style="text-align: left;"{% if cell.cmp %} title="{{ cell.cmp.tip }}"{% endif %}>{{ cell.text }}{% if cell.cmp %}<div class="adv-cmp adv-cmp-{{ cell.cmp.tone }}">{{ cell.cmp.text }}</div>{% endif %}</td>
             {% endfor %}
         </tr>
+        {% endif %}
     {% empty %}
         <tr><td colspan="20" style="text-align: center; padding: 2rem;">مفيش بيانات في الفترة دي</td></tr>
     {% endfor %}
     </tbody>
     <tfoot>
         <tr style="font-weight: bold;">
-            <td colspan="{{ dim_labels|length }}">الإجمالي (كل النتيجة)</td>
+            <td colspan="{{ head_labels|length }}">الإجمالي (كل النتيجة)</td>
             {% for t in totals %}
             <td class="en" style="text-align: left;"{% if t.cmp %} title="{{ t.cmp.tip }}"{% endif %}>{{ t.text }}{% if t.cmp %}<div class="adv-cmp adv-cmp-{{ t.cmp.tone }}">{{ t.cmp.text }}</div>{% endif %}</td>
             {% endfor %}
@@ -271,6 +274,73 @@ document.querySelectorAll('.adv-search').forEach(function (box) {
     });
 });
 </script>
+{{ dims_state|json_script:"adv-dims-state" }}
+<script>
+// «اعرض حسب»: an ordered list of up to 4 dimensions (▲ ▼ to move, ✕ to remove, «+ بُعد»), each with its «أعمدة»
+(function () {
+    var st = JSON.parse(document.getElementById('adv-dims-state').textContent);
+    var box = document.getElementById('adv-dims'), form = box.closest('form');
+    var dims = st.dims.slice(), attrs = JSON.parse(JSON.stringify(st.attrs || {}));
+    function el(tag, props) { var e = document.createElement(tag); Object.assign(e, props || {}); return e; }
+    function btn(text, title, fn) {
+        var b = el('button', {type: 'button', className: 'btn btn-sm btn-secondary', textContent: text, title: title});
+        b.addEventListener('click', fn); return b;
+    }
+    function render() {
+        box.innerHTML = '';
+        dims.forEach(function (d, i) {
+            var row = el('div', {className: 'adv-dim'});
+            var select = el('select', {name: 'd' + (i + 1), className: 'form-control'});
+            st.options.forEach(function (o) {
+                if (o[0] !== d && dims.indexOf(o[0]) !== -1) return;
+                select.appendChild(el('option', {value: o[0], textContent: o[1], selected: o[0] === d}));
+            });
+            select.addEventListener('change', function () { dims[i] = select.value; render(); });
+            row.appendChild(select);
+            if (i > 0) row.appendChild(btn('▲', 'قدّم', function () { dims.splice(i - 1, 0, dims.splice(i, 1)[0]); render(); }));
+            if (i < dims.length - 1) row.appendChild(btn('▼', 'أخّر', function () { dims.splice(i + 1, 0, dims.splice(i, 1)[0]); render(); }));
+            if (dims.length > 1) row.appendChild(btn('✕', 'شيل', function () { dims.splice(i, 1); render(); }));
+            var list = st.attributes[d] || [];
+            if (list.length) {
+                var chosen = attrs[d] || [];
+                var panel = el('div', {className: 'card adv-attrs'});
+                list.forEach(function (a) {
+                    var label = el('label');
+                    var cb = el('input', {type: 'checkbox', name: 'a_' + d, value: a[0], checked: chosen.indexOf(a[0]) !== -1});
+                    cb.addEventListener('change', function () {
+                        attrs[d] = Array.prototype.map.call(panel.querySelectorAll('input:checked'), function (x) { return x.value; });
+                    });
+                    label.appendChild(cb); label.appendChild(document.createTextNode(a[1])); panel.appendChild(label);
+                });
+                row.appendChild(btn('أعمدة' + (chosen.length ? ' (' + chosen.length + ')' : ''), 'أعمدة جنب ' + select.options[select.selectedIndex].text,
+                                    function () { panel.classList.toggle('open'); }));
+                row.appendChild(panel);
+            }
+            box.appendChild(row);
+        });
+        if (dims.length < st.max) {
+            box.appendChild(btn('+ بُعد', 'ضيف بُعد', function () {
+                var free = st.options.filter(function (o) { return dims.indexOf(o[0]) === -1; });
+                if (free.length) { dims.push(free[0][0]); render(); }
+            }));
+        }
+        document.getElementById('adv-sub-box').style.display = dims.length > 1 ? '' : 'none';
+        var view = form.querySelector('select[name="view"]');
+        Array.prototype.forEach.call(view.options, function (o) {
+            var two = st.two_dim_views.indexOf(o.value) !== -1;
+            o.disabled = two && dims.length !== 2;
+            o.hidden = o.disabled;
+        });
+        if (view.selectedOptions[0] && view.selectedOptions[0].disabled) view.value = 'table';
+    }
+    // the views list from the server only has pivot/heatmap when there were two: add them back for the builder
+    var view = form.querySelector('select[name="view"]');
+    [['pivot', 'محوري'], ['heatmap', 'خريطة حرارية']].forEach(function (v) {
+        if (!view.querySelector('option[value="' + v[0] + '"]')) view.appendChild(el('option', {value: v[0], textContent: v[1]}));
+    });
+    render();
+})();
+</script>
 <script>
 // «الأعلى / الأقل في <المقياس>»: the chosen order; none chosen — the first measure, highest first
 (function () {
@@ -297,6 +367,12 @@ document.querySelectorAll('.adv-search').forEach(function (box) {
 .adv-cmp-good { color: var(--neon-green); }
 .adv-cmp-bad { color: var(--neon-red); }
 .adv-cmp-neutral { color: var(--text-muted); }
+.adv-subtotal td { font-weight: bold; background: var(--bg-secondary, rgba(127, 127, 127, 0.08)); }
+.adv-dim { display: flex; gap: 0.25rem; align-items: center; position: relative; }
+.adv-dim select { min-width: 150px; }
+.adv-attrs { position: absolute; top: 100%; inset-inline-start: 0; z-index: 30; padding: 0.5rem; min-width: 200px; display: none; }
+.adv-attrs.open { display: block; }
+.adv-attrs label { display: flex; gap: 0.3rem; align-items: center; white-space: nowrap; }
 </style>
 <style>@media print { .builder-card, .content-actions, .pagination, .messages { display: none !important; } }</style>
 {% endblock %}
