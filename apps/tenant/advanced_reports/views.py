@@ -18,8 +18,9 @@ from django.views.decorators.http import require_POST
 
 from .engine import periods
 from .engine.definition import VIEWS, Selection
-from .engine.query import TOO_HEAVY, ReportTooHeavy, run
+from .engine.query import TOO_HEAVY, ReportTooHeavy, effective_order, run
 from .engine.registry import DATASETS, PRESETS
+from .engine.titles import order_hint, top_title
 from .models import SavedReport
 
 EXPORT_MAX_ROWS = 50000
@@ -42,11 +43,34 @@ def fmt(value, kind):
     return f'{Decimal(value):,.2f}'
 
 
-def _cmp(cell, kind):
+def _pct_text(pct):
+    text = f'{abs(Decimal(pct)):,.1f}'
+    return (text[:-2] if text.endswith('.0') else text) + '%'
+
+
+def _cmp(cell, kind, better='neutral'):
+    """One line under a number: ▲ / ▼ and the change % («جديد» when the earlier period was zero, nothing when both
+    are); green when it moved the good way for this measure (Measure.better), red the other, grey when neutral;
+    the earlier figure and the difference in the tooltip."""
     if not cell:
         return None
-    return {'prev': fmt(cell['prev'], kind), 'diff': fmt(cell['diff'], kind),
-            'pct': fmt(cell['pct'], 'pct') if cell['pct'] is not None else '—', 'up': cell['diff'] >= 0}
+    prev, diff = cell['prev'] or Decimal('0'), cell['diff'] or Decimal('0')
+    cur = prev + diff
+    if prev == 0 and cur == 0:
+        return None
+    if prev == 0:
+        text = 'جديد'
+    elif diff == 0:
+        text = '0%'
+    else:
+        text = f'{"▲" if diff > 0 else "▼"} {_pct_text(diff * 100 / abs(prev))}'
+    if diff == 0 or better not in ('up', 'down'):
+        tone = 'neutral'
+    else:
+        tone = 'good' if (diff > 0) == (better == 'up') else 'bad'
+    sign = '+' if diff > 0 else ''
+    return {'text': text, 'tone': tone,
+            'tip': f'الفترة اللي فاتت: {fmt(prev, kind)} — الفرق: {sign}{fmt(diff, kind)}'}
 
 
 def screen_url(selection, **extra):
@@ -200,7 +224,8 @@ def source(request, dataset):
         title = saved.name if saved else title
     try:
         if request.GET.get('export') == 'excel':
-            return _excel(run(sel, request, limit=EXPORT_MAX_ROWS), title)
+            exported = run(sel, request, limit=EXPORT_MAX_ROWS)
+            return _excel(exported, top_title(exported) or title, title if exported.selection.top else '')
         result = run(sel, request)
     except ReportTooHeavy:
         messages.error(request, TOO_HEAVY)
@@ -216,6 +241,12 @@ def source(request, dataset):
            'query': sel.query(), 'export_url': screen_url(sel, export='excel')}
     boxes, hidden, chips = _filter_boxes(request, ds, sel, result.filters if result else {})
     ctx.update(filter_boxes=boxes, hidden=hidden, chips=chips)
+    shown = ds.visible(request.user, sel.measures)
+    sort, desc = (result.sort, result.descending) if result else effective_order(sel, shown)
+    first = sort or (shown[0] if shown else '')
+    ctx['order_hint'] = order_hint((ds.measures.get(first) or ds.ratios.get(first)).label,
+                                   desc if sort else True) if first else ''
+    ctx['heading'] = (top_title(result) if result else '') or title
     if result is None:
         return render(request, 'advanced_reports/report.html', ctx)
 
@@ -235,7 +266,7 @@ def source(request, dataset):
                                filters={**sel.filters, sel.d1: [dim.url_value(r['keys'][0][1])]})
             drill = screen_url(down)
         return {'labels': labels, 'drill_url': drill,
-                'cells': [{'text': fmt(r['values'].get(c.key), c.format), 'cmp': _cmp(r['compare'].get(c.key), c.format)}
+                'cells': [{'text': fmt(r['values'].get(c.key), c.format), 'cmp': _cmp(r['compare'].get(c.key), c.format, c.better)}
                           for c in cols]}
 
     page = Paginator(result.rows, PAGE_SIZE).get_page(request.GET.get('page'))
@@ -243,7 +274,7 @@ def source(request, dataset):
         'columns': cols, 'dim_labels': [ds.dimensions[k].label for k in result.dims],
         'rows': [row_view(r) for r in page.object_list], 'page_obj': page,
         'totals': [{'text': fmt(result.totals.get(c.key), c.format),
-                    'cmp': _cmp(result.compare_totals.get(c.key), c.format)} for c in cols],
+                    'cmp': _cmp(result.compare_totals.get(c.key), c.format, c.better)} for c in cols],
         'pivot': _pivot(result, measure) if sel.d2 and measure else None,
         'chart': _chart(result, measure, sel.view),
         'next_label': ds.dimensions[result.next_dim].label if result.next_dim else '',
@@ -336,7 +367,7 @@ def saved_delete(request, pk):
 
 # --- Excel --------------------------------------------------------------------------------------------------------
 
-def _excel(result, title):
+def _excel(result, title, report_name=''):
     """The same result as the screen (the same visible columns — no cost for whom may not see it), every row up to
     EXPORT_MAX_ROWS."""
     import openpyxl
@@ -351,28 +382,35 @@ def _excel(result, title):
     for c in result.columns:
         head.append(c.label)
         if compare:
-            head += [f'{c.label} (المقارنة)', f'{c.label} (الفرق)']
-    ws.append([title, f'{result.date_from} → {result.date_to}'])
+            head += [f'{c.label} — الفترة السابقة', f'{c.label} — التغيير %']
+    ws.append([title, f'{result.date_from} → {result.date_to}'] + ([report_name] if report_name else []))
     ws.append(head)
     for cell in ws[2]:
         cell.font = Font(bold=True)
 
     def number(v):
         return float(v) if v is not None else None
+
+    def change(cmp):
+        """The change %: a number; «جديد» when the earlier period was zero; empty when both are."""
+        prev, diff = cmp.get('prev') or Decimal('0'), cmp.get('diff') or Decimal('0')
+        if prev == 0:
+            return 'جديد' if diff else None
+        return round(float(diff * 100 / abs(prev)), 1)
     for r in result.rows:
         line = [label for _, _, label in r['keys']]
         for c in result.columns:
             line.append(number(r['values'].get(c.key)))
             if compare:
                 cmp = r['compare'].get(c.key) or {}
-                line += [number(cmp.get('prev')), number(cmp.get('diff'))]
+                line += [number(cmp.get('prev')), change(cmp)]
         ws.append(line)
     total = ['الإجمالي'] + [''] * (len(result.dims) - 1)
     for c in result.columns:
         total.append(number(result.totals.get(c.key)))
         if compare:
             cmp = result.compare_totals.get(c.key) or {}
-            total += [number(cmp.get('prev')), number(cmp.get('diff'))]
+            total += [number(cmp.get('prev')), change(cmp)]
     ws.append(total)
     out = io.BytesIO()
     wb.save(out)

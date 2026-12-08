@@ -29,6 +29,7 @@ class Column:
     label: str
     format: str
     is_ratio: bool = False
+    better: str = 'neutral'               # up / down / neutral: the colour of a change (Measure.better)
 
 
 @dataclass
@@ -50,6 +51,8 @@ class Result:
     truncated: bool = False               # more rows than the limit: only the first are here
     row_totals: list = field(default_factory=list)     # a pivot: the rows grouped by d1 alone
     col_totals: list = field(default_factory=list)     # a pivot: the rows grouped by d2 alone
+    sort: str = ''                        # the order the rows really have ('' = by the dimension)
+    descending: bool = True
 
 
 @contextmanager
@@ -230,6 +233,16 @@ def _compare_cell(cur, prev):
     return {'prev': prev, 'diff': cur - prev, 'pct': safe_div(cur - prev, abs(prev), HUNDRED)}
 
 
+def effective_order(selection, shown):
+    """(measure key, descending) the rows are ordered by: the chosen one; with a row count and none chosen,
+    the first shown measure, highest first («أعلى N»)."""
+    sort = selection.sort if selection.sort in shown else ''
+    desc = selection.direction != 'asc'
+    if selection.top and not sort and shown:
+        return shown[0], True
+    return sort, desc
+
+
 def next_dim(ds, selection):
     """Where a row of a one-dimension view leads: the drill chain's next, else the source's document."""
     if selection.d2:
@@ -256,12 +269,11 @@ def _run(selection, request, limit):
             if n not in needed:
                 needed.append(n)
     columns = [Column(k, (ds.ratios.get(k) or ds.measures[k]).label, (ds.ratios.get(k) or ds.measures[k]).format,
-                      k in ds.ratios) for k in shown]
+                      k in ds.ratios, (ds.ratios.get(k) or ds.measures[k]).better) for k in shown]
 
     date_from, date_to = periods.resolve_for(ds, selection.period, selection.date_from, selection.date_to)
     filters = _parsed_filters(ds, selection)
-    sort = selection.sort if selection.sort in shown else ''
-    desc = selection.direction != 'asc'
+    sort, desc = effective_order(selection, shown)
 
     def scoped(start, end):
         return [(_search(_apply_filters(qs, ds, filters), ds, selection.q), measures)
@@ -272,7 +284,8 @@ def _run(selection, request, limit):
     truncated = len(rows) > limit
     rows = rows[:limit]
     result = Result(selection, ds, dims, columns, rows, _totals_parts(ds, parts, needed, ratio_keys), date_from,
-                    date_to, next_dim=next_dim(ds, selection), filters=filters, truncated=truncated)
+                    date_to, next_dim=next_dim(ds, selection), filters=filters, truncated=truncated, sort=sort,
+                    descending=desc)
     if selection.d2:
         result.row_totals = _query_parts(ds, parts, [selection.d1], needed, ratio_keys, sort, desc, 0,
                                          limit)[:limit]

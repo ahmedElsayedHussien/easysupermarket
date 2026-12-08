@@ -8,7 +8,7 @@ from django.utils.functional import cached_property
 from django.urls import reverse
 
 from ..engine import dimensions as dims
-from ..engine.datasets import Dataset, Dimension, Lookup, Measure, Ratio, safe_div
+from ..engine.datasets import Dataset, Dimension, Lookup, Measure, Ratio, safe_div, with_better
 from ..engine.expressions import base_qty
 
 DEC = DecimalField(max_digits=24, decimal_places=8)
@@ -120,3 +120,9 @@ class SalesLines(Dataset):
         'discount_pct': Ratio('نسبة الخصم %', lambda v: safe_div(v['discount'], v['gross_sales'], HUNDRED),
                               ('discount', 'gross_sales'), 'pct'),
     }
+    # the colour of a comparison: sales, quantity, profit, margin, invoices, average invoice — more is better;
+    # cost, discount, returns, bonus cost — less is better; tax (and lines) — neutral
+    measures = with_better(measures, up=('qty', 'gross_sales', 'net_sales', 'invoices'),
+                           down=('discount', 'cost', 'bonus_cost', 'return_invoices', 'returns_value',
+                                 'discounted_invoices'))
+    ratios = with_better(ratios, up=('profit', 'margin_pct', 'avg_invoice'), down=('discount_pct',))

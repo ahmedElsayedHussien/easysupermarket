@@ -129,6 +129,7 @@ class Measure:
     # each row — two-level, so the engine reads it with its own grouped query (never a row at a time)
     nonzero_of: str = ''
     nonzero_by: str = ''
+    better: str = 'neutral'               # a change for the better: 'up' (more is better) / 'down' / 'neutral'
 
 
 @dataclass(frozen=True)
@@ -138,6 +139,14 @@ class Ratio:
     needs: tuple                          # the measures it is computed from
     format: str = 'money'
     permission: str = ''
+    better: str = 'neutral'
+
+
+def with_better(items, up=(), down=()):
+    """The measures / ratios with the meaning of a change: green when it moves the good way, red the other —
+    from what the number is, never from its sign. Anything not listed is neutral (grey)."""
+    from dataclasses import replace
+    return {k: replace(v, better='up' if k in up else 'down' if k in down else 'neutral') for k, v in items.items()}
 
 
 def safe_div(a, b, scale=Decimal('1')):

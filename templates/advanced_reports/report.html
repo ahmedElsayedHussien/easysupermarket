@@ -3,8 +3,8 @@
 {% block content %}
 <div class="content-header">
     <div class="content-title">
-        <h1>📈 {{ title }}</h1>
-        {% if result %}{% if ds.date_mode == 'as_of' %}<p>الرصيد في {{ result.date_to|date:"Y-m-d" }}{% if result.compare_to %} — مقارنة بالرصيد في {{ result.compare_to|date:"Y-m-d" }}{% endif %}</p>{% else %}<p>{{ result.date_from|date:"Y-m-d" }} ← {{ result.date_to|date:"Y-m-d" }}{% if result.compare_from %} — مقارنة بـ {{ result.compare_from|date:"Y-m-d" }} ← {{ result.compare_to|date:"Y-m-d" }}{% endif %}</p>{% endif %}{% endif %}
+        <h1>📈 {{ heading }}</h1>{% if heading != title %}<div style="color: var(--text-muted);">{{ title }}</div>{% endif %}
+        {% if result %}{% if ds.date_mode == 'as_of' %}<p>الرصيد في {{ result.date_to|date:"Y-m-d" }}</p>{% else %}<p>{{ result.date_from|date:"Y-m-d" }} ← {{ result.date_to|date:"Y-m-d" }}</p>{% endif %}{% endif %}
     </div>
     <div class="content-actions">
         <a href="{% url 'advanced_reports:index' %}" class="btn btn-orange">⬅️ تقارير متقدمة</a>
@@ -59,9 +59,10 @@
                 <option value="asc" {% if sel.direction == 'asc' %}selected{% endif %}>الأقل الأول</option>
             </select>
         </div>
-        <div class="form-group" style="width: 90px;">
-            <label class="form-label">أول N</label>
+        <div class="form-group" style="width: 150px;">
+            <label class="form-label">عدد الصفوف</label>
             <input type="number" min="0" max="5000" name="top" class="form-control" value="{% if sel.top %}{{ sel.top }}{% endif %}" placeholder="الكل">
+            <small id="order-hint" style="color: var(--text-muted);">{{ order_hint }}</small>
         </div>
         <div class="form-group" style="min-width: 130px;">
             <label class="form-label">العرض</label>
@@ -151,6 +152,7 @@ document.addEventListener('DOMContentLoaded', function () {
 {% endif %}
 
 <div class="card">
+{% if result.compare_to %}<div class="adv-compare-line">مقارنة بـ {% if ds.date_mode == 'as_of' %}الرصيد في {{ result.compare_to|date:"Y-m-d" }}{% else %}{{ result.compare_from|date:"Y-m-d" }} – {{ result.compare_to|date:"Y-m-d" }}{% endif %}</div>{% endif %}
 <div class="table-container">
 {% if pivot %}
 <table class="data-table" id="pivot-table">
@@ -179,7 +181,7 @@ document.addEventListener('DOMContentLoaded', function () {
             <td>{% if l.link %}<a href="{{ l.link }}">{{ l.label }}</a>{% elif forloop.first and r.drill_url %}<a href="{{ r.drill_url }}" title="انزل لـ {{ next_label }}">{{ l.label }}</a>{% else %}{{ l.label }}{% endif %}</td>
             {% endfor %}
             {% for cell in r.cells %}
-            <td class="en" style="text-align: left;">{{ cell.text }}{% if cell.cmp %}<div style="font-size: 0.75rem; color: {% if cell.cmp.up %}var(--neon-green){% else %}var(--neon-red){% endif %};">{{ cell.cmp.prev }} | {{ cell.cmp.diff }} ({{ cell.cmp.pct }})</div>{% endif %}</td>
+            <td class="en" style="text-align: left;"{% if cell.cmp %} title="{{ cell.cmp.tip }}"{% endif %}>{{ cell.text }}{% if cell.cmp %}<div class="adv-cmp adv-cmp-{{ cell.cmp.tone }}">{{ cell.cmp.text }}</div>{% endif %}</td>
             {% endfor %}
         </tr>
     {% empty %}
@@ -190,7 +192,7 @@ document.addEventListener('DOMContentLoaded', function () {
         <tr style="font-weight: bold;">
             <td colspan="{{ dim_labels|length }}">الإجمالي (كل النتيجة)</td>
             {% for t in totals %}
-            <td class="en" style="text-align: left;">{{ t.text }}{% if t.cmp %}<div style="font-size: 0.75rem;">{{ t.cmp.prev }} | {{ t.cmp.diff }} ({{ t.cmp.pct }})</div>{% endif %}</td>
+            <td class="en" style="text-align: left;"{% if t.cmp %} title="{{ t.cmp.tip }}"{% endif %}>{{ t.text }}{% if t.cmp %}<div class="adv-cmp adv-cmp-{{ t.cmp.tone }}">{{ t.cmp.text }}</div>{% endif %}</td>
             {% endfor %}
         </tr>
     </tfoot>
@@ -269,5 +271,32 @@ document.querySelectorAll('.adv-search').forEach(function (box) {
     });
 });
 </script>
+<script>
+// «الأعلى / الأقل في <المقياس>»: the chosen order; none chosen — the first measure, highest first
+(function () {
+    var form = document.querySelector('select[name="sort"]').form;
+    var hint = document.getElementById('order-hint');
+    function refresh() {
+        var sort = form.querySelector('select[name="sort"]');
+        var dir = form.querySelector('select[name="dir"]').value;
+        var label = '', desc = true;
+        if (sort.value) {
+            label = sort.options[sort.selectedIndex].text; desc = dir !== 'asc';
+        } else {
+            var first = form.querySelector('input[name="m"]:checked');
+            label = first ? first.parentNode.textContent.trim() : '';
+        }
+        hint.textContent = label ? ((desc ? 'الأعلى' : 'الأقل') + ' في ' + label) : '';
+    }
+    form.addEventListener('change', refresh);
+})();
+</script>
+<style>
+.adv-compare-line { padding: 0.5rem 0.75rem; color: var(--text-muted); font-size: 0.9rem; }
+.adv-cmp { font-size: 0.75rem; white-space: nowrap; }
+.adv-cmp-good { color: var(--neon-green); }
+.adv-cmp-bad { color: var(--neon-red); }
+.adv-cmp-neutral { color: var(--text-muted); }
+</style>
 <style>@media print { .builder-card, .content-actions, .pagination, .messages { display: none !important; } }</style>
 {% endblock %}
