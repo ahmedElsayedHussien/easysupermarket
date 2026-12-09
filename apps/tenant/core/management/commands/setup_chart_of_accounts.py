@@ -3,6 +3,10 @@ from django.core.management.base import BaseCommand
 from django.conf import settings
 from apps.tenant.accounting.models import Account
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 
 def default_chart_codes():
     """Every code this setup creates — read from this very file, so the list never drifts from it. The system looks
@@ -27,7 +31,19 @@ def _get_or_create(code, defaults):
     mapping = AccountMapping.objects.filter(code=code, account__isnull=False).select_related('account').first()
     if mapping is not None:
         return mapping.account, False
-    return Account.objects.create(code=code, **defaults), True
+    if 'parent' in defaults and defaults['parent'] is None:
+        # its parent could not be made: never created as a root by mistake
+        logger.warning('chart setup: account %s not created — its parent account is missing.', code)
+        return None, False
+    from django.core.exceptions import ValidationError
+    from django.db import transaction
+    try:
+        with transaction.atomic():                  # one refused account never stops the rest of the chart
+            return Account.objects.create(code=code, **defaults), True
+    except ValidationError as e:
+        logger.warning('chart setup: account %s «%s» not created — %s', code, defaults.get('name', ''),
+                       ' '.join(e.messages))
+        return None, False
 
 
 def setup_chart_of_accounts_data():

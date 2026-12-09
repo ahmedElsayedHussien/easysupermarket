@@ -132,3 +132,25 @@ class PartnerAccountsTests(TestCase):
         balance = st.statement_balance(TODAY)
         self.assertIn(acc.pk, self.section_ids(balance, 'CURRENT_ASSET'))
         self.assertEqual(balance['balanced'], [True])
+
+
+class ChartSetupKeepsGoingTests(TestCase):
+    """An old line posted on a parent account (1100) refuses a new child under it: that one account is logged and
+    skipped, the rest of the chart setup still runs."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.w = build_world()
+
+    def test_one_refused_account_never_stops_the_rest(self):
+        from apps.tenant.core.management.commands.setup_chart_of_accounts import setup_chart_of_accounts_data
+        e = JournalEntry.objects.create(date=TODAY, reference='OLD-ON-PARENT', description='قديم')
+        JournalItem.objects.create(entry=e, account=Account.objects.get(code='1100'), debit=0, credit=D('64'))
+        JournalItem.objects.create(entry=e, account=account('3100'), debit=D('64'), credit=0)
+        JournalEntry.objects.filter(pk=e.pk).update(status='POSTED')       # as an old version posted it
+        Account.objects.filter(code__in=('1146', '5306')).delete()
+        with self.assertLogs('apps.tenant.core.management.commands.setup_chart_of_accounts', 'WARNING') as logs:
+            setup_chart_of_accounts_data()
+        self.assertTrue(any('1146' in line and 'عليه حركات' in line for line in logs.output))
+        self.assertFalse(Account.objects.filter(code='1146').exists())
+        self.assertTrue(Account.objects.filter(code='5306', parent__code='5300').exists())   # after it: made
