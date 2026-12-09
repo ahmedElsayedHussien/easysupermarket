@@ -15,6 +15,33 @@ MAX_TOP = 5000
 MAX_DIMS = 4
 
 
+def column_known(ds, key):
+    """A column key of the source: 'd:<dim>', 'a:<dim>.<attr>' or 'm:<measure or ratio>'."""
+    kind, _, rest = str(key).partition(':')
+    if kind == 'd':
+        return rest in ds.dimensions
+    if kind == 'a':
+        dim, _, attr = rest.partition('.')
+        return dim in ds.dimensions and attr in ds.dimensions[dim].attributes
+    if kind == 'm':
+        return rest in ds.measures or rest in ds.ratios
+    return False
+
+
+def column_order(selection, dims, attrs, measures):
+    """The table's columns, in order: the user's («ترتيب الأعمدة») — what is no longer shown dropped, what is new
+    at the end — else each dimension with its extra columns (as they were chosen), then the figures (as they were
+    chosen). ``dims`` / ``attrs`` / ``measures``: what the result shows."""
+    default = []
+    for d in dims:
+        default.append(f'd:{d}')
+        default += [f'a:{d}.{a}' for a in attrs.get(d, [])]
+    default += [f'm:{m}' for m in measures]
+    shown = set(default)
+    chosen = [k for k in selection.columns if k in shown]
+    return chosen + [k for k in default if k not in chosen]
+
+
 @dataclass
 class Selection:
     dataset: str
@@ -38,6 +65,9 @@ class Selection:
     attrs: dict = field(default_factory=dict)        # {dimension key: [attribute keys]} shown beside it
     subtotals: bool = True                # more than one dimension: a subtotal under each group of the first
     options: list = field(default_factory=list)      # the source's on/off choices turned on (Dataset.options)
+    # «ترتيب الأعمدة»: the table's columns in the user's order — 'd:<dim>', 'a:<dim>.<attr>', 'm:<measure>'; display
+    # only (the grouping and the subtotals follow the dimensions' order). Empty: the default (column_order)
+    columns: list = field(default_factory=list)
 
     @property
     def dims(self):
@@ -55,6 +85,7 @@ class Selection:
         if not self.subtotals:
             out.append(('sub', '0'))
         out += [('o', k) for k in self.options]
+        out += [('col', k) for k in self.columns]
         out += [('m', m) for m in self.measures]
         for k, values in self.filters.items():
             out += [(f'f_{k}', v) for v in values]
@@ -130,6 +161,7 @@ class Selection:
         sel.attrs = attrs
         sel.subtotals = one('sub', '1' if sel.subtotals else '0') != '0'
         sel.options = [k for k in dict.fromkeys(get_list('o') if given else sel.options) if k in ds.options]
+        sel.columns = [k for k in dict.fromkeys(get_list('col') if given else sel.columns) if column_known(ds, k)]
 
         asked = get_list('m') if given else sel.measures
         unknown = [m for m in asked if m not in ds.measures and m not in ds.ratios]

@@ -69,8 +69,8 @@ class DetailStatementTests(TestCase):
         self.assertEqual(len(subtotals), 2)
         self.assertEqual([i for i, x in enumerate(lines) if x.get('subtotal')], [3, 7])
         # the invoice's name only in the first row of its group
-        self.assertTrue(lines[0]['labels'][0]['label'])
-        self.assertEqual((lines[1]['labels'][0]['label'], lines[2]['labels'][0]['label']), ('', ''))
+        self.assertTrue(lines[0]['cells'][0]['text'])
+        self.assertEqual((lines[1]['cells'][0]['text'], lines[2]['cells'][0]['text']), ('', ''))
         self.assertEqual(r.context['sel'].view, 'table')                    # a second dimension is no pivot
         self.assertIsNone(r.context['pivot'])
 
@@ -98,11 +98,11 @@ class DetailStatementTests(TestCase):
         self.assertEqual((date, customer, payment, total),
                          (self.first.date, self.w.customer.name, 'CREDIT', self.first.total_amount))
         r = self.client.get(screen_url(rich.selection))
-        head = r.context['head_labels']
+        head = [c['label'] for c in r.context['table_cols'] if c['kind'] != 'num']
         invoice = rich.dataset.dimensions['invoice']
         self.assertEqual(head[:6], [invoice.label] + [invoice.attributes[a].label for a in attrs['invoice']])
         self.assertEqual(len(head), 2 + 5 + 4)
-        self.assertEqual(len(r.context['rows'][0]['labels']), len(head))
+        self.assertEqual(len(r.context['rows'][0]['cells']), len(r.context['table_cols']))
 
     def test_the_preset_is_ordered_by_date_with_its_attributes(self):
         r = self.client.get(reverse('advanced_reports:preset', args=['invoice_detail']), follow=True)

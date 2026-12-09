@@ -17,7 +17,7 @@ from django.utils.datastructures import MultiValueDict
 from django.views.decorators.http import require_POST
 
 from .engine import periods
-from .engine.definition import MAX_DIMS, TWO_DIM_VIEWS, VIEWS, Selection
+from .engine.definition import MAX_DIMS, TWO_DIM_VIEWS, VIEWS, Selection, column_order
 from .engine.query import TOO_HEAVY, ReportTooHeavy, effective_order, run
 from .engine.registry import DATASETS, PRESETS
 from .engine.titles import order_hint, top_title
@@ -206,13 +206,29 @@ def _attr_text(attribute, value):
     return str(attribute.text(value))
 
 
-def _head_labels(result):
-    ds = result.dataset
+def _table_columns(result):
+    """The table's columns in display order (engine.definition.column_order): each {'key', 'kind' (dim / attr /
+    num), 'label', 'dim', 'attr', 'column' (a figure's Column), 'index' (the attribute's place in its row)}."""
+    ds, sel = result.dataset, result.selection
+    columns = {c.key: c for c in result.columns}
     out = []
-    for k in result.dims:
-        out.append(ds.dimensions[k].label)
-        out += [ds.dimensions[k].attributes[a].label for a in result.attrs.get(k, [])]
+    for key in column_order(sel, result.dims, result.attrs, [c.key for c in result.columns]):
+        kind, _, rest = key.partition(':')
+        if kind == 'd':
+            out.append({'key': key, 'kind': 'dim', 'label': ds.dimensions[rest].label, 'dim': rest})
+        elif kind == 'a':
+            dim, _, attr = rest.partition('.')
+            out.append({'key': key, 'kind': 'attr', 'label': ds.dimensions[dim].attributes[attr].label, 'dim': dim,
+                        'attr': attr, 'index': result.attrs[dim].index(attr)})
+        else:
+            c = columns[rest]
+            out.append({'key': key, 'kind': 'num', 'label': c.label, 'column': c})
     return out
+
+
+def _label_slot(table_cols):
+    """Where a subtotal's / the total's name goes: the first column that is not a figure."""
+    return next((i for i, c in enumerate(table_cols) if c['kind'] != 'num'), 0)
 
 
 def _grouped(result):
@@ -294,33 +310,51 @@ def source(request, dataset):
     cols = result.columns
     measure = next((c for c in cols if c.key == sel.pivot_measure), cols[0] if cols else None)
 
-    def cells(values, compare):
-        return [{'text': fmt(values.get(c.key), c.format), 'cmp': _cmp(compare.get(c.key), c.format, c.better)}
-                for c in cols]
+    table_cols = _table_columns(result)
+    slot = _label_slot(table_cols)
+    first_dim = result.dims[0] if result.dims else ''
+
+    def number(col, values, compare):
+        c = col['column']
+        return {'num': True, 'text': fmt(values.get(c.key), c.format), 'cmp': _cmp(compare.get(c.key), c.format,
+                                                                                   c.better)}
+
+    def summary(name, values, compare):
+        """A subtotal / the total: its name in the first non-figure column, each figure under its own."""
+        return [number(col, values, compare) if col['kind'] == 'num'
+                else {'text': name if i == slot else '', 'label': True} for i, col in enumerate(table_cols)]
 
     def row_view(r, first):
-        labels = []
-        for i, (dim_key, value, label) in enumerate(r['keys']):
-            dim = ds.dimensions[dim_key]
-            blank = i == 0 and not first
-            labels.append({'label': '' if blank else label, 'link': dim.link(value) if dim.link and not blank else ''})
-            attributes = dim.attributes
-            for a, v in zip(result.attrs.get(dim_key, []), r.get('attrs', {}).get(dim_key, [])):
-                labels.append({'label': '' if blank else _attr_text(attributes[a], v), 'link': ''})
+        keys = {k: (v, label) for k, v, label in r['keys']}
         drill = ''
         if result.next_dim and first:
             dim = ds.dimensions[sel.d1]
-            down = sel.replace(d1=result.next_dim, d2='', d3='', d4='', attrs={},
+            down = sel.replace(d1=result.next_dim, d2='', d3='', d4='', attrs={}, columns=[],
                                drill=sel.drill[1:] if sel.drill else [], top=0, view='table',
                                pivot_measure='', sort=sel.sort,
                                filters={**sel.filters, sel.d1: [dim.url_value(r['keys'][0][1])]})
             drill = screen_url(down)
-        return {'labels': labels, 'drill_url': drill, 'cells': cells(r['values'], r['compare'])}
+        out = []
+        for col in table_cols:
+            if col['kind'] == 'num':
+                out.append(number(col, r['values'], r['compare']))
+                continue
+            blank = col['dim'] == first_dim and not first            # the group's name: its first row only
+            dim = ds.dimensions[col['dim']]
+            value, label = keys[col['dim']]
+            if col['kind'] == 'dim':
+                out.append({'label': True, 'text': '' if blank else label,
+                            'link': dim.link(value) if dim.link and not blank else '',
+                            'drill': drill if col['dim'] == first_dim else ''})
+            else:
+                v = r.get('attrs', {}).get(col['dim'], [])[col['index']]
+                out.append({'label': True, 'text': '' if blank else _attr_text(dim.attributes[col['attr']], v)})
+        return {'cells': out}
 
     def line_view(item):
         kind, r, first = item
         if kind == 'sub':
-            return {'subtotal': True, 'label': f'إجمالي {r["keys"][0][2]}', 'cells': cells(r['values'], r['compare'])}
+            return {'subtotal': True, 'cells': summary(f'إجمالي {r["keys"][0][2]}', r['values'], r['compare'])}
         return row_view(r, first)
 
     page = Paginator(_display_rows(result), PAGE_SIZE).get_page(request.GET.get('page'))
@@ -329,12 +363,13 @@ def source(request, dataset):
         if i == 0 and item[0] == 'row':
             item = ('row', item[1], True)                 # a page starts with its group's name
         lines.append(line_view(item))
-    head = _head_labels(result)
     ctx.update({
-        'columns': cols, 'dim_labels': [ds.dimensions[k].label for k in result.dims], 'head_labels': head,
+        'columns': cols, 'dim_labels': [ds.dimensions[k].label for k in result.dims], 'table_cols': table_cols,
         'rows': lines, 'page_obj': page,
-        'totals': [{'text': fmt(result.totals.get(c.key), c.format),
-                    'cmp': _cmp(result.compare_totals.get(c.key), c.format, c.better)} for c in cols],
+        'totals': summary('الإجمالي (كل النتيجة)', result.totals, result.compare_totals),
+        'column_panel': [{'key': c['key'], 'label': c['label'] + (f' ({ds.dimensions[c["dim"]].label})'
+                                                                  if c['kind'] == 'attr' else '')}
+                         for c in table_cols],
         'pivot': _pivot(result, measure) if sel.is_pivot and measure else None,
         'chart': _chart(result, measure, sel.view),
         'next_label': ds.dimensions[result.next_dim].label if result.next_dim else '',
@@ -438,12 +473,13 @@ def _excel(result, title, report_name=''):
     ws.sheet_view.rightToLeft = True
     ds = result.dataset
     compare = result.compare_mode != 'none'
-    head = _head_labels(result)
-    width = len(head)
-    for c in result.columns:
-        head.append(c.label)
-        if compare:
-            head += [f'{c.label} — الفترة السابقة', f'{c.label} — التغيير %']
+    table_cols = _table_columns(result)
+    slot = _label_slot(table_cols)
+    head = []
+    for col in table_cols:
+        head.append(col['label'])
+        if col['kind'] == 'num' and compare:
+            head += [f'{col["label"]} — الفترة السابقة', f'{col["label"]} — التغيير %']
     ws.append([title, f'{result.date_from} → {result.date_to}'] + ([report_name] if report_name else []))
     ws.append(head)
     for cell in ws[2]:
@@ -459,13 +495,12 @@ def _excel(result, title, report_name=''):
             return 'جديد' if diff else None
         return round(float(diff * 100 / abs(prev)), 1)
 
-    def figures(values, compare_cells):
-        out = []
-        for c in result.columns:
-            out.append(number(values.get(c.key)))
-            if compare:
-                cmp = compare_cells.get(c.key) or {}
-                out += [number(cmp.get('prev')), change(cmp)]
+    def figure(col, values, compare_cells):
+        c = col['column']
+        out = [number(values.get(c.key))]
+        if compare:
+            cmp = compare_cells.get(c.key) or {}
+            out += [number(cmp.get('prev')), change(cmp)]
         return out
 
     def attr_value(attribute, v):
@@ -474,20 +509,30 @@ def _excel(result, title, report_name=''):
         text = attribute.text(v)
         return None if text == '—' else text
 
+    def summary(name, values, compare_cells):
+        line = []
+        for i, col in enumerate(table_cols):
+            line += figure(col, values, compare_cells) if col['kind'] == 'num' else [name if i == slot else '']
+        return line
+
     for kind, r, first in _display_rows(result):
         if kind == 'sub':
-            ws.append([f'إجمالي {r["keys"][0][2]}'] + [''] * (width - 1) + figures(r['values'], r['compare']))
+            ws.append(summary(f'إجمالي {r["keys"][0][2]}', r['values'], r['compare']))
             for cell in ws[ws.max_row]:
                 cell.font = Font(bold=True)
             continue
+        keys = {k: label for k, _, label in r['keys']}
         line = []
-        for dim_key, _, label in r['keys']:
-            attributes = ds.dimensions[dim_key].attributes
-            line.append(label)
-            line += [attr_value(attributes[a], v)
-                     for a, v in zip(result.attrs.get(dim_key, []), r.get('attrs', {}).get(dim_key, []))]
-        ws.append(line + figures(r['values'], r['compare']))
-    ws.append(['الإجمالي'] + [''] * (width - 1) + figures(result.totals, result.compare_totals))
+        for col in table_cols:
+            if col['kind'] == 'num':
+                line += figure(col, r['values'], r['compare'])
+            elif col['kind'] == 'dim':
+                line.append(keys[col['dim']])
+            else:
+                attribute = ds.dimensions[col['dim']].attributes[col['attr']]
+                line.append(attr_value(attribute, r.get('attrs', {}).get(col['dim'], [])[col['index']]))
+        ws.append(line)
+    ws.append(summary('الإجمالي', result.totals, result.compare_totals))
     out = io.BytesIO()
     wb.save(out)
     response = HttpResponse(out.getvalue(),

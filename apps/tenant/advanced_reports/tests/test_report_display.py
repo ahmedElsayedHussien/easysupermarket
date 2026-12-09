@@ -114,8 +114,8 @@ class CompareLookTests(TestCase):
         result = r.context['result']
         self.assertEqual({c.key: c.better for c in result.columns},
                          {'net_sales': 'up', 'cost': 'down', 'tax': 'neutral'})
-        names = [labels[0]['label'] for labels in (row['labels'] for row in r.context['rows'])]
-        cells = {name: row['cells'] for name, row in zip(names, r.context['rows'])}
+        names = [row['cells'][0]['text'] for row in r.context['rows']]
+        cells = {name: [c for c in row['cells'] if c.get('num')] for name, row in zip(names, r.context['rows'])}
         product, cola = cells[self.w.product.name], cells['كولا']
         self.assertEqual(product[0]['cmp']['text'], '▲ 25%')                     # 40 -> 50 sales
         self.assertEqual(product[0]['cmp']['tone'], 'good')

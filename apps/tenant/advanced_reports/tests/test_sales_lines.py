@@ -229,13 +229,13 @@ class CompareDrillPivotTests(AdvancedBase):
     def test_drill_category_then_product_then_invoices(self):
         r = self.client.get(preset('sales_by_category'))
         self.assertEqual(r.context['result'].next_dim, 'product')
-        row = next(x for x in r.context['rows'] if x['labels'][0]['label'] == 'مشروبات')
-        r = self.client.get(row['drill_url'])
+        row = next(x for x in r.context['rows'] if x['cells'][0]['text'] == 'مشروبات')
+        r = self.client.get(row['cells'][0]['drill'])
         result = r.context['result']
         self.assertEqual((result.dims, result.next_dim), (['product'], 'invoice'))
         self.assertEqual([x['keys'][0][2] for x in result.rows], ['كولا'])
         self.assertEqual(r.context['chips'][0]['value'], 'مشروبات')          # the active filter, by name
-        r = self.client.get(r.context['rows'][0]['drill_url'])
+        r = self.client.get(r.context['rows'][0]['cells'][0]['drill'])
         result = r.context['result']
         self.assertEqual(result.next_dim, '')
         self.assertEqual(sorted(x['keys'][0][1] for x in result.rows), sorted([self.a.pk, self.b.pk]))

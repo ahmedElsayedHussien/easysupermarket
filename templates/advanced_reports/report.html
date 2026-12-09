@@ -79,13 +79,25 @@
     </div>
 
     <div style="margin-top: 0.75rem;">
-        <label class="form-label">الأرقام</label>
-        <div style="display: flex; gap: 0.25rem 1rem; flex-wrap: wrap;">
+        <label class="form-label">الأرقام <small style="color: var(--text-muted);">(بتظهر بترتيب ما بتعلّمها)</small></label>
+        <div style="display: flex; gap: 0.25rem 1rem; flex-wrap: wrap;" id="adv-measures">
             {% for k, lbl, on in measures %}
-            <label style="display: inline-flex; gap: 0.3rem; align-items: center;"><input type="checkbox" name="m" value="{{ k }}" {% if on %}checked{% endif %}> {{ lbl }}</label>
+            <label style="display: inline-flex; gap: 0.3rem; align-items: center;"><input type="checkbox" class="adv-m" value="{{ k }}" {% if on %}checked{% endif %}> {{ lbl }}</label>
             {% endfor %}
         </div>
+        <span id="adv-measures-sent"></span>
+        {{ sel.measures|json_script:"adv-m-order" }}
     </div>
+    {% if column_panel %}
+    <details style="margin-top: 0.75rem;" id="adv-col-panel">
+        <summary style="cursor: pointer; font-weight: bold;">ترتيب الأعمدة{% if sel.columns %} <small style="color: var(--text-muted);">(مخصوص)</small>{% endif %}</summary>
+        <small style="color: var(--text-muted); display: block; margin: .3rem 0;">للعرض بس — التجميع والإجماليات الفرعية ماشيين على ترتيب «اعرض حسب». العمود اللي يتشال من الاختيارات بيتشال من هنا، والجديد بيتضاف في الآخر.</small>
+        <ol id="adv-cols" style="margin: .4rem 0; padding-inline-start: 1.4rem;"></ol>
+        <span id="adv-cols-sent">{% for k in sel.columns %}<input type="hidden" name="col" value="{{ k }}">{% endfor %}</span>
+        <button type="button" class="btn btn-sm btn-secondary" id="adv-cols-reset">رجّع الافتراضي</button>
+    </details>
+    {{ column_panel|json_script:"adv-col-state" }}
+    {% endif %}
     {% if source_options %}
     <div style="margin-top: 0.5rem; display: flex; gap: 0.25rem 1rem; flex-wrap: wrap;">
         {% for k, lbl, on in source_options %}
@@ -168,42 +180,24 @@ document.addEventListener('DOMContentLoaded', function () {
     <tfoot><tr style="font-weight: bold;"><td>الإجمالي (كل النتيجة)</td>{% for t in pivot.col_totals %}<td class="en" style="text-align: left;">{{ t }}</td>{% endfor %}<td class="en" style="text-align: left;">{{ pivot.total }}</td></tr></tfoot>
 </table>
 {% else %}
-<table class="data-table">
+<table class="data-table" id="adv-table">
     <thead>
         <tr>
-            {% for l in head_labels %}<th>{{ l }}</th>{% endfor %}
-            {% for c in columns %}<th style="text-align: left;" data-measure="{{ c.key }}">{{ c.label }}</th>{% endfor %}
+            {% for c in table_cols %}<th{% if c.kind == 'num' %} style="text-align: left;" data-measure="{{ c.column.key }}"{% endif %} data-col="{{ c.key }}">{{ c.label }}</th>{% endfor %}
         </tr>
     </thead>
     <tbody>
     {% for r in rows %}
-        {% if r.subtotal %}
-        <tr class="adv-subtotal">
-            <td colspan="{{ head_labels|length }}">{{ r.label }}</td>
-            {% for cell in r.cells %}
-            <td class="en" style="text-align: left;"{% if cell.cmp %} title="{{ cell.cmp.tip }}"{% endif %}>{{ cell.text }}{% if cell.cmp %}<div class="adv-cmp adv-cmp-{{ cell.cmp.tone }}">{{ cell.cmp.text }}</div>{% endif %}</td>
-            {% endfor %}
+        <tr{% if r.subtotal %} class="adv-subtotal"{% endif %}>
+            {% for cell in r.cells %}{% include "advanced_reports/_cell.html" %}{% endfor %}
         </tr>
-        {% else %}
-        <tr>
-            {% for l in r.labels %}
-            <td>{% if l.link %}<a href="{{ l.link }}">{{ l.label }}</a>{% elif forloop.first and r.drill_url %}<a href="{{ r.drill_url }}" title="انزل لـ {{ next_label }}">{{ l.label }}</a>{% else %}{{ l.label }}{% endif %}</td>
-            {% endfor %}
-            {% for cell in r.cells %}
-            <td class="en" style="text-align: left;"{% if cell.cmp %} title="{{ cell.cmp.tip }}"{% endif %}>{{ cell.text }}{% if cell.cmp %}<div class="adv-cmp adv-cmp-{{ cell.cmp.tone }}">{{ cell.cmp.text }}</div>{% endif %}</td>
-            {% endfor %}
-        </tr>
-        {% endif %}
     {% empty %}
-        <tr><td colspan="20" style="text-align: center; padding: 2rem;">مفيش بيانات في الفترة دي</td></tr>
+        <tr><td colspan="{{ table_cols|length }}" style="text-align: center; padding: 2rem;">مفيش بيانات في الفترة دي</td></tr>
     {% endfor %}
     </tbody>
     <tfoot>
         <tr style="font-weight: bold;">
-            <td colspan="{{ head_labels|length }}">الإجمالي (كل النتيجة)</td>
-            {% for t in totals %}
-            <td class="en" style="text-align: left;"{% if t.cmp %} title="{{ t.cmp.tip }}"{% endif %}>{{ t.text }}{% if t.cmp %}<div class="adv-cmp adv-cmp-{{ t.cmp.tone }}">{{ t.cmp.text }}</div>{% endif %}</td>
-            {% endfor %}
+            {% for cell in totals %}{% include "advanced_reports/_cell.html" %}{% endfor %}
         </tr>
     </tfoot>
 </table>
@@ -313,12 +307,22 @@ document.querySelectorAll('.adv-search').forEach(function (box) {
                 var panel = el('div', {className: 'card adv-attrs'});
                 list.forEach(function (a) {
                     var label = el('label');
-                    var cb = el('input', {type: 'checkbox', name: 'a_' + d, value: a[0], checked: chosen.indexOf(a[0]) !== -1});
-                    cb.addEventListener('change', function () {
-                        attrs[d] = Array.prototype.map.call(panel.querySelectorAll('input:checked'), function (x) { return x.value; });
+                    var cb = el('input', {type: 'checkbox', value: a[0], checked: chosen.indexOf(a[0]) !== -1});
+                    cb.addEventListener('change', function () {      // in the order they are checked
+                        var now = (attrs[d] || []).filter(function (x) { return x !== a[0]; });
+                        if (cb.checked) now.push(a[0]);
+                        attrs[d] = now;
+                        sent();
                     });
                     label.appendChild(cb); label.appendChild(document.createTextNode(a[1])); panel.appendChild(label);
                 });
+                var sent = function () {
+                    hold.innerHTML = '';
+                    (attrs[d] || []).forEach(function (v) { hold.appendChild(el('input', {type: 'hidden', name: 'a_' + d, value: v})); });
+                };
+                var hold = el('span');
+                sent();
+                row.appendChild(hold);
                 row.appendChild(btn('أعمدة' + (chosen.length ? ' (' + chosen.length + ')' : ''), 'أعمدة جنب ' + select.options[select.selectedIndex].text,
                                     function () { panel.classList.toggle('open'); }));
                 row.appendChild(panel);
@@ -349,6 +353,73 @@ document.querySelectorAll('.adv-search').forEach(function (box) {
 })();
 </script>
 <script>
+// the figures in the order they are checked (hidden «m» fields carry it); «ترتيب الأعمدة» with ▲▼
+(function () {
+    var form = document.getElementById('builder');
+    var order = JSON.parse(document.getElementById('adv-m-order').textContent);
+    var boxes = Array.prototype.slice.call(form.querySelectorAll('input.adv-m'));
+    var sentBox = document.getElementById('adv-measures-sent');
+    function sendMeasures() {
+        sentBox.innerHTML = '';
+        order.forEach(function (k) {
+            var h = document.createElement('input');
+            h.type = 'hidden'; h.name = 'm'; h.value = k; sentBox.appendChild(h);
+        });
+    }
+    boxes.forEach(function (b) {
+        b.addEventListener('change', function () {
+            order = order.filter(function (k) { return k !== b.value; });
+            if (b.checked) order.push(b.value);
+            sendMeasures();
+        });
+    });
+    order = order.filter(function (k) { return boxes.some(function (b) { return b.value === k && b.checked; }); });
+    sendMeasures();
+
+    var state = document.getElementById('adv-col-state');
+    if (!state) return;
+    var cols = JSON.parse(state.textContent);
+    var list = document.getElementById('adv-cols'), sent = document.getElementById('adv-cols-sent');
+    function sendColumns() {
+        sent.innerHTML = '';
+        cols.forEach(function (c) {
+            var h = document.createElement('input');
+            h.type = 'hidden'; h.name = 'col'; h.value = c.key; sent.appendChild(h);
+        });
+    }
+    function move(i, by) {
+        var j = i + by;
+        if (j < 0 || j >= cols.length) return;
+        var c = cols.splice(i, 1)[0];
+        cols.splice(j, 0, c);
+        sendColumns(); draw();
+    }
+    function draw() {
+        list.innerHTML = '';
+        cols.forEach(function (c, i) {
+            var li = document.createElement('li');
+            li.style.cssText = 'display: flex; gap: .4rem; align-items: center; margin: .15rem 0;';
+            var name = document.createElement('span');
+            name.textContent = c.label; name.style.minWidth = '180px';
+            li.appendChild(name);
+            [['▲', -1, 'قدّم'], ['▼', 1, 'أخّر']].forEach(function (a) {
+                var b = document.createElement('button');
+                b.type = 'button'; b.className = 'btn btn-sm btn-secondary'; b.textContent = a[0]; b.title = a[2];
+                b.disabled = (a[1] < 0 && i === 0) || (a[1] > 0 && i === cols.length - 1);
+                b.addEventListener('click', function () { move(i, a[1]); });
+                li.appendChild(b);
+            });
+            list.appendChild(li);
+        });
+    }
+    document.getElementById('adv-cols-reset').addEventListener('click', function () {
+        sent.innerHTML = '';
+        form.submit();
+    });
+    draw();
+})();
+</script>
+<script>
 // «الأعلى / الأقل في <المقياس>»: the chosen order; none chosen — the first measure, highest first
 (function () {
     var form = document.querySelector('select[name="sort"]').form;
@@ -360,7 +431,8 @@ document.querySelectorAll('.adv-search').forEach(function (box) {
         if (sort.value) {
             label = sort.options[sort.selectedIndex].text; desc = dir !== 'asc';
         } else {
-            var first = form.querySelector('input[name="m"]:checked');
+            var sent = form.querySelector('#adv-measures-sent input[name="m"]');      // the first in the chosen order
+            var first = sent ? form.querySelector('input.adv-m[value="' + sent.value + '"]') : null;
             label = first ? first.parentNode.textContent.trim() : '';
         }
         hint.textContent = label ? ((desc ? 'الأعلى' : 'الأقل') + ' في ' + label) : '';
