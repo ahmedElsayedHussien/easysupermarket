@@ -52,7 +52,12 @@ class SidebarNavTests(TestCase):
         resp = self.client.get(self.url)
         self.assertEqual(resp.status_code, 200)
         html = resp.content.decode()
-        self.assertNotIn('nav-section-title">المبيعات<', html)
+        # the reps have a section of their own now (core.navigation; the commissions are there too): the hidden
+        # links are gone from the sidebar (the page itself may link to them)
+        html = html[html.index('<aside'):html.index('</aside>')]
+        for name in ('invoicing:quotation_list', 'invoicing:sales_invoice_list', 'pricing:pricelist_list',
+                     'invoicing:rep_list', 'invoicing:loading_list'):
+            self.assertNotIn(f'href="{reverse(name)}"', html)
 
     def test_hiding_only_old_sales_items_keeps_sales_header_for_reps_links(self):
         system_settings(
@@ -63,8 +68,10 @@ class SidebarNavTests(TestCase):
         resp = self.client.get(self.url)
         self.assertEqual(resp.status_code, 200)
         html = resp.content.decode()
-        self.assertIn('nav-section-title">المبيعات<', html)
+        html = html[html.index('<aside'):html.index('</aside>')]
+        self.assertIn('🚚 المندوبين', html)                       # the reps' section stays with its links
         self.assertIn(reverse('invoicing:rep_list'), html)
+        self.assertNotIn(f'href="{reverse("invoicing:quotation_list")}"', html)
 
     def test_build_sidebar_nav_hr_section_respects_user_perms(self):
         plain_user = make_user(username='no_hr_perms', branch=self.w.branch, employee=False)

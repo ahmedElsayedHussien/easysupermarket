@@ -1,0 +1,50 @@
+{# The sidebar — its sections and links come from apps/tenant/core/navigation.py (only what this user may open). #}
+{% for sec in sidebar %}
+<div class="nav-group{% if sec.open %} is-current{% endif %}" data-section="{{ sec.key }}">
+    <button type="button" class="nav-section-title nav-group-toggle" aria-expanded="true">
+        <span>{{ sec.icon }} {{ sec.title }}</span><span class="nav-group-caret" aria-hidden="true">▾</span>
+    </button>
+    <div class="nav-group-items">
+        {% for item in sec.items %}
+        <a href="{{ item.href }}" class="nav-link{% if item.active %} active{% endif %}">
+            <span class="nav-icon">{{ item.icon }}</span>
+            <span class="nav-text">{{ item.label }}</span>
+        </a>
+        {% endfor %}
+    </div>
+</div>
+{% endfor %}
+<script>
+// open / close a section; the state is kept in the browser — the section of the current page is always open
+(function () {
+    var KEY = 'masar.sidebar.closed';
+    var closed = [];
+    try { closed = JSON.parse(localStorage.getItem(KEY) || '[]') || []; } catch (e) { closed = []; }
+    function save() { try { localStorage.setItem(KEY, JSON.stringify(closed)); } catch (e) { /* private window */ } }
+    document.querySelectorAll('.nav-group').forEach(function (group) {
+        var key = group.dataset.section, toggle = group.querySelector('.nav-group-toggle');
+        function show(open) {
+            group.classList.toggle('is-closed', !open);
+            toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+        }
+        show(group.classList.contains('is-current') || closed.indexOf(key) === -1);
+        toggle.addEventListener('click', function () {
+            var open = group.classList.contains('is-closed');
+            show(open);
+            closed = closed.filter(function (k) { return k !== key; });
+            if (!open) closed.push(key);
+            save();
+        });
+    });
+})();
+</script>
+<style>
+.nav-group-toggle { display: flex; justify-content: space-between; align-items: center; width: 100%; background: none;
+                    border: 0; cursor: pointer; text-align: inherit; font: inherit; color: inherit; }
+.nav-group.is-closed .nav-group-items { display: none; }
+.nav-group.is-closed .nav-group-caret { transform: rotate(90deg); }
+.nav-group-caret { transition: transform .15s; font-size: .8em; }
+/* a long name («الخزن والبنوك والمحافظ») goes on to a second line instead of being cut */
+.nav-group-items .nav-link { white-space: normal; }
+.nav-group-items .nav-link .nav-text { line-height: 1.35; overflow-wrap: anywhere; }
+</style>

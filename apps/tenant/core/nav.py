@@ -3,6 +3,27 @@ from django.core.exceptions import ObjectDoesNotExist
 
 # key: (SystemSetting boolean field or None, permission string or None)
 NAV_ITEMS = {
+    # the sidebar's newer links (core.navigation): the setting only — each screen's permission is checked there
+    'office_sale': ('show_nav_office_sale', None),
+    'promotions': ('show_nav_promotions', None),
+    'customers': ('show_nav_customers', None),
+    'suppliers': ('show_nav_suppliers', None),
+    'aging': ('show_nav_aging', None),
+    'receipt_create': ('show_nav_receipt_create', None),
+    'payment_create': ('show_nav_payment_create', None),
+    'vouchers': ('show_nav_vouchers', None),
+    'treasuries': ('show_nav_treasuries', None),
+    'cheques': ('show_nav_cheques', None),
+    'products': ('show_nav_products', None),
+    'stock_transfers': ('show_nav_stock_transfers', None),
+    'stocktake': ('show_nav_stocktake', None),
+    'adjustments': ('show_nav_adjustments', None),
+    'advanced_reports_link': ('show_nav_advanced_reports', None),
+    'statements': ('show_nav_statements', None),
+    'chart_of_accounts': ('show_nav_chart_of_accounts', None),
+    'journals': ('show_nav_journals', None),
+    'reasons': ('show_nav_reasons', None),
+
     # Quick Navigation
     'dashboard': ('show_nav_dashboard', None),
     'pos': ('show_nav_pos', None),

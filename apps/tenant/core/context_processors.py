@@ -28,13 +28,18 @@ def global_context(request):
     except Exception:
         system_setting = None
 
+    nav = build_sidebar_nav(request.user, system_setting, is_admin) if is_authenticated else {}
+    from apps.tenant.core.navigation import sidebar
+
     db_engine_name = 'PostgreSQL' if 'postgresql' in connection.settings_dict.get('ENGINE', '') else 'SQLite'
 
     return {
         'current_branch': getattr(request, 'branch', None),
         'nav_branches': branches,
         'system_setting': system_setting,
-        'nav': build_sidebar_nav(request.user, system_setting, is_admin) if is_authenticated else {},
+        'nav': nav,
+        # the sidebar (core.navigation): its sections and the links this user may open
+        'sidebar': sidebar(request, nav, is_admin) if is_authenticated else [],
         # Organisation name / logo for printed documents (core.company)
         'company': company_profile(request, system_setting),
         'is_admin': is_admin,

@@ -18,8 +18,9 @@ from apps.tenant.core.tests.factories import (
 )
 
 D = Decimal
-REMOVED_NAV = ['inventory_fifo', 'stocktake', 'adjustments', 'products', 'uom', 'suppliers', 'customers',
-               'sectors', 'partners_report', 'treasuries', 'banks', 'ewallets']
+# stocktake / adjustments / products / suppliers / customers / treasuries came back as sidebar links of their own
+# (core.navigation) with their «إظهار / إخفاء»; these stay inside their dashboards
+REMOVED_NAV = ['inventory_fifo', 'uom', 'sectors', 'partners_report', 'banks', 'ewallets']
 
 
 def form_post_data(form):

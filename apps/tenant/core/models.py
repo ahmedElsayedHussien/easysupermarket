@@ -262,6 +262,26 @@ class SystemSetting(models.Model):
     
     # Sidebar Navigation Visibility Settings
     # Quick Navigation
+    # the sidebar's newer links (core.navigation)
+    show_nav_office_sale = models.BooleanField(default=True, verbose_name=_('فاتورة مبيعات جديدة'))
+    show_nav_promotions = models.BooleanField(default=True, verbose_name=_('العروض'))
+    show_nav_customers = models.BooleanField(default=True, verbose_name=_('العملاء'))
+    show_nav_suppliers = models.BooleanField(default=True, verbose_name=_('الموردين'))
+    show_nav_aging = models.BooleanField(default=True, verbose_name=_('أعمار الديون'))
+    show_nav_receipt_create = models.BooleanField(default=True, verbose_name=_('سند قبض جديد'))
+    show_nav_payment_create = models.BooleanField(default=True, verbose_name=_('سند صرف جديد'))
+    show_nav_vouchers = models.BooleanField(default=True, verbose_name=_('السندات'))
+    show_nav_treasuries = models.BooleanField(default=True, verbose_name=_('الخزن والبنوك والمحافظ'))
+    show_nav_cheques = models.BooleanField(default=True, verbose_name=_('الشيكات'))
+    show_nav_products = models.BooleanField(default=True, verbose_name=_('الأصناف'))
+    show_nav_stock_transfers = models.BooleanField(default=True, verbose_name=_('التحويلات'))
+    show_nav_stocktake = models.BooleanField(default=True, verbose_name=_('الجرد'))
+    show_nav_adjustments = models.BooleanField(default=True, verbose_name=_('التسويات'))
+    show_nav_advanced_reports = models.BooleanField(default=True, verbose_name=_('التقارير المتقدمة'))
+    show_nav_statements = models.BooleanField(default=True, verbose_name=_('القوائم المالية'))
+    show_nav_chart_of_accounts = models.BooleanField(default=True, verbose_name=_('دليل الحسابات'))
+    show_nav_journals = models.BooleanField(default=True, verbose_name=_('القيود'))
+    show_nav_reasons = models.BooleanField(default=True, verbose_name=_('أسباب الحركات'))
     show_nav_dashboard = models.BooleanField(default=True, verbose_name=_('لوحة التحكم الرئيسية'))
     show_nav_pos = models.BooleanField(default=True, verbose_name=_('نقطة البيع'))
 

@@ -63,6 +63,28 @@ class AdminRequiredMixin(UserPassesTestMixin):
             return redirect('core:main_screen')
         return super().handle_no_permission()
 
+def nav_toggles(form):
+    """The sidebar's «إظهار / إخفاء» choices, card by card as the sidebar itself (core.navigation): each link with its
+    setting once; a setting no link uses any more goes to «أخرى» (never lost)."""
+    from .nav import NAV_ITEMS
+    from .navigation import SECTIONS
+    used, cards = set(), []
+    for section in SECTIONS:
+        rows = []
+        for item in section.items:
+            field = NAV_ITEMS.get(item.nav, (None, None))[0] if item.nav else None
+            if field and field in form.fields and field not in used:
+                used.add(field)
+                rows.append({'icon': item.icon, 'label': item.label, 'field': form[field]})
+        if rows:
+            cards.append({'title': section.title, 'icon': section.icon, 'rows': rows})
+    rest = [{'icon': '•', 'label': form[f].label, 'field': form[f]} for f in form.fields
+            if f.startswith('show_nav_') and f not in used]
+    if rest:
+        cards.append({'title': 'أخرى', 'icon': '🗂️', 'rows': rest})
+    return cards
+
+
 class SystemSettingUpdateView(LoginRequiredMixin, AdminRequiredMixin, UpdateView):
     model = SystemSetting
     form_class = SystemSettingForm
@@ -71,6 +93,11 @@ class SystemSettingUpdateView(LoginRequiredMixin, AdminRequiredMixin, UpdateView
 
     def get_object(self, queryset=None):
         return SystemSetting.get_settings()
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context['nav_toggles'] = nav_toggles(context['form'])
+        return context
 
     def form_valid(self, form):
         messages.success(self.request, 'تم حفظ إعدادات النظام بنجاح.')

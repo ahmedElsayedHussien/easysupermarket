@@ -87,12 +87,17 @@ def _dataset(request, key):
     return ds
 
 
+def can_open_section(user):
+    """The section opens for whom may open one of its sources (reports_user) — the sidebar's rule too."""
+    return any(ds.allowed(user) for ds in DATASETS.values())
+
+
 def reports_user(view):
     """The section is closed to whom may open none of its sources — checked before any lookup (never a 404 that
     tells an id exists)."""
     @wraps(view)
     def wrapper(request, *args, **kwargs):
-        if not any(ds.allowed(request.user) for ds in DATASETS.values()):
+        if not can_open_section(request.user):
             messages.error(request, 'مالكش صلاحية على أي تقرير متقدم.')
             return redirect('core:main_screen')
         return view(request, *args, **kwargs)
@@ -128,10 +133,15 @@ def index(request):
             sections[ds.section or ds.label]['saved'].append({'report': s, 'source': ds.label})
     if user.has_perm('core.view_accounting_reports'):             # «القوائم المالية»: computed by accounting
         from .statements_views import KINDS, SAVED_DATASET
+        about = {'income': 'الإيرادات والتكاليف والمصروفات لحد صافي الربح — بالشهر أو بالفرع',
+                 'balance': 'الأصول والخصوم وحقوق الملكية في تاريخ — متوازنة',
+                 'trial': 'أول المدة والحركة وآخر المدة لكل حساب، بالمستوى',
+                 'cash': 'المقبوض والمدفوع من الأنشطة التشغيلية والاستثمارية والتمويلية'}
         sections['القوائم المالية'] = {
-            'sources': [{'label': label, 'url': reverse('advanced_reports:statements') + f'?kind={key}'}
-                        for key, label in KINDS],
-            'presets': [], 'saved': [{'report': s, 'source': 'القوائم المالية'}
+            'sources': [],
+            'presets': [{'title': label, 'description': about[key], 'source': 'القوائم المالية',
+                         'url': reverse('advanced_reports:statements') + f'?kind={key}'} for key, label in KINDS],
+            'saved': [{'report': s, 'source': 'القوائم المالية'}
                                      for s in SavedReport.visible_to(user).filter(dataset=SAVED_DATASET)
                                      .select_related('owner')]}
     return render(request, 'advanced_reports/index.html', {'title': 'تقارير متقدمة', 'sections': sections})
