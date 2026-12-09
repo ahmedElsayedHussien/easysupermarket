@@ -17,7 +17,8 @@ from apps.tenant.core.tests.factories import (
 )
 from apps.tenant.inventory.models import InventoryBatch, StockMovement
 from apps.tenant.invoicing.models import Invoice, InvoiceLine
-from apps.tenant.services.invoice_service import cancel_invoice, confirm_invoice
+from apps.tenant.services.invoice_service import confirm_invoice
+from apps.tenant.core.tests.factories import cancel_invoice
 
 
 class CancellationSafeguardsTests(TestCase):

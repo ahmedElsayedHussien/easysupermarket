@@ -31,7 +31,23 @@ class UnitOfMeasureForm(BaseGlassForm):
 from .models import Product, ProductUoM
 from django.forms import inlineformset_factory
 
+class BrandInput(forms.TextInput):
+    """A text box suggesting the existing brands (a new name is created on save)."""
+
+    def render(self, name, value, attrs=None, renderer=None):
+        from django.utils.html import format_html, format_html_join
+        from .models import Brand
+        attrs = {**(attrs or {}), 'list': 'brand-options', 'autocomplete': 'off'}
+        options = format_html_join('', '<option value="{}">', ((n,) for n in
+                                   Brand.objects.filter(is_active=True).values_list('name', flat=True)))
+        return format_html('{}<datalist id="brand-options">{}</datalist>',
+                           super().render(name, value, attrs, renderer), options)
+
+
 class ProductForm(BaseGlassForm):
+    brand_name = forms.CharField(label='الماركة', required=False, max_length=150, widget=BrandInput(),
+                                 help_text='اختياري — اكتب اسم الماركة أو اختارها؛ الجديدة بتتضاف لوحدها.')
+
     class Meta:
         model = Product
         fields = [
@@ -43,6 +59,12 @@ class ProductForm(BaseGlassForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        if self.instance.pk and self.instance.brand_id:
+            self.initial.setdefault('brand_name', self.instance.brand.name)
+        order = list(self.fields)                          # the brand right after the category
+        order.remove('brand_name')
+        order.insert(order.index('category') + 1 if 'category' in order else len(order), 'brand_name')
+        self.order_fields(order)
         if 'barcode' in self.fields:
             self.fields['barcode'].required = True
         if 'expense_account' in self.fields:              # a posting (leaf) expense account
@@ -56,6 +78,11 @@ class ProductForm(BaseGlassForm):
             self.fields['image'].help_text = 'تُحوَّل الصورة تلقائياً إلى WebP خفيف (أقصى بُعد 800px).'
 
     IMAGE_MAX_BYTES = 15 * 1024 * 1024
+
+    def save(self, commit=True):
+        from .models import Brand
+        self.instance.brand = Brand.named(self.cleaned_data.get('brand_name'))
+        return super().save(commit)
 
     def clean(self):
         data = super().clean()

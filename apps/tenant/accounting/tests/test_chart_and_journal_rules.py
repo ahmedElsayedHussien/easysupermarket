@@ -136,7 +136,7 @@ class ReversalTests(TestCase):
         cls.w = build_world()
 
     def test_cancelling_a_document_whose_account_was_stopped_since(self):
-        from apps.tenant.services.invoice_service import cancel_invoice
+        from apps.tenant.core.tests.factories import cancel_invoice
         make_invoice(self.w, invoice_type='PURCHASE', lines=[(self.w.product, 10, 4)], payment_type='CREDIT')
         sale = make_invoice(self.w, lines=[(self.w.product, 1, 10)], payment_type='CREDIT')
         Account.objects.filter(code='4110').update(is_active=False)            # the sales account stopped

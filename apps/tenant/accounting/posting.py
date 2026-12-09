@@ -2,12 +2,13 @@
 The one way to book a journal entry from code:
 
     post_entry(date=…, reference=…, description=…, lines=[(account, debit, credit, description), …],
-               user=…, source=<document>)
+               user=…, source=<document>[, kind=…, branch=…])
 
 Creates the DRAFT header, adds every non-zero line in one INSERT (bulk_create), and posts it through
 JournalEntry.post() — the single gate that checks balance > 0, leaf & active accounts, the open
 period, and records who / when. A reference already used gets a suffix (the document's number stays
-readable). ``source`` links the entry to its document (generic FK).
+readable). ``source`` links the entry to its document (generic FK) — its type and branch come from it
+(entry_source); ``kind`` / ``branch`` say them outright where the document alone does not tell.
 """
 from django.utils import timezone
 import datetime
@@ -21,7 +22,7 @@ ZERO = Decimal('0')
 
 
 @transaction.atomic
-def post_entry(*, date=None, reference, description, lines, user=None, source=None):
+def post_entry(*, date=None, reference, description, lines, user=None, source=None, kind=None, branch=None):
     from .models import JournalEntry, JournalItem
     from apps.tenant.services.journal_service import unique_reference
     rows = []
@@ -41,5 +42,5 @@ def post_entry(*, date=None, reference, description, lines, user=None, source=No
     )
     JournalItem.objects.bulk_create([JournalItem(entry=entry, account=a, debit=d, credit=c, description=t)
                                      for a, d, c, t in rows])
-    entry.post(user)
+    entry.post(user, kind=kind, branch=branch)
     return entry

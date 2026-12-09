@@ -7,7 +7,7 @@ Creates and activates a default test tenant (`schema_name='test'`) with domains
 """
 from django.db import connection
 from django.db.models.signals import post_migrate
-from django.test.runner import DiscoverRunner
+from django.test.runner import DiscoverRunner, ParallelTestSuite, _init_worker
 
 _restoring_tenant = False
 
@@ -77,11 +77,158 @@ def _invoice_source_guard(sender, instance, **kwargs):
                              'كل مسار بيعمل فاتورة لازم يحدد مصدرها.')
 
 
+# --- أسباب الحركات: a test that is not about the reason sends the default one --------------------------------------
+# A screen that asks for a reason (a return, a cancellation, a stock adjustment line, a large discount) gets the
+# default reason (core.tests.factories.TEST_REASON_CODES) when the request does not carry the key at all. A test
+# about the reason sends the key itself (an empty value: refused, like a user who chose none).
+_DEFAULT_REASONS = {'on': True}
+
+
+class default_reasons_off:
+    """``with default_reasons_off():`` — the requests go exactly as the test (the browser) sends them."""
+
+    def __enter__(self):
+        _DEFAULT_REASONS['on'] = False
+        return self
+
+    def __exit__(self, *exc):
+        _DEFAULT_REASONS['on'] = True
+        return False
+
+
+def _reason_id(kind):
+    from apps.tenant.core.tests.factories import test_reason
+    return str(test_reason(kind).pk)
+
+
+def _fill_json(body, fill):
+    import json
+    if isinstance(body, (bytes, str)):
+        try:
+            data = json.loads(body or '{}')
+        except ValueError:
+            return body
+        if not isinstance(data, dict):
+            return body
+        fill(data)
+        return json.dumps(data)
+    if isinstance(body, dict):
+        body = dict(body)
+        fill(body)
+    return body
+
+
+def _lines_need(key, kind):
+    def fill(lines):
+        for line in lines or []:
+            if isinstance(line, dict) and key not in line:
+                line[key] = _reason_id(kind)
+    return fill
+
+
+def _with_default_reasons(path, data, content_type):
+    """The request's data with the default reasons it lacks (see above)."""
+    from urllib.parse import urlsplit
+    from django.urls import Resolver404, resolve
+    try:
+        name = resolve(urlsplit(path).path).view_name
+    except Resolver404:
+        return data
+    is_json = 'json' in (content_type or '')
+
+    def form(**fields):
+        nonlocal data
+        if hasattr(data, 'copy') and hasattr(data, 'setlist'):           # a QueryDict / MultiValueDict
+            data = data.copy()
+            for k, v in fields.items():
+                if k not in data:
+                    data.setlist(k, v if isinstance(v, list) else [v])
+        else:
+            data = dict(data or {})
+            for k, v in fields.items():
+                data.setdefault(k, v)
+
+    if name == 'invoicing:process_invoice_return':
+        data = _fill_json(data, lambda d: d.setdefault('reason_id', _reason_id('RETURN')))
+    elif name == 'invoicing:cancel_invoice':
+        if is_json:
+            data = _fill_json(data, lambda d: d.setdefault('reason_id', _reason_id('CANCEL')))
+        else:
+            form(reason_id=_reason_id('CANCEL'))
+    elif name == 'invoicing:sales_return_no_invoice':
+        form(reason_id=_reason_id('RETURN'))
+    elif name == 'invoicing:rep_app_invoice':
+        if (data or {}).get('action') == 'cancel':
+            form(reason_id=_reason_id('CANCEL'))
+    elif name == 'invoicing:quotation_convert':
+        form(discount_reason_id=_reason_id('DISCOUNT'))
+    elif name == 'inventory:adjustment_create':
+        products = data.getlist('product_id[]') if hasattr(data, 'getlist') else (data or {}).get('product_id[]') or []
+        products = products if isinstance(products, (list, tuple)) else [products]
+        form(**{'reason_id[]': [_reason_id('STOCK_ADJ')] * len(products)})
+    elif name == 'invoicing:complete_sale':
+        data = _fill_json(data, lambda d: _lines_need('discount_reason_id', 'DISCOUNT')(d.get('cart')))
+    elif name == 'invoicing:rep_app_sell':
+        def fill(d):
+            if d.get('mode') == 'return':
+                d.setdefault('reason_id', _reason_id('RETURN'))
+            _lines_need('reason_id', 'DISCOUNT')(d.get('cart'))
+        data = _fill_json(data, fill)
+    elif name in ('invoicing:office_sale_create', 'invoicing:office_sale_edit'):
+        payload = (data or {}).get('payload') if hasattr(data, 'get') else None
+        if isinstance(payload, str):
+            filled = _fill_json(payload, lambda d: _lines_need('discount_reason_id', 'DISCOUNT')(d.get('lines')))
+            data = dict(data.items()) if not isinstance(data, dict) else dict(data)
+            data['payload'] = filled
+    return data
+
+
+def _install_default_reasons():
+    from django.test import Client
+    if getattr(Client.post, '_with_default_reasons', False):
+        return
+    original = Client.post
+
+    def post(self, path, data=None, content_type=None, *args, **kwargs):
+        if content_type is None and 'json' in str(kwargs.get('CONTENT_TYPE', '')):
+            content_type = kwargs['CONTENT_TYPE']
+        if _DEFAULT_REASONS['on']:
+            data = _with_default_reasons(path, data, content_type)
+        if content_type is None:
+            return original(self, path, data, *args, **kwargs)
+        return original(self, path, data, content_type, *args, **kwargs)
+    post._with_default_reasons = True
+    Client.post = post
+
+
+def _connect_test_signals():
+    _install_default_reasons()
+    from django.db.models.signals import pre_save
+    from apps.tenant.invoicing.models import Invoice
+    pre_save.connect(_invoice_source_guard, sender=Invoice, dispatch_uid='easysupermarket_invoice_source_guard')
+    post_migrate.connect(_post_migrate_restore_test_tenant, dispatch_uid='easysupermarket_restore_test_tenant')
+
+
+def _tenant_init_worker(*args, **kwargs):
+    """A parallel worker (``manage.py test --parallel``): Django's own set-up (its copy of the test database),
+    then the same as the main process — the test tenant's schema active and the test-only guards connected."""
+    _init_worker(*args, **kwargs)
+    ensure_test_tenant(verbosity=0)
+    _connect_test_signals()
+
+
+class TenantParallelTestSuite(ParallelTestSuite):
+    init_worker = _tenant_init_worker
+
+
 class TenantAwareTestRunner(DiscoverRunner):
     """DiscoverRunner that provisions and maintains a test tenant on PostgreSQL."""
 
+    parallel_test_suite = TenantParallelTestSuite
+
     def setup_test_environment(self, **kwargs):
         super().setup_test_environment(**kwargs)
+        _install_default_reasons()
         from django.db.models.signals import pre_save
         from apps.tenant.invoicing.models import Invoice
         pre_save.connect(_invoice_source_guard, sender=Invoice, dispatch_uid='easysupermarket_invoice_source_guard')
@@ -92,7 +239,18 @@ class TenantAwareTestRunner(DiscoverRunner):
         pre_save.disconnect(sender=Invoice, dispatch_uid='easysupermarket_invoice_source_guard')
         super().teardown_test_environment(**kwargs)
 
+    def _drop_worker_copies(self):
+        """--keepdb keeps the main test database (its migrations applied) but would also keep the workers' copies
+        from an earlier run — without the migrations since. They are dropped, so each run copies the current one."""
+        if self.parallel <= 1 or connection.vendor != 'postgresql':
+            return
+        base = connection.settings_dict.get('TEST', {}).get('NAME') or 'test_' + connection.settings_dict['NAME']
+        with connection._nodb_cursor() as cursor:
+            for n in range(1, self.parallel + 1):
+                cursor.execute('DROP DATABASE IF EXISTS %s' % connection.ops.quote_name(f'{base}_{n}'))
+
     def setup_databases(self, **kwargs):
+        self._drop_worker_copies()
         old_config = super().setup_databases(**kwargs)
         ensure_test_tenant(verbosity=max(0, self.verbosity - 1))
         post_migrate.connect(

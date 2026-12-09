@@ -107,7 +107,8 @@ class MaintenanceDocumentTests(ServiceDocumentBase):
         self.assertEqual(Invoice.objects.get(pk=inv.pk).status, Invoice.POSTED)
 
     def test_the_invoices_screens_never_cancel_or_repay_it(self):
-        from apps.tenant.services.invoice_service import cancel_invoice, update_invoice_payment_method
+        from apps.tenant.services.invoice_service import update_invoice_payment_method
+        from apps.tenant.core.tests.factories import cancel_invoice
         t = self.ticket()
         t.deliver(self.w.admin, treasury=self.w.treasury)
         inv = MaintenanceTicket.objects.get(pk=t.pk).service_invoice

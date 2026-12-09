@@ -1,0 +1,65 @@
+{% extends 'base.html' %}
+{% block title %}أسباب الحركات{% endblock %}
+
+{% block content %}
+<div class="glass-container" style="padding: 2rem;">
+    <div class="top-header">
+        <h2 style="margin: 0; color: #fff;"><i class="fas fa-list-ul text-gold" style="margin-left: 0.5rem;"></i> أسباب الحركات</h2>
+        <a href="{% url 'core:settings_dashboard' %}" class="btn btn-ghost">العودة للإعدادات</a>
+    </div>
+    <p class="text-muted" style="margin: .5rem 0 1rem;">
+        السبب إجباري في مرتجع البيع، وإلغاء الفاتورة، وكل سطر في تسوية المخزون (الجرد بياخد «عجز جرد / زيادة جرد» لوحده)،
+        وخصم السطر لو أكبر من {{ threshold|floatformat:"-2" }}% (من <a href="{% url 'core:system_settings' %}" style="color:#ff7300;">إعدادات النظام</a>).
+        السبب اللي اتوقف بيختفي من القوايم وبيفضل على المستندات القديمة.
+    </p>
+
+    {% if can_add %}
+    <form method="post" class="card p-3" style="display: flex; gap: .75rem; flex-wrap: wrap; align-items: flex-end; margin-bottom: 1rem; background: rgba(13, 20, 36, 0.6); border-radius: 12px;">
+        {% csrf_token %}<input type="hidden" name="action" value="add">
+        <div class="form-group"><label class="form-label">النوع</label>
+            <select name="kind" class="form-control" required>{% for k, lbl in kinds %}<option value="{{ k }}">{{ lbl }}</option>{% endfor %}</select>
+        </div>
+        <div class="form-group" style="flex: 1; min-width: 220px;"><label class="form-label">السبب</label>
+            <input type="text" name="name" maxlength="100" class="form-control" required placeholder="مثال: كسر أثناء النقل">
+        </div>
+        <button type="submit" class="btn btn-success">➕ إضافة</button>
+    </form>
+    {% endif %}
+
+    <div class="module-grid module-grid-2">
+        {% for kind, label, items in groups %}
+        <div class="card p-3" style="background: rgba(13, 20, 36, 0.6); border: 1px solid rgba(255,255,255,0.05); border-radius: 12px;">
+            <h3 style="color: #00e5ff; font-weight: bold; margin-bottom: .75rem;">{{ label }}</h3>
+            <table class="data-table">
+                <tbody>
+                {% for r in items %}
+                <tr{% if not r.is_active %} style="opacity: .55;"{% endif %}>
+                    <td style="width: 100%;">
+                        {% if can_change %}
+                        <form method="post" style="display: flex; gap: .4rem;">
+                            {% csrf_token %}<input type="hidden" name="action" value="rename"><input type="hidden" name="pk" value="{{ r.pk }}">
+                            <input type="text" name="name" value="{{ r.name }}" maxlength="100" class="form-control" required>
+                            <button type="submit" class="btn btn-sm btn-secondary" title="حفظ الاسم">💾</button>
+                        </form>
+                        {% else %}{{ r.name }}{% endif %}
+                    </td>
+                    <td>{% if r.is_active %}<span class="badge-status badge-success">نشط</span>{% else %}<span class="badge-status badge-danger">موقوف</span>{% endif %}</td>
+                    <td>
+                        {% if can_change %}
+                        <form method="post">
+                            {% csrf_token %}<input type="hidden" name="action" value="toggle"><input type="hidden" name="pk" value="{{ r.pk }}">
+                            <button type="submit" class="btn btn-sm {% if r.is_active %}btn-ghost{% else %}btn-success{% endif %}">{% if r.is_active %}إيقاف{% else %}تفعيل{% endif %}</button>
+                        </form>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% empty %}
+                <tr><td class="text-muted">مفيش أسباب.</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+{% endblock %}

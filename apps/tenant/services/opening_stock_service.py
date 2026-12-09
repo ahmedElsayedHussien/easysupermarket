@@ -342,7 +342,7 @@ def _update_or_create_product_opening_stock(product, warehouse, new_quantity, un
                 opening_moves.exclude(document_date=today).update(document_date=today)
                 for m in opening_moves:
                     collect_movement(m)
-                dedicated_entry.post(user)        # lines first, then the checked posting
+                dedicated_entry.post(user, branch=warehouse.branch_id)        # lines first, then the checked posting
             je = dedicated_entry
         else:
             # Post an adjustment journal entry for the delta
@@ -377,7 +377,7 @@ def _update_or_create_product_opening_stock(product, warehouse, new_quantity, un
                         entry=je, account=inv_acc, debit=Decimal('0'), credit=abs_delta,
                         description=f'فروق تخفيض رصيد أول مدة - {prod_locked.name} ({delta_qty} وحدة)'
                     )
-                je.post(user)
+                je.post(user, branch=warehouse.branch_id)
 
         return {
             'action': 'updated',
@@ -447,7 +447,7 @@ def _update_or_create_product_opening_stock(product, warehouse, new_quantity, un
                 entry=je, account=opening_equity_acc, debit=Decimal('0'), credit=total_val,
                 description=f'مقابل رصيد أول المدة بضاعة رأس المال - {prod_locked.name}'
             )
-            je.post(user)
+            je.post(user, branch=warehouse.branch_id)
 
         return {
             'action': 'created',

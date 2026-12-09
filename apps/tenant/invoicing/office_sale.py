@@ -169,7 +169,7 @@ def _deduct(data):
     return deduct_tax_choice(data.get('deduct_tax_id'))
 
 
-def _lines(user, rows, partner, warehouse, header_pct, quoted=None, quoted_reason=None, deduct=None):
+def _lines(user, rows, partner, warehouse, header_pct, quoted=None, quoted_reason=None, deduct=None, quoting=False):
     """The priced lines (dicts ready for InvoiceLine), one per serial for a serialized product. Every price is
     checked against the engine, every discount against the user's cap, every net price against the minimum."""
     from apps.tenant.inventory.models import Product, ProductUoM, SerialItem
@@ -186,6 +186,8 @@ def _lines(user, rows, partner, warehouse, header_pct, quoted=None, quoted_reaso
     serials = SerialItem.objects.in_bulk(serial_ids)
     can_price = user.has_perm('invoicing.change_office_sale_price')
     below_min = user.has_perm('inventory.sell_below_min_price')
+    from apps.tenant.core import reasons
+    reason_above = reasons.discount_threshold()      # a line's discount above it says why
     branch = warehouse.branch
     used_serials, out, caps = set(), [], []
     for row_no, r in enumerate(rows):
@@ -254,7 +256,12 @@ def _lines(user, rows, partner, warehouse, header_pct, quoted=None, quoted_reaso
             a['total'] = a['subtotal'] + a['tax'] - a['wht']
             if (min_price > 0 and not below_min and a['subtotal'] / q < min_price - PRICE_TOLERANCE):
                 raise ValidationError(f'"{p.name}": السعر بعد الخصم أقل من أدنى سعر بيع ({min_price:.2f}).')
-            out.append({'product': p, 'uom': puom, 'quantity': q, 'unit_price': price, 'discount_pct': own_pct,
+            discount_reason = None
+            if reasons.discount_needs_reason(eff, reason_above) and not quoting:     # the preview never asks
+                discount_reason = reasons.required(reasons.DISCOUNT, r.get('discount_reason_id'),
+                                                   f'سبب خصم "{p.name}" ({eff.normalize():f}%)')
+            out.append({'product': p, 'uom': puom, 'quantity': q, 'unit_price': price, 'list_price': engine,
+                        'discount_reason': discount_reason, 'discount_pct': own_pct,
                         'discount_fixed': disc, 'tax_rate': tax_rate, 'wht_rate': wht_rate, 'serial_item': serial,
                         'row': row_no, 'amounts': a})
     error = _discount_cap_error(user, header_pct, caps)
@@ -509,7 +516,8 @@ def quote_office_sale(data, user):
     # display only (saving takes the quotation from the database): the quoted prices the screen may show
     quotation = office_sale_quotation(user, data.get('quotation_id')) if data.get('quotation_id') else None
     quoted, quoted_reason = quotation_prices(quotation, date, partner)
-    lines = _lines(user, data.get('lines'), partner, warehouse, header_pct, quoted, quoted_reason, _deduct(data))
+    lines = _lines(user, data.get('lines'), partner, warehouse, header_pct, quoted, quoted_reason, _deduct(data),
+                   quoting=True)
     bonus, bonus_notes = _office_bonus(lines, warehouse, partner, date, data.get('bonus'), data.get('bonus_kept'))
     products = {l['product'].pk: l['product'] for l in lines}
     stock = _stock_map(list(products.values()), warehouse)
@@ -571,11 +579,12 @@ def customer_panel(partner):
 CONVERT_HINT = ' — تقدر تفتحه كفاتورة بيع من المكتب وتغيّر طريقة السداد.'
 
 
-def convert_quotation(quotation, user):
+def convert_quotation(quotation, user, discount_reason=None):
     """«تحويل» a quotation: the office invoice's own path, on credit, in one transaction — save_office_sale with its
     lines and quoted prices (linked to it), then post_office_sale. So every rule of a sale applies: the credit limit
     and the overdue block, no credit to the walk-in customer, a quotation confirmed, valid and for that customer,
     the discount cap, no van, the bonus earned.
+    ``discount_reason``: the confirmation's «سبب الخصم», for the lines discounted above the setting.
     Returns the posted invoice; ValidationError (nothing saved) with a hint to open it as an office sale."""
     from .models import Quotation
     try:
@@ -590,8 +599,11 @@ def convert_quotation(quotation, user):
                 'payment': Invoice.CREDIT, 'discount_pct': q.discount_percentage,
                 'notes': f'من عرض السعر رقم {q.quotation_number}',
                 'deduct_tax_id': q.deduct_tax_id or '',             # the quotation's «الخصم والإضافة»
+                # «سبب الخصم»: chosen once on the confirmation — kept on the lines discounted above the setting
                 'lines': [{'product_id': l.product_id, 'uom_id': l.uom_id, 'qty': l.quantity, 'price': l.unit_price,
-                           'discount_pct': l.discount_pct} for l in q.lines.order_by('id')],
+                           'discount_pct': l.discount_pct,
+                           'discount_reason_id': discount_reason.pk if discount_reason else None}
+                          for l in q.lines.order_by('id')],
             }
             _check_quotation_tax(q, data, user)
             draft = save_office_sale(data, user)

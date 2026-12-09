@@ -248,6 +248,13 @@
                             {% for err in form.max_pos_discount_percentage.errors %}<small class="text-danger d-block field-error">{{ err }}</small>{% endfor %}
                         </div>
 
+                        <div class="form-group mb-3">
+                            <label class="form-label text-muted" for="{{ form.discount_reason_above_pct.id_for_label }}">{{ form.discount_reason_above_pct.label }}</label>
+                            {{ form.discount_reason_above_pct }}
+                            {% if form.discount_reason_above_pct.help_text %}<small class="text-muted d-block mt-1">{{ form.discount_reason_above_pct.help_text }} — الأسباب من <a href="{% url 'core:reason_list' %}" style="color:#ff7300;">أسباب الحركات</a>.</small>{% endif %}
+                            {% for err in form.discount_reason_above_pct.errors %}<small class="text-danger d-block field-error">{{ err }}</small>{% endfor %}
+                        </div>
+
                         <div style="border-top:1px dashed var(--border-bright); margin:1rem 0 .8rem; padding-top:.8rem;"><strong>🚚 المناديب (البيع من الموبايل)</strong>
                             <small class="text-muted d-block">أقصى خصم للمندوب هو نفس «أقصى خصم» اللي فوق.</small></div>
                         <div class="form-check form-switch mb-3 custom-switch">

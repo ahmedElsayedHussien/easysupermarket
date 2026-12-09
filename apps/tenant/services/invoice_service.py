@@ -104,6 +104,17 @@ def _confirm_invoice_core(invoice_id: int):
             f'الفاتورة "{invoice.invoice_number}" لا تحتوي على بنود.'
         )
 
+    # أسباب الحركات — the one gate: a sale return says why; a sale line discounted above the setting says why
+    from apps.tenant.core import reasons
+    if invoice.invoice_type == Invoice.RETURN_SALE:
+        reasons.check(reasons.RETURN, invoice.return_reason, f'المرتجع {invoice.invoice_number}')
+    elif invoice.invoice_type == Invoice.SALE:
+        above = reasons.discount_threshold()
+        for line in lines:
+            if not line.is_bonus and reasons.discount_needs_reason(reasons.line_discount_pct(line), above):
+                reasons.check(reasons.DISCOUNT, line.discount_reason,
+                              f'خصم "{line.product.name}" {reasons.line_discount_pct(line):.2f}%')
+
     # البونص: a sale's bonus lines are checked against what it earns (rep app / office only); returns of a bonus, or
     # from an invoice carrying one, wait for the bonus returns
     from apps.tenant.invoicing.bonus import check_bonus_lines, check_bonus_returns
@@ -1043,6 +1054,11 @@ def confirm_invoice(invoice_id: int):
     with transaction.atomic(), stock_document_date(date), stock_operation(reference=f'invoice #{invoice_id}'):
         # its stock movements carry the invoice's date; what its entry puts on 1140 beyond them is a cost adjustment
         invoice = _guarded_money_out(invoice_id, lambda: _confirm_invoice_core(invoice_id))
+        if invoice.invoice_type == Invoice.RETURN_SALE and invoice.return_reason_id:
+            # the stock it brought back says why (core.reasons) — the movements this return just made
+            from apps.tenant.inventory.models import StockMovement
+            StockMovement.objects.filter(reference=invoice.invoice_number[:100], movement_type='RETURN_IN',
+                                         reason__isnull=True).update(reason_id=invoice.return_reason_id)
         _queue_einvoice(invoice)
     return invoice
 
@@ -1068,9 +1084,13 @@ def _guarded_money_out(invoice_id, operation, cancelling=False):
     return guard_money_out(list(row.values()), operation)
 
 
-def cancel_invoice(invoice_id: int, user=None):
-    """Cancel an invoice (see _cancel_invoice_core), then update its e-invoice queue entry."""
+def cancel_invoice(invoice_id: int, user=None, reason=None):
+    """Cancel an invoice (see _cancel_invoice_core), then update its e-invoice queue entry. ``reason``: why —
+    core.ReasonCode of kind CANCEL (a user's choice, or reasons.system('SYS_CANCEL') when the program cancels);
+    ValidationError without one."""
     from django.db import transaction
+    from apps.tenant.core import reasons
+    reasons.check(reasons.CANCEL, reason, f'إلغاء الفاتورة رقم {invoice_id}')    # the one gate (أسباب الحركات)
     from apps.tenant.inventory.stock_value import stock_operation
     with transaction.atomic(), stock_operation(reference=f'cancel invoice #{invoice_id}'):
         from apps.tenant.invoicing import rep_shortage
@@ -1083,6 +1103,8 @@ def cancel_invoice(invoice_id: int, user=None):
             from apps.tenant.invoicing.purchase_orders import unreceive_invoice
             unreceive_invoice(invoice)                     # the order is owed those quantities again
         rep_shortage.after_cancel(invoice)
+        Invoice.objects.filter(pk=invoice.pk).update(cancel_reason=reason)
+        invoice.cancel_reason = reason
         _queue_einvoice(invoice)
     return invoice
 

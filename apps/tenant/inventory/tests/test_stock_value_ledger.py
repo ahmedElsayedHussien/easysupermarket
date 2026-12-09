@@ -11,7 +11,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from apps.tenant.core.tests.factories import (assertInventoryMatchesLedger, build_world, login, make_invoice,
+from apps.tenant.core.tests.factories import (test_reason, assertInventoryMatchesLedger, build_world, login, make_invoice,
                                               make_warehouse, system_settings)
 from apps.tenant.inventory.stock_value import (COST_ADJ_TYPES, IN_TYPES, OUT_TYPES, VALUE_IN_TYPES, VALUE_OUT_TYPES,
                                                inventory_account_ids)
@@ -62,7 +62,7 @@ class MovementsAreTheLedgerOf1140Tests(TestCase):
         from apps.tenant.inventory.models import StockAdjustment, StockAdjustmentLine
         adj = StockAdjustment.objects.create(adjustment_type=kind, warehouse=self.w.warehouse, reason='جرد',
                                              created_by=self.w.admin)
-        StockAdjustmentLine.objects.create(adjustment=adj, product=self.w.product, quantity=qty, unit_cost=cost)
+        StockAdjustmentLine.objects.create(reason_code=test_reason('STOCK_ADJ'), adjustment=adj, product=self.w.product, quantity=qty, unit_cost=cost)
         self.client.post(reverse('inventory:adjustment_confirm', args=[adj.pk]))
         adj.refresh_from_db()
         self.assertEqual(adj.status, 'POSTED')
@@ -70,7 +70,7 @@ class MovementsAreTheLedgerOf1140Tests(TestCase):
     def test_the_movements_value_up_to_any_date_is_the_balance_of_1140(self):
         from apps.tenant.inventory.models import StockMovement
         from apps.tenant.services.fifo_engine import transfer_stock
-        from apps.tenant.services.invoice_service import cancel_invoice
+        from apps.tenant.core.tests.factories import cancel_invoice
         system_settings(allow_negative_stock=True)
         p = self.w.product
         bought = make_invoice(self.w, 'PURCHASE', lines=[(p, 10, D('4.333'))], payment_type='CREDIT',

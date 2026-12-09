@@ -6,7 +6,9 @@ import datetime
 from django.db.models import Case, CharField, DateField, F, Func, OuterRef, Subquery, Value, When
 from django.db.models.functions import ExtractHour, ExtractIsoWeekDay, ExtractYear, TruncMonth, TruncQuarter
 
-from .datasets import Attribute, Dimension, Lookup
+from dataclasses import dataclass
+
+from .datasets import OPTIONS_LIMIT, Attribute, Dimension, Lookup
 
 WEEKDAYS = {1: 'الاتنين', 2: 'التلات', 3: 'الأربع', 4: 'الخميس', 5: 'الجمعة', 6: 'السبت', 7: 'الحد'}
 HOURS = {h: f'{h:02d}:00' for h in range(24)}
@@ -45,6 +47,7 @@ def product_attributes(path='product'):
     return {
         'barcode': Attribute('الباركود', f'{path}__barcode'),
         'category': Attribute('الفئة', f'{path}__category__name'),
+        'brand': Attribute('الماركة', f'{path}__brand__name'),
         'base_unit': Attribute('الوحدة الأساسية', _base_unit(path)),
         'sale_price': Attribute('سعر البيع', f'{path}__sale_price', 'money'),
     }
@@ -59,6 +62,11 @@ def product(path='product'):
 def category(path='product__category'):
     return Dimension('الفئة', f'{path}_id', f'{path}__name', drill_filter=f'{path}_id', empty_label='بدون فئة',
                      lookup=Lookup('inventory.Category', 'name', small=True))
+
+
+def brand(path='product__brand'):
+    return Dimension('الماركة', f'{path}_id', f'{path}__name', drill_filter=f'{path}_id', empty_label='بدون ماركة',
+                     lookup=Lookup('inventory.Brand', 'name', small=True))
 
 
 def parent_category(path='product__category'):
@@ -137,3 +145,25 @@ def dates(path):
 def hour(path):
     """The hour of a moment (when it was keyed in), in Cairo time (the active time zone)."""
     return {'hour': Dimension('الساعة', ExtractHour(path), kind='int', choices=HOURS)}
+
+
+@dataclass(frozen=True)
+class ReasonLookup(Lookup):
+    """أسباب الحركات of some kinds — their value is the reason's CODE (the same in every company, so a ready report
+    can filter «تالف» by ADJ_DAMAGED)."""
+    kinds: tuple = ()
+
+    def options(self, request, q='', ids=None):
+        from apps.tenant.core.models import ReasonCode
+        qs = ReasonCode.objects.filter(kind__in=self.kinds)
+        if ids is not None:
+            qs = qs.filter(code__in=ids)
+        elif q:
+            qs = qs.filter(name__icontains=q)
+        return list(qs.order_by('kind', 'sort', 'name').values_list('code', 'name')[:OPTIONS_LIMIT * 10])
+
+
+def reason(group, display, kinds):
+    """The reason of a movement (core.reasons) — none on older records («غير محدد»)."""
+    return Dimension('السبب', group, display, kind='text', empty_label='غير محدد',
+                     lookup=ReasonLookup('core.ReasonCode', 'name', small=True, kinds=tuple(kinds)))

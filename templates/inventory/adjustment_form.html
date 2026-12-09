@@ -96,6 +96,8 @@
                     <th style="min-width: 280px;">المنتج</th>
                     <th style="width: 190px;">الوحدة</th>
                     <th style="width: 140px;">الكمية</th>
+                    <th style="width: 170px;">السبب *</th>
+                    <th style="width: 170px;">السبب *</th>
                     <th class="cost-column" style="display: none; width: 220px;">تكلفة الوحدة (تقديرية)</th>
                     <th style="width: 70px; text-align: center;">إجراء</th>
                 </tr>
@@ -118,6 +120,12 @@
                     </td>
                     <td>
                         <input type="number" step="0.01" name="quantity[]" class="form-control" required min="0.01" placeholder="الكمية">
+                    </td>
+                    <td>
+                        <select name="reason_id[]" class="form-select" required><option value="">— السبب —</option>{% for r in adjustment_reasons %}<option value="{{ r.pk }}">{{ r.name }}</option>{% endfor %}</select>
+                    </td>
+                    <td>
+                        <select name="reason_id[]" class="form-select" required><option value="">— السبب —</option>{% for r in adjustment_reasons %}<option value="{{ r.pk }}">{{ r.name }}</option>{% endfor %}</select>
                     </td>
                     <td class="cost-column" style="display: none;">
                         <input type="number" step="0.0001" name="unit_cost[]" class="form-control cost-input" min="0" placeholder="اتركه فارغاً للتكلفة الآلية">
@@ -262,6 +270,12 @@ function addLine() {
         </td>
         <td>
             <input type="number" step="0.01" name="quantity[]" class="form-control" required min="0.01" placeholder="الكمية">
+        </td>
+        <td>
+            <select name="reason_id[]" class="form-select" required><option value="">— السبب —</option>{% for r in adjustment_reasons %}<option value="{{ r.pk }}">{{ r.name }}</option>{% endfor %}</select>
+        </td>
+        <td>
+            <select name="reason_id[]" class="form-select" required><option value="">— السبب —</option>{% for r in adjustment_reasons %}<option value="{{ r.pk }}">{{ r.name }}</option>{% endfor %}</select>
         </td>
         <td class="cost-column" style="display: none;">
             <input type="number" step="0.0001" name="unit_cost[]" class="form-control cost-input" min="0" placeholder="اتركه فارغاً للتكلفة الآلية">

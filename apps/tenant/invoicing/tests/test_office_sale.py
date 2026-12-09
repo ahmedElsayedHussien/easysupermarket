@@ -164,7 +164,7 @@ class PriceAndDiscountTests(OfficeSaleBase):
             self.save(lines=[{'product_id': self.w.product.pk, 'qty': '1', 'discount_pct': '5'}])
 
     def test_the_discount_cap_of_the_pos_and_the_quotation(self):
-        system_settings(max_pos_discount_percentage=D('10'))
+        system_settings(max_pos_discount_percentage=D('10'), discount_reason_above_pct=D('100'))   # the cap alone
         with self.assertRaisesMessage(ValidationError, 'تتجاوز الحد الأقصى'):
             self.save(discount_pct='11')
         with self.assertRaisesMessage(ValidationError, 'يتجاوز الحد الأقصى'):
@@ -767,7 +767,7 @@ class OfficeQuotationGoneDraftTests(OfficeSaleBase):
         assertInventoryMatchesLedger(self)
 
     def test_a_cancelled_draft_counts_as_gone_for_the_open_button(self):
-        from apps.tenant.services.invoice_service import cancel_invoice
+        from apps.tenant.core.tests.factories import cancel_invoice
         old = self.draft()
         cancel_invoice(old.pk, user=self.user)
         self.assertEqual(Invoice.objects.get(pk=old.pk).status, Invoice.CANCELLED)
@@ -783,7 +783,8 @@ class OfficeQuotationGoneDraftTests(OfficeSaleBase):
         assertInventoryMatchesLedger(self)
 
     def test_a_cancelled_draft_counts_as_gone_for_the_old_convert(self):
-        from apps.tenant.services.invoice_service import cancel_invoice, confirm_invoice
+        from apps.tenant.services.invoice_service import confirm_invoice
+        from apps.tenant.core.tests.factories import cancel_invoice
         old = self.draft()
         cancel_invoice(old.pk, user=self.user)
         inv = self.q.convert_to_invoice(user=self.user)                    # passes, a new link (posted)

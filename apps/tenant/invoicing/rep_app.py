@@ -149,7 +149,8 @@ def _customer_info(p):
 def _cart_rows(data):
     return [{'product_id': r.get('product_id'), 'uom_id': r.get('uom_id'), 'qty': r.get('qty'),
              'disc': r.get('disc') or 0, 'disc_type': r.get('disc_type') or 'pct', 'price': r.get('price'),
-             'condition': 'DAMAGED' if r.get('condition') == 'DAMAGED' else 'SOUND'}
+             'condition': 'DAMAGED' if r.get('condition') == 'DAMAGED' else 'SOUND',
+             'reason_id': r.get('reason_id') or None}
             for r in (data.get('cart') or []) if isinstance(r, dict)]
 
 
@@ -186,7 +187,10 @@ def sell(request):
             notes = str(data.get('notes') or '')[:300]
             idem_key = data.get('idempotency_key') or request.headers.get('X-Idempotency-Key')
             if mode == 'return':
+                from apps.tenant.core import reasons
+                reason = reasons.required(reasons.RETURN, data.get('reason_id'))
                 inv = van.rep_return(rep, request.user, rows, partner, refund=data.get('refund') or 'CREDIT',
+                                     reason=reason,
                                      discount_pct=disc, notes=notes, discount_type=dtype,
                                      without_invoice=bool(data.get('no_invoice')),
                                      idempotency_key=idem_key,
@@ -210,7 +214,8 @@ def sell(request):
         request, 'sell', title='فاتورة', products_json=_van_products(rep),
         customer_json=_customer_info(partner), start_mode='return' if request.GET.get('mode') == 'return' else 'sale',
         cash=van.cash_balance(rep), can_edit_price=_rep_price_edit(), no_invoice_ok=_no_invoice_allowed(),
-        credit=_credit(rep)))
+        credit=_credit(rep), return_reasons=_reasons('RETURN'), discount_reasons=_reasons('DISCOUNT'),
+        discount_reason_above=_discount_threshold()))
 
 
 def _no_invoice_allowed():
@@ -247,7 +252,7 @@ def invoice(request, pk):
                             pk=pk, sales_rep=request.rep)
     if request.method == 'POST' and request.POST.get('action') == 'cancel':
         try:
-            van.rep_cancel(request.rep, request.user, inv, request.POST.get('reason'))
+            van.rep_cancel(request.rep, request.user, inv, request.POST.get('reason_id'), request.POST.get('reason'))
             messages.success(request, f'اتلغت {inv.invoice_number} — المخزون والفلوس رجعوا زي ما كانوا.')
         except ValidationError as e:
             messages.error(request, _err(e))
@@ -264,7 +269,18 @@ def invoice(request, pk):
                                                          lines=lines, share=share,
                                                          einvoice=EInvoiceLog.objects.filter(invoice=inv).first(),
                                                          cancel_block=van.cancel_block_reason(request.rep, inv),
-                                                         cancel_enabled=_rep_cancel_enabled()))
+                                                         cancel_enabled=_rep_cancel_enabled(),
+                                                         cancel_reasons=_reasons('CANCEL')))
+
+
+def _discount_threshold():
+    from apps.tenant.core import reasons
+    return reasons.discount_threshold()
+
+
+def _reasons(kind):
+    from apps.tenant.core import reasons
+    return reasons.choices(kind)
 
 
 def _rep_cancel_enabled():

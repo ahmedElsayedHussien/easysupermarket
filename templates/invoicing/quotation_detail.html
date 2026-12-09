@@ -43,12 +43,9 @@
             </a>
 
             {% if quotation.status != 'CONVERTED' %}
-            <form method="POST" action="{% url 'invoicing:quotation_convert' quotation.id %}" style="display: inline;" onsubmit="return confirm('تأكيد تسليم البضاعة وإصدار فاتورة بيع مؤكدة وخصم المخزون؟');">
-                {% csrf_token %}
-                <button type="submit" class="btn-orange" style="background-color: #ff7300; color: #fff; border: none; padding: 0.65rem 1.4rem; border-radius: 8px; font-weight: bold; cursor: pointer; box-shadow: 0 4px 14px rgba(255, 115, 0, 0.4); font-size: 1rem; display: inline-flex; align-items: center; gap: 0.5rem;">
-                    <i class="fas fa-truck-loading"></i> تسليم وعمل فاتورة بيع مؤكدة
-                </button>
-            </form>
+            <a href="{% url 'invoicing:quotation_convert' quotation.id %}" class="btn-orange" style="background-color: #ff7300; color: #fff; border: none; padding: 0.65rem 1.4rem; border-radius: 8px; font-weight: bold; box-shadow: 0 4px 14px rgba(255, 115, 0, 0.4); font-size: 1rem; display: inline-flex; align-items: center; gap: 0.5rem; text-decoration: none;">
+                <i class="fas fa-truck-loading"></i> تسليم وعمل فاتورة بيع مؤكدة
+            </a>
 
             {% if perms.invoicing.add_office_sale and quotation.status != 'CANCELLED' %}
             <a href="{% url 'invoicing:office_sale_create' %}?quotation={{ quotation.id }}" class="btn-ghost" style="padding: 0.6rem 1.2rem; border-radius: 8px; color: #00e5ff; border: 1px solid rgba(0,229,255,0.4); text-decoration: none; font-weight: bold;" title="يفتح شاشة فاتورة المكتب متعبّية من العرض: كاش أو آجل، تعديل، بونص">

@@ -8,13 +8,14 @@ from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.urls import reverse
 
-from apps.tenant.core.tests.factories import (assertInventoryMatchesLedger, build_world, login, make_invoice,
+from apps.tenant.core.tests.factories import (test_reason, assertInventoryMatchesLedger, build_world, login, make_invoice,
                                               make_partner, make_user)
 from apps.tenant.invoicing.bonus import make_bonus_line
 from apps.tenant.invoicing.models import Invoice
 from apps.tenant.pricing import promotions as promos
 from apps.tenant.pricing.models import Promotion
-from apps.tenant.services.invoice_service import cancel_invoice, confirm_invoice
+from apps.tenant.services.invoice_service import confirm_invoice
+from apps.tenant.core.tests.factories import cancel_invoice
 
 
 def balance(code, date_from=None, date_to=None):
@@ -178,7 +179,7 @@ class InvoiceSourceTests(BonusBase):
         van.issue_loading(order, self.w.admin)
         customer = make_partner('عميل المصادر')
         sale = van.rep_sale(rep, user, [{'product_id': self.w.product.id, 'qty': 3}], partner=customer)
-        ret = van.rep_return(rep, user, [{'product_id': self.w.product.id, 'qty': 1}], customer)
+        ret = van.rep_return(rep, user, [{'product_id': self.w.product.id, 'qty': 1}], customer, reason=test_reason('RETURN'))
         self.assertEqual((sale.source, ret.source), (Invoice.SOURCE_REP_APP, Invoice.SOURCE_REP_APP))
         q = Quotation.objects.create(partner=customer, branch=self.w.branch, warehouse=self.w.warehouse)
         QuotationLine.objects.create(quotation=q, product=self.w.product, quantity=D('2'), unit_price=D('100'))
@@ -299,6 +300,6 @@ class SourceGuardAndReturnsWithoutInvoiceTests(BonusBase):
         van.ensure_rep_setup(rep, create_van=True, create_treasury=True)
         rep.refresh_from_db()
         ret = van.rep_return(rep, user, [{'product_id': self.w.product.id, 'qty': 1}], make_partner('عميل بدون فاتورة'),
-                             without_invoice=True)
+                             without_invoice=True, reason=test_reason('RETURN'))
         self.assertEqual(ret.source, Invoice.SOURCE_REP_APP)
         assertInventoryMatchesLedger(self)

@@ -167,6 +167,34 @@ def stock_in(product, warehouse, qty, cost):
 # Documents
 # ---------------------------------------------------------------------------
 
+# أسباب الحركات: every service asks for a reason — a test that is not about the reason gives the default one
+TEST_REASON_CODES = {'RETURN': 'RET_DEFECT', 'CANCEL': 'CAN_ENTRY_ERROR', 'STOCK_ADJ': 'ADJ_DAMAGED',
+                     'DISCOUNT': 'DIS_OTHER'}
+
+
+def test_reason(kind):
+    """The default reason of ``kind`` (core.reasons) — created when the database has none."""
+    from apps.tenant.core import reasons
+    return reasons.system(TEST_REASON_CODES[kind])
+
+
+def cancel_invoice(invoice_id, user=None, reason=None):
+    """invoice_service.cancel_invoice with the default cancellation reason (a test about the reason calls the service
+    itself)."""
+    from apps.tenant.services.invoice_service import cancel_invoice as cancel
+    return cancel(invoice_id, user=user, reason=reason or test_reason('CANCEL'))
+
+
+def give_discount_reasons(invoice):
+    """The default discount reason on the sale lines that need one (a test that sets discounts by hand)."""
+    from apps.tenant.core import reasons
+    above = reasons.discount_threshold()
+    for line in invoice.lines.filter(is_bonus=False, discount_reason__isnull=True):
+        if reasons.discount_needs_reason(reasons.line_discount_pct(line), above):
+            line.discount_reason = test_reason('DISCOUNT')
+            line.save(update_fields=['discount_reason'])
+
+
 def make_invoice(w, invoice_type='SALE', lines=(), payment_type='CASH', partner=None, treasury='default',
                  confirm=True, fund_cash=True, **kw):
     """
@@ -184,6 +212,8 @@ def make_invoice(w, invoice_type='SALE', lines=(), payment_type='CASH', partner=
         treasury = w.treasury if payment_type == 'CASH' else None
     # a real source like every application path (a POS shift -> POS, else the office), unless the test says
     kw.setdefault('source', Invoice.SOURCE_POS if kw.get('pos_session') else Invoice.SOURCE_OFFICE)
+    if invoice_type == 'RETURN_SALE':                       # a sale return says why (أسباب الحركات)
+        kw.setdefault('return_reason', test_reason('RETURN'))
     inv = Invoice.objects.create(
         invoice_type=invoice_type, partner=partner, branch=kw.pop('branch', w.branch),
         warehouse=kw.pop('warehouse', w.warehouse), date=kw.pop('date', datetime.date.today()),

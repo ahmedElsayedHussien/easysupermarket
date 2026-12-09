@@ -640,7 +640,7 @@ class RepSellScreenTests(TestCase):
     # ---- returns get their own batch; cancellation goes back to the original batches ----
     def test_return_batch_and_cancel_restores_original_batch(self):
         from apps.tenant.inventory.models import InventoryBatch, StockMovement
-        from apps.tenant.services.invoice_service import cancel_invoice
+        from apps.tenant.core.tests.factories import cancel_invoice
         cust = self.w.customer
         batch = InventoryBatch.objects.get(warehouse=self.rep.van_warehouse, product=self.w.product)
         sale = Invoice.objects.get(pk=self.post(cart=[{'product_id': self.w.product.id, 'qty': '4'}], partner_id=cust.id,
@@ -674,7 +674,7 @@ class RepSellScreenTests(TestCase):
         self.assertEqual(inv.status, Invoice.POSTED)
         self.w.settings.rep_allow_cancel_invoice = True
         self.w.settings.save()
-        self.client.post(url, {'action': 'cancel', 'reason': ''})                       # a reason is required
+        self.client.post(url, {'action': 'cancel', 'reason_id': ''})                    # a reason is required
         inv.refresh_from_db()
         self.assertEqual(inv.status, Invoice.POSTED)
         main = make_treasury(self.w.branch, 'خزنة رئيسية')

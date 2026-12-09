@@ -6,7 +6,7 @@ from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.urls import reverse
 
-from apps.tenant.core.tests.factories import (assertInventoryMatchesLedger, build_world, login, make_invoice,
+from apps.tenant.core.tests.factories import (test_reason, assertInventoryMatchesLedger, build_world, login, make_invoice,
                                               make_user, make_warehouse)
 from apps.tenant.invoicing import van_services as van
 from apps.tenant.invoicing.models import SalesRep, UnloadingOrder
@@ -337,7 +337,7 @@ class DamagedCustomerReturnTests(VanBase):
             rows.append({'product_id': self.w.product.id, 'qty': sound, 'condition': 'SOUND'})
         if damaged:
             rows.append({'product_id': self.w.product.id, 'qty': damaged, 'condition': 'DAMAGED'})
-        return van.rep_return(self.rep, self.rep_user, rows, self.w.customer, refund='CREDIT')
+        return van.rep_return(self.rep, self.rep_user, rows, self.w.customer, refund='CREDIT', reason=test_reason('RETURN'))
 
     def balance(self):
         from apps.tenant.partners.balances import ledger_balance_map
@@ -363,7 +363,7 @@ class DamagedCustomerReturnTests(VanBase):
         assertInventoryMatchesLedger(self)
 
     def test_cancel_takes_each_line_out_of_its_own_store(self):
-        from apps.tenant.services.invoice_service import cancel_invoice
+        from apps.tenant.core.tests.factories import cancel_invoice
         ret = self.give_back(3, 2)
         cancel_invoice(ret.id, user=self.w.admin)
         self.assertEqual((self.in_van(), self.in_wh(self.rep.van_damaged_warehouse)), (D('5'), D('0')))
@@ -374,7 +374,7 @@ class DamagedCustomerReturnTests(VanBase):
 
     def test_cancel_refused_once_the_damaged_goods_left_the_van_store(self):
         from apps.tenant.inventory.transfer_services import post_van_transfer as post_transfer  # a van move, like van_services
-        from apps.tenant.services.invoice_service import cancel_invoice
+        from apps.tenant.core.tests.factories import cancel_invoice
         ret = self.give_back(0, 2)
         post_transfer(self.rep.van_damaged_warehouse, self.damaged_wh,
                       [{'product': self.w.product, 'uom': None, 'factor': D('1'), 'qty': D('2'), 'base_qty': D('2')}],
@@ -408,12 +408,12 @@ class UnloadingDamagedFromVanStoreTests(VanBase):
         assertInventoryMatchesLedger(self)
 
     def test_damaged_return_unloaded_then_cancel_is_refused(self):
-        from apps.tenant.services.invoice_service import cancel_invoice
+        from apps.tenant.core.tests.factories import cancel_invoice
         self.load(10)
         van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 4}],
                      partner=self.w.customer, payment='CREDIT')
         ret = van.rep_return(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 2,
-                                                        'condition': 'DAMAGED'}], self.w.customer, refund='CREDIT')
+                                                        'condition': 'DAMAGED'}], self.w.customer, refund='CREDIT', reason=test_reason('RETURN'))
         order = van.create_unloading_request(self.rep, [{'product_id': self.w.product.id, 'damaged': 2}],
                                              self.rep_user)
         van.receive_unloading(order, {}, self.w.admin, damaged_warehouse=self.damaged_wh)

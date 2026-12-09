@@ -396,7 +396,7 @@ class Partner(models.Model):
             description=f"رصيد افتتاحي - {self.name} ({self.get_partner_type_display()})", status=JournalEntry.DRAFT)
         for account, debit, credit, desc in lines:
             JournalItem.objects.create(entry=entry, account=account, debit=debit, credit=credit, description=desc)
-        entry.post()
+        entry.post(document=self)
         Partner.objects.filter(id=self.id).update(opening_journal_entry=entry)
         self.opening_journal_entry = entry
 

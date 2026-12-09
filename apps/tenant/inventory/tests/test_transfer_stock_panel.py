@@ -4,7 +4,7 @@ from decimal import Decimal as D
 from django.test import TestCase
 from django.urls import reverse
 
-from apps.tenant.core.tests.factories import build_world, login, make_branch, make_product, make_user, make_warehouse, stock_in
+from apps.tenant.core.tests.factories import build_world, login, make_branch, make_product, make_user, make_warehouse, stock_in, test_reason
 
 
 class WarehouseStockPanelTests(TestCase):
@@ -145,7 +145,7 @@ class StockAdjustmentRulesTests(TestCase):
         from apps.tenant.inventory.models import StockAdjustment, StockAdjustmentLine
         a = StockAdjustment.objects.create(adjustment_type=kind, warehouse=self.w.warehouse, reason='اختبار',
                                            created_by=self.w.admin)
-        StockAdjustmentLine.objects.create(adjustment=a, product=product, quantity=qty, unit_cost=cost,
+        StockAdjustmentLine.objects.create(reason_code=test_reason('STOCK_ADJ'), adjustment=a, product=product, quantity=qty, unit_cost=cost,
                                            physical_quantity=physical)
         return a
 

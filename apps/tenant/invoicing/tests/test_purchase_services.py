@@ -67,7 +67,7 @@ class PurchaseServiceLinesTests(TestCase):
         assertInventoryMatchesLedger(self)
 
     def test_a_cancellation_reverses_both(self):
-        from apps.tenant.services.invoice_service import cancel_invoice
+        from apps.tenant.core.tests.factories import cancel_invoice
         bought = self.buy()
         cancel_invoice(bought.id, user=self.w.admin)
         self.assertEqual((net(self.inventory), net(self.services)), (D('0'), D('0')))

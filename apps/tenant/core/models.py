@@ -179,6 +179,12 @@ class SystemSetting(models.Model):
         verbose_name=_('الحد الأقصى لنسبة الخصم في نقطة البيع (%)'),
         help_text=_('أقصى نسبة خصم إجمالية مسموحة لكل صنف وللفاتورة لغير المديرين (0 - 100). المديرون مستثنون.'),
     )
+    discount_reason_above_pct = models.DecimalField(
+        max_digits=5, decimal_places=2, default=Decimal('10'),
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
+        verbose_name=_('سبب إجباري لخصم السطر فوق (%)'),
+        help_text=_('خصم سطر بيع أكبر من النسبة دي لازم يتختار له سبب (المكتب ونقطة البيع والمندوب).'),
+    )
     large_amount_requires_customer = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal('0'), help_text=_('0 تعني غير مفعل'), verbose_name=_('إلزام اختيار عميل للمبالغ الأكبر من'))
     
     # POS Payment Accounts Defaults & Security
@@ -357,6 +363,42 @@ class SystemSetting(models.Model):
         obj, created = cls.objects.get_or_create(pk=1)
         return obj
 
+
+
+class ReasonCode(models.Model):
+    """Why a movement happened, chosen from a list (الإعدادات ← أسباب الحركات): a sale return, an invoice
+    cancellation, a stock adjustment line, a line discount above SystemSetting.discount_reason_above_pct.
+    ``code`` is stable across companies (a ready report filters «تالف» by ADJ_DAMAGED); one added on the screen
+    gets one of its own. A record saved before the reasons existed has none («غير محدد»)."""
+    RETURN = 'RETURN'
+    CANCEL = 'CANCEL'
+    STOCK_ADJ = 'STOCK_ADJ'
+    DISCOUNT = 'DISCOUNT'
+    KINDS = [(RETURN, _('مرتجع بيع')), (CANCEL, _('إلغاء فاتورة')), (STOCK_ADJ, _('تسوية مخزون')),
+             (DISCOUNT, _('خصم'))]
+
+    kind = models.CharField(max_length=20, choices=KINDS, verbose_name=_('النوع'))
+    code = models.CharField(max_length=40, unique=True, verbose_name=_('الكود'))
+    name = models.CharField(max_length=100, verbose_name=_('السبب'))
+    is_active = models.BooleanField(default=True, verbose_name=_('نشط'))
+    sort = models.PositiveSmallIntegerField(default=100, verbose_name=_('الترتيب'))
+    # «تلقائي من النظام»: what the program itself cancels / settles — never in a user's list
+    is_system = models.BooleanField(default=False, verbose_name=_('من النظام'))
+
+    class Meta:
+        verbose_name = _('سبب حركة')
+        verbose_name_plural = _('أسباب الحركات')
+        ordering = ['kind', 'sort', 'name']
+        constraints = [models.UniqueConstraint(fields=['kind', 'name'], name='core_reasoncode_kind_name_uniq')]
+
+    def __str__(self):
+        return self.name
+
+    def save(self, *args, **kwargs):
+        if not self.code:                                   # one added on the screen: a code of its own
+            import uuid
+            self.code = f'{self.kind}_{uuid.uuid4().hex[:8].upper()}'
+        super().save(*args, **kwargs)
 
 
 class DocumentSequence(models.Model):

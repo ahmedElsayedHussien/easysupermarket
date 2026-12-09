@@ -148,6 +148,7 @@
     </div>
     <div id="returnOpts" hidden style="margin-top:.7rem;">
         <label class="muted" style="display:block; margin-bottom:.5rem;"><input type="checkbox" id="customerLacksBonus"> 🎁 العميل مش معاه بونص الفاتورة (لو المرتجع محتاج يرجّعه، هيترفض)</label>
+        <div class="field"><label>سبب المرتجع *</label><select id="returnReason"><option value="">— اختار السبب —</option>{% for r in return_reasons %}<option value="{{ r.pk }}">{{ r.name }}</option>{% endfor %}</select></div>
         <label>إزاي هترد للعميل؟</label>
         <div class="seg two" id="refSeg">
             <button type="button" data-r="CREDIT" class="on">📒 خصم من حسابه<small>يقل اللي عليه</small></button>
@@ -174,6 +175,9 @@
 if (!document.getElementById('modes')) return;
 var VAN = JSON.parse(document.getElementById('products-data').textContent);
 var CAN_PRICE = {{ can_edit_price|yesno:'true,false' }}, NO_INV_OK = {{ no_invoice_ok|yesno:'true,false' }}, retSource = 'mine';
+// a line discount above REASON_ABOVE % says why (أسباب الحركات) — checked again on the server
+var REASON_ABOVE = parseFloat('{{ discount_reason_above|stringformat:"s" }}') || 0;
+var DISC_REASONS = [{% for r in discount_reasons %}{id: {{ r.pk }}, name: '{{ r.name|escapejs }}'}{% if not forloop.last %}, {% endif %}{% endfor %}];
 var SELL_URL = '{% url "invoicing:rep_app_sell" %}', CUST_URL = '{% url "invoicing:rep_app_customers" %}';
 var mode = '{{ start_mode }}', products = VAN, cart = [], partner = JSON.parse(document.getElementById('customer-data').textContent);
 var discType = 'pct', payment = 'CASH', refund = 'CREDIT', quote = null, qTimer = null, cat = '', custTimer = null, custHits = [], idemKey = null;
@@ -268,6 +272,7 @@ window.setQty = function (i, v) { idemKey = null; cart[i].qty = Math.max(0, pars
 window.step = function (i, d) { setQty(i, (parseFloat(cart[i].qty) || 0) + d); };
 window.setUom = function (i, v) { idemKey = null; cart[i].uom_id = v; cart[i].price = ''; render(); requote(); };
 window.setDisc = function (i, v) { idemKey = null; cart[i].disc = v; requote(); };
+window.setReason = function (i, v) { idemKey = null; cart[i].reason_id = v || null; };
 window.setPrice = function (i, v) { idemKey = null; cart[i].price = v; requote(); };
 window.resetPrice = function (i) { idemKey = null; cart[i].price = ''; render(); requote(); };
 window.setDiscType = function (i, t) { idemKey = null; cart[i].disc_type = t; render(); requote(); };
@@ -293,6 +298,8 @@ function render() {
             '<div class="sub">خصم <input type="number" inputmode="decimal" min="0" step="0.01" placeholder="0" value="' + esc(l.disc) + '" oninput="setDisc(' + i + ', this.value)">' +
             '<span class="dt"><button type="button" class="' + (l.disc_type !== 'amt' ? 'on' : '') + '" onclick="setDiscType(' + i + ',&quot;pct&quot;)">%</button><button type="button" class="' + (l.disc_type === 'amt' ? 'on' : '') + '" onclick="setDiscType(' + i + ',&quot;amt&quot;)">ج</button></span>' +
             (q && parseFloat(q.disc_amount) ? '<span>= ' + money(q.disc_amount) + ' ج (' + esc(q.disc_pct) + '%)</span>' : '') + '</div>' +
+            (mode === 'sale' && q && parseFloat(q.disc_pct) > REASON_ABOVE + 0.005 ? '<div class="sub">سبب الخصم <select onchange="setReason(' + i + ', this.value)"><option value="">— اختار السبب —</option>' +
+                DISC_REASONS.map(function (r) { return '<option value="' + r.id + '"' + (String(r.id) === String(l.reason_id || '') ? ' selected' : '') + '>' + esc(r.name) + '</option>'; }).join('') + '</select></div>' : '') +
             (q ? '<div class="taxline">' + (parseFloat(q.tax_rate) ? 'ض.ق.م ' + esc(q.tax_rate) + '% = ' + money(q.tax) : 'معفى من الضريبة') +
                 (parseFloat(q.wht) ? ' · خصم وإضافة ' + esc(q.wht_rate) + '% = −' + money(q.wht) : '') + '</div>' : '') +
             (mode === 'return' ? '<div class="sub">الحالة <span class="dt"><button type="button" class="' + ((l.condition || 'SOUND') === 'SOUND' ? 'on' : '') + '" onclick="setCondition(' + i + ',&quot;SOUND&quot;)">سليم يتباع تاني</button><button type="button" class="' + (l.condition === 'DAMAGED' ? 'on' : '') + '" onclick="setCondition(' + i + ',&quot;DAMAGED&quot;)">تالف</button></span>' +
@@ -340,7 +347,7 @@ function payload(extra) {
     return JSON.stringify(Object.assign({mode: mode, partner_id: partner ? partner.id : null, discount_pct: $('disc').value || '0',
         discount_type: discType,
         bonus: mode === 'sale' ? bonusAsked : {},
-        cart: cart.map(function (l) { return {product_id: l.product_id, uom_id: l.uom_id, qty: String(l.qty), disc: String(l.disc || 0), disc_type: l.disc_type || 'pct', price: CAN_PRICE && l.price !== '' && l.price != null ? String(l.price) : '', condition: mode === 'return' ? (l.condition || 'SOUND') : 'SOUND'}; })}, extra || {}));
+        cart: cart.map(function (l) { return {product_id: l.product_id, uom_id: l.uom_id, qty: String(l.qty), disc: String(l.disc || 0), disc_type: l.disc_type || 'pct', price: CAN_PRICE && l.price !== '' && l.price != null ? String(l.price) : '', condition: mode === 'return' ? (l.condition || 'SOUND') : 'SOUND', reason_id: mode === 'sale' ? (l.reason_id || null) : null}; })}, extra || {}));
 }
 function post(body) {
     return fetch(SELL_URL, {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf()}, body: body})
@@ -386,6 +393,11 @@ window.save = function () {
     var err = $('err'), btn = $('saveBtn');
     function fail(m) { err.textContent = m; err.hidden = false; }
     if (mode === 'return' && !partner) return fail('المرتجع لازم تختار العميل.');
+    if (mode === 'return' && !$('returnReason').value) return fail('اختار سبب المرتجع.');
+    if (mode === 'sale' && quote && cart.some(function (l) {
+            var q = quote.lines.find(function (x) { return x.product_id === l.product_id && String(x.uom_id) === String(l.uom_id); });
+            return q && parseFloat(q.disc_pct) > REASON_ABOVE + 0.005 && !l.reason_id; }))
+        return fail('اختار سبب الخصم للأصناف اللي خصمها كبير.');
     if (mode === 'sale' && payment !== 'CASH' && !partner) return fail('البيع الآجل لازم تختار عميل.');
     if (navigator.onLine === false) return fail('مفيش نت دلوقتي — استنى لحد ما يرجع.');
     var what = mode === 'return' ? 'حفظ المرتجع (' + (refund === 'CASH' ? 'رد نقدي' : 'خصم من حسابه') + ')' : 'حفظ الفاتورة';
@@ -397,7 +409,8 @@ window.save = function () {
     var lacks = document.getElementById('customerLacksBonus');
     post(payload({payment: payment, refund: refund, paid_amount: $('paid').value || '0', due_date: $('due').value, notes: $('notes').value, bonus_seen: seen,
                   customer_lacks_bonus: mode === 'return' && lacks ? lacks.checked : false,
-                  no_invoice: mode === 'return' && retSource === 'free', idempotency_key: idemKey}))
+                  no_invoice: mode === 'return' && retSource === 'free', idempotency_key: idemKey,
+                  reason_id: mode === 'return' ? $('returnReason').value : null}))
         .then(function (d) {
             if (d.success) { window.location = d.url; return; }
             fail(d.error); btn.disabled = false; btn.textContent = mode === 'return' ? '↩️ حفظ المرتجع' : '✔ حفظ الفاتورة';

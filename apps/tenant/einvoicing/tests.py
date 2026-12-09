@@ -176,7 +176,7 @@ class LifecycleTests(ETATestBase):
         self.assertIn('الفاتورة الأصلية', ' '.join(cm.exception.errors))
 
     def test_cancel_drops_unsent_and_refuses_sent(self):
-        from apps.tenant.services.invoice_service import cancel_invoice
+        from apps.tenant.core.tests.factories import cancel_invoice
         a = make_invoice(self.w, lines=[(self.w.product, 1, 10, 14)])
         cancel_invoice(a.id, user=self.w.admin)
         self.assertFalse(EInvoiceLog.objects.filter(invoice=a).exists())
@@ -189,7 +189,7 @@ class LifecycleTests(ETATestBase):
             self.assertEqual(EInvoiceLog.objects.get(invoice=b).status, status)
 
     def test_cancel_allowed_once_cancelled_at_the_eta(self):
-        from apps.tenant.services.invoice_service import cancel_invoice
+        from apps.tenant.core.tests.factories import cancel_invoice
         b = make_invoice(self.w, lines=[(self.w.product, 1, 10, 14)])
         EInvoiceLog.objects.filter(invoice=b).update(status='CANCELLED', uuid='U-C')
         cancel_invoice(b.id, user=self.w.admin)

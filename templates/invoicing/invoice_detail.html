@@ -113,6 +113,18 @@
                     {% endif %}
                 </span>
             </div>
+            {% if invoice.return_reason %}
+            <div class="mb-3" id="return-reason">
+                <span class="text-muted d-block text-sm">سبب المرتجع</span>
+                <span class="font-bold text-neon-gold">{{ invoice.return_reason.name }}</span>
+            </div>
+            {% endif %}
+            {% if invoice.cancel_reason %}
+            <div class="mb-3" id="cancel-reason">
+                <span class="text-muted d-block text-sm">سبب الإلغاء</span>
+                <span class="font-bold text-neon-gold">{{ invoice.cancel_reason.name }}</span>
+            </div>
+            {% endif %}
             {% if invoice.notes %}
             <div class="mb-3">
                 <span class="text-muted d-block text-sm">بيان / ملاحظات الفاتورة</span>
@@ -150,7 +162,7 @@
                     <tbody>
                         {% for line in lines %}
                         <tr>
-                            <td>{{ line.product.name }}{% if line.is_bonus %} <span>🎁 بونص — {{ line.promotion.name }}</span>{% endif %}</td>
+                            <td>{{ line.product.name }}{% if line.is_bonus %} <span>🎁 بونص — {{ line.promotion.name }}</span>{% endif %}{% if line.discount_reason %}<div class="text-muted text-sm">سبب الخصم: {{ line.discount_reason.name }}</div>{% endif %}</td>
                             <td>{{ line.display_unit_name }}</td>
                             <td>{{ line.quantity|floatformat:2 }}</td>
                             <td>{{ line.unit_price|floatformat:2 }} ج.م</td>
@@ -211,6 +223,22 @@
 </div>
 
 <!-- Return Modal - Premium Design -->
+<div id="cancelModal" style="display:none; position:fixed; inset:0; z-index:9999; background:rgba(0,0,0,0.75); align-items:center; justify-content:center;">
+  <div style="background:#0f1923; border:1px solid rgba(239,68,68,0.4); border-radius:16px; width:440px; max-width:94vw; padding:20px 24px;">
+    <h5 style="margin:0 0 6px; color:#ef4444; font-weight:700;">إلغاء الفاتورة بالكامل</h5>
+    <p style="color:#94a3b8; font-size:0.85rem;">هيتسجل قيود عكسية لكل القيود، وتترجع حركات المخزون المربوطة بيها.</p>
+    <label for="cancel_reason_id" style="color:#cbd5e1; font-size:0.85rem; font-weight:600;">سبب الإلغاء *</label>
+    <select id="cancel_reason_id" class="form-control" style="margin-top:6px;">
+      <option value="">— اختار السبب —</option>
+      {% for r in cancel_reasons %}<option value="{{ r.pk }}">{{ r.name }}</option>{% endfor %}
+    </select>
+    <div style="display:flex; gap:8px; margin-top:16px; justify-content:flex-end;">
+      <button type="button" class="btn btn-secondary" onclick="closeCancelModal()">رجوع</button>
+      <button type="button" class="btn btn-neon-red" onclick="confirmCancelInvoice({{ invoice.id }})">❌ إلغاء الفاتورة</button>
+    </div>
+  </div>
+</div>
+
 <div id="returnModal" style="display:none; position:fixed; inset:0; z-index:9999; background:rgba(0,0,0,0.75); backdrop-filter:blur(4px); align-items:center; justify-content:center;">
   <div style="background: linear-gradient(145deg, #0f1923, #1a2535); border:1px solid rgba(255,115,0,0.3); border-radius:16px; width:740px; max-width:96vw; max-height:90vh; display:flex; flex-direction:column; box-shadow: 0 25px 60px rgba(0,0,0,0.7), 0 0 0 1px rgba(255,115,0,0.1);">
 
@@ -229,6 +257,15 @@
     <!-- Scrollable Content: Items List + Refund Payment Method -->
     <div style="overflow-y:auto; flex-grow:1; display:flex; flex-direction:column;">
       <!-- Body - Cards -->
+      {% if invoice.invoice_type == 'SALE' %}
+      <div style="padding:16px 24px 0;">
+        <label for="return_reason_id" style="color:#cbd5e1; font-size:0.85rem; font-weight:600;">سبب المرتجع *</label>
+        <select id="return_reason_id" class="form-control" style="margin-top:6px;">
+          <option value="">— اختار السبب —</option>
+          {% for r in return_reasons %}<option value="{{ r.pk }}">{{ r.name }}</option>{% endfor %}
+        </select>
+      </div>
+      {% endif %}
       <div id="returnItemsList" style="padding:16px 24px; display:flex; flex-direction:column; gap:10px;">
         <span style="color:#cbd5e1; font-size:0.85rem; font-weight:600; margin-bottom:2px;">1. الأصناف المتاحة للإرجاع:</span>
         {% for line in lines %}
@@ -479,29 +516,42 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 
 function cancelInvoice(invoiceId) {
-    if (confirm('هل أنت متأكد من إلغاء هذه الفاتورة بالكامل؟\nسوف يتم تسجيل قيود عكسية لكافة القيود المحاسبية وعكس حركات المخزون المربوطة بها.')) {
-        fetch(`/invoicing/invoice/${invoiceId}/cancel/`, {
-            method: 'POST',
-            headers: {
-                'X-CSRFToken': '{{ csrf_token }}',
-                'Content-Type': 'application/json'
-            }
-        })
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                alert(data.message);
-                window.location.reload();
-            } else if (data.return_url) {
-                offerReturn(data);
-            } else {
-                alert('حدث خطأ: ' + data.error);
-            }
-        })
-        .catch(err => {
-            alert('خطأ في الاتصال بالخادم.');
-        });
+    document.getElementById('cancelModal').style.display = 'flex';
+}
+
+function closeCancelModal() {
+    document.getElementById('cancelModal').style.display = 'none';
+}
+
+function confirmCancelInvoice(invoiceId) {
+    const reason = document.getElementById('cancel_reason_id').value;
+    if (!reason) {
+        alert('اختار سبب الإلغاء.');
+        return;
     }
+    fetch(`/invoicing/invoice/${invoiceId}/cancel/`, {
+        method: 'POST',
+        headers: {
+            'X-CSRFToken': '{{ csrf_token }}',
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({reason_id: reason})
+    })
+    .then(res => res.json())
+    .then(data => {
+        if (data.success) {
+            alert(data.message);
+            window.location.reload();
+        } else if (data.return_url) {
+            closeCancelModal();
+            offerReturn(data);
+        } else {
+            alert('حدث خطأ: ' + data.error);
+        }
+    })
+    .catch(err => {
+        alert('خطأ في الاتصال بالخادم.');
+    });
 }
 
 function printThermalReceipt(invoiceId) {
@@ -740,6 +790,13 @@ function submitReturn() {
         'CREDIT': isPurchase ? 'رصيد دائن للمورد' : 'رصيد دائن للعميل'
     };
 
+    const reasonBox = document.getElementById('return_reason_id');
+    if (reasonBox && !reasonBox.value) {
+        alert('اختار سبب المرتجع.');
+        reasonBox.focus();
+        return;
+    }
+
     if (!confirm('تأكيد إنشاء فاتورة مرتجع بقيمة ' + totalReturn.toFixed(2) + ' ج.م بطريقة رد [' + (methodLabels[ptype] || ptype) + ']؟')) {
         return;
     }
@@ -751,7 +808,8 @@ function submitReturn() {
         treasury_id: document.getElementById('return_treasury_id') ? document.getElementById('return_treasury_id').value : null,
         bank_account_id: document.getElementById('return_bank_account_id') ? document.getElementById('return_bank_account_id').value : null,
         ewallet_id: document.getElementById('return_ewallet_id') ? document.getElementById('return_ewallet_id').value : null,
-        split_payments: splitPayments
+        split_payments: splitPayments,
+        reason_id: reasonBox ? reasonBox.value : null
     };
 
     fetch(`/invoicing/api/invoice/{{ invoice.id }}/return/`, {

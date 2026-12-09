@@ -49,6 +49,7 @@ class PurchaseLines(Dataset):
             'product': dims.product(),
             'category': dims.category(),
             'parent_category': dims.parent_category(),
+            'brand': dims.brand(),
             'supplier': dims.supplier(),
             'branch': dims.branch(),
             'warehouse': dims.warehouse(),

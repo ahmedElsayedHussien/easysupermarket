@@ -97,7 +97,7 @@ class OpeningEditVisibilityTests(TestCase):
         from django.db.models import F, Sum
         from apps.tenant.core.tests.factories import account, assertInventoryMatchesLedger, make_invoice
         from apps.tenant.inventory.models import InventoryBatch
-        from apps.tenant.services.invoice_service import cancel_invoice
+        from apps.tenant.core.tests.factories import cancel_invoice
         from apps.tenant.services.opening_stock_service import update_or_create_product_opening_stock as upd
         upd(self.p, self.w.warehouse, D('10'), D('50'), user=self.w.admin)
         sale = make_invoice(self.w, lines=[(self.p, 4, 80)])                    # 4 leave at 50

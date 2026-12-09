@@ -5,7 +5,7 @@ from decimal import Decimal as D
 
 from django.core.exceptions import ValidationError
 
-from apps.tenant.core.tests.factories import assertInventoryMatchesLedger, make_invoice
+from apps.tenant.core.tests.factories import assertInventoryMatchesLedger, make_invoice, test_reason
 from apps.tenant.invoicing import van_services as van
 from apps.tenant.invoicing.tests.test_van_fixes import VanBase
 from apps.tenant.partners.models import Partner, rep_shortage_partner
@@ -188,7 +188,7 @@ class ShortageInvoiceTests(VanBase):
 
     def test_cancel_puts_everything_back(self):
         from apps.tenant.invoicing.rep_shortage import open_shortages
-        from apps.tenant.services.invoice_service import cancel_invoice
+        from apps.tenant.core.tests.factories import cancel_invoice
         line, inv = self.settled()
         box = self.box()
         cancel_invoice(inv.id, user=self.w.admin)
@@ -201,7 +201,7 @@ class ShortageInvoiceTests(VanBase):
 
     def test_cancel_refused_once_handed_over(self):
         from apps.tenant.accounting.models import Treasury
-        from apps.tenant.services.invoice_service import cancel_invoice
+        from apps.tenant.core.tests.factories import cancel_invoice
         self.load(5, cost=10)
         inv = self.shortage('VAN', 2, price=15)
         main = Treasury.objects.exclude(pk=self.rep.treasury_id).first()
@@ -233,7 +233,7 @@ class CancelAfterHandOverTests(VanBase):
     def test_shortage_handover_then_a_sale_still_refuses(self):
         from apps.tenant.accounting.models import Treasury
         from apps.tenant.invoicing.rep_shortage import create_shortage_invoice
-        from apps.tenant.services.invoice_service import cancel_invoice
+        from apps.tenant.core.tests.factories import cancel_invoice
         self.load(30, cost=10)
         inv = create_shortage_invoice(self.rep, 'VAN', [{'product_id': self.w.product.id, 'qty': 5, 'price': 15}],
                                       self.w.admin)                                        # 75
@@ -257,9 +257,9 @@ class CancelAfterHandOverTests(VanBase):
         van.post_handover(self.rep, 10, self.w.admin, treasury=main)
         van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 20}])   # refills the box
         with self.assertRaisesMessage(ValidationError, 'ورّدت فلوس بعدها'):
-            van.rep_cancel(self.rep, self.rep_user, first, 'غلط')
+            van.rep_cancel(self.rep, self.rep_user, first, test_reason('CANCEL'), 'غلط')
         later = van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 1}])
-        van.rep_cancel(self.rep, self.rep_user, later, 'غلط')                              # no hand-over since
+        van.rep_cancel(self.rep, self.rep_user, later, test_reason('CANCEL'), 'غلط')                              # no hand-over since
         later.refresh_from_db()
         self.assertEqual(later.status, 'CANCELLED')
         assertInventoryMatchesLedger(self)

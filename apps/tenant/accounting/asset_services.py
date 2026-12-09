@@ -183,7 +183,7 @@ def revert_last_depreciation(asset, reason, user):
                                    credit=ZERO, description=f'إلغاء إهلاك {asset.name}')
         JournalItem.objects.create(entry=entry, account=asset.depreciation_expense_account, debit=ZERO,
                                    credit=log.amount, description=f'إلغاء إهلاك {asset.name}')
-        entry.post(user=user)
+        entry.post(user=user, document=asset)
         label = f'{log.month:02d}/{log.year} ({log.amount})'
         log.delete()
         if asset.status == FixedAsset.AssetStatus.FULLY_DEPRECIATED:
@@ -282,7 +282,7 @@ def book_asset_acquisition(asset, source, treasury=None, bank_account=None, supp
                                    description=f'تكلفة شراء أصل {asset.name}')
         JournalItem.objects.create(entry=entry, account=credit_acc, debit=ZERO, credit=asset.purchase_cost,
                                    description=f'سداد تكلفة أصل {asset.name}')
-        entry.post()
+        entry.post(document=asset)
         type(asset).objects.filter(pk=asset.pk).update(purchase_entry=entry)
         asset.purchase_entry = entry
         return entry

@@ -101,7 +101,7 @@ def close_year(year, user=None, accept_inventory_gap=False):
                                        description=f'صافي {"ربح" if profit > 0 else "خسارة"} {year}')
         if not entry.items.exists():
             raise ValidationError(f'مفيش إيرادات أو مصروفات في سنة {year}.')
-        entry.post()
+        entry.post(user, kind="CLOSING")
         close = FiscalYearClose.objects.create(year=year, revenue=summary['revenue'], expenses=summary['expenses'],
                                                net_profit=profit, closing_entry=entry, previous_lock_date=lock,
                                                closed_by=user)

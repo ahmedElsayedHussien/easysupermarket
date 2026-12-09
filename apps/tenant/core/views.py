@@ -926,3 +926,53 @@ def audit_log(request):
         'query': params.urlencode(),
     }
     return render(request, 'core/audit_log.html', context)
+
+
+# --- أسباب الحركات ------------------------------------------------------------------------------------------------
+@login_required
+@custom_permission_required('core.view_reasoncode', redirect_url='core:main_screen')
+def reason_list(request):
+    """The reasons a return / cancellation / stock adjustment / large discount is given (core.reasons): add one,
+    rename one, stop / restart one. Never deleted (documents point at them) — a stopped one leaves the lists."""
+    from django.db import IntegrityError
+    from .models import ReasonCode
+    from . import reasons
+    reasons.ensure_defaults()
+    if request.method == 'POST':
+        action = request.POST.get('action')
+        name = ' '.join((request.POST.get('name') or '').split())[:100]
+        try:
+            if action == 'add':
+                if not request.user.has_perm('core.add_reasoncode'):
+                    raise PermissionError
+                kind = request.POST.get('kind')
+                if kind not in dict(ReasonCode.KINDS) or not name:
+                    messages.error(request, 'اختار النوع واكتب السبب.')
+                else:
+                    ReasonCode.objects.create(kind=kind, name=name)
+                    messages.success(request, f'اتضاف السبب «{name}».')
+            elif action in ('rename', 'toggle'):
+                if not request.user.has_perm('core.change_reasoncode'):
+                    raise PermissionError
+                reason = get_object_or_404(ReasonCode, pk=request.POST.get('pk'))
+                if action == 'rename' and name:
+                    reason.name = name
+                    reason.save(update_fields=['name'])
+                    messages.success(request, f'اتغيّر الاسم لـ «{name}».')
+                elif action == 'toggle':
+                    reason.is_active = not reason.is_active
+                    reason.save(update_fields=['is_active'])
+                    messages.success(request, f'«{reason.name}» ' + ('اتفعّل.' if reason.is_active else 'اتوقف.'))
+        except PermissionError:
+            messages.error(request, 'مالكش صلاحية على التعديل ده.')
+        except IntegrityError:
+            messages.error(request, 'السبب ده موجود بالفعل في نفس النوع.')
+        return redirect('core:reason_list')
+    groups = [(kind, label, ReasonCode.objects.filter(kind=kind, is_system=False).order_by('-is_active', 'sort', 'name'))
+              for kind, label in ReasonCode.KINDS]
+    return render(request, 'core/reason_list.html', {
+        'title': 'أسباب الحركات', 'groups': groups, 'kinds': ReasonCode.KINDS,
+        'can_add': request.user.has_perm('core.add_reasoncode'),
+        'can_change': request.user.has_perm('core.change_reasoncode'),
+        'threshold': reasons.discount_threshold(),
+    })

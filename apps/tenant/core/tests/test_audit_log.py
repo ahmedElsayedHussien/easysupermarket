@@ -44,7 +44,7 @@ class AuditLogTests(TestCase):
         stock_in(self.w.product, self.w.warehouse, 10, D('5'))
         inv = make_invoice(self.w, lines=[(self.w.product, 1, D('10'))])
         self.assertFalse(self._logs(object_id=str(inv.pk), content_type__model='invoice').exists())
-        from apps.tenant.services.invoice_service import cancel_invoice
+        from apps.tenant.core.tests.factories import cancel_invoice
         cancel_invoice(inv.id, user=self.w.admin)
         log = self._logs(content_type__model='invoice', object_id=str(inv.pk)).get()
         self.assertIn('الحالة', ''.join(log.changes))

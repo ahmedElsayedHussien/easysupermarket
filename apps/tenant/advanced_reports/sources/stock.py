@@ -47,6 +47,7 @@ def _stock_dimensions():
         'product': dims.product(),
         'category': dims.category(),
         'parent_category': dims.parent_category(),
+        'brand': dims.brand(),
         'warehouse': dims.warehouse('warehouse'),
         'branch': dims.branch('warehouse__branch'),
         'warehouse_kind': dims.warehouse_kind('warehouse'),
@@ -75,6 +76,7 @@ class StockMovements(Dataset):
             'movement_type': Dimension('نوع الحركة', 'movement_type', drill_filter='movement_type', kind='text',
                                        choices=MOVEMENT_TYPES),
             'user': dims.user('created_by', 'المستخدم'),
+            'reason': dims.reason('reason__code', 'reason__name', ('STOCK_ADJ', 'RETURN')),
         }
 
     measures = {

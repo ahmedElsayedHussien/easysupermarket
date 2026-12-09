@@ -720,7 +720,8 @@
     <script src="{% static 'js/pos.js' %}?v={% now 'U' %}"></script>
     <script src="{% static 'js/pos_customer_picker.js' %}?v={% now 'U' %}"></script>
     <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
-    <script>
+    {{ discount_reasons|json_script:"pos-disc-reasons" }}
+<script>
         POS.currentUserId = {{ request.user.id|default:'null' }};
         POS.currentWarehouseId = {{ current_warehouse.id|default:'null' }};
         POS.currentBranchId = {{ current_branch.id|default:'null' }};
@@ -737,6 +738,9 @@
         POS.receiptPaperWidth = "{{ settings.receipt_paper_width|default:'80' }}mm";
         // Discount cap for non-admins (admins are exempt); enforced again server-side.
         POS.maxDiscountPercent = {% if is_admin or not settings %}100{% else %}{% localize off %}{{ settings.max_pos_discount_percentage }}{% endlocalize %}{% endif %};
+        // a line discount above this % needs a reason (أسباب الحركات); checked again on the server
+        POS.discountReasonAbove = {% localize off %}{{ discount_reason_above|default:10 }}{% endlocalize %};
+        POS.discountReasons = JSON.parse(document.getElementById('pos-disc-reasons').textContent || '[]');
         {% if last_sale_info %}
         POS.lastSaleCustomerId = "{{ last_sale_info.customer_id }}";
         POS.lastSaleCustomerName = "{{ last_sale_info.customer_name|escapejs }}";

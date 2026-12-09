@@ -98,6 +98,15 @@
                 <div class="form-text text-muted">المستودع الذي ستدخل إليه الأصناف المرتجعة فعلياً.</div>
             </div>
 
+            <!-- Return reason -->
+            <div class="col-md-6">
+                <label class="form-label text-white fw-bold">سبب المرتجع <span class="text-danger">*</span></label>
+                <select name="reason_id" class="form-select" required style="background: rgba(15, 23, 42, 0.8); color: #fff; border: 1px solid var(--border-bright);">
+                    <option value="">-- اختار السبب --</option>
+                    {% for r in return_reasons %}<option value="{{ r.pk }}">{{ r.name }}</option>{% endfor %}
+                </select>
+            </div>
+
             <!-- Payment Type -->
             <div class="col-md-4">
                 <label class="form-label text-white fw-bold">طريقة تسوية المرتجع <span class="text-danger">*</span></label>

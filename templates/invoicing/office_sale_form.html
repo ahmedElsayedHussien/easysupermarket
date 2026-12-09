@@ -117,9 +117,17 @@
 </div>
 
 {{ state|json_script:"os-state" }}
+{{ discount_reasons|json_script:"os-disc-reasons" }}
 <script>
 (function () {
     var CAN_PRICE = {{ can_price|yesno:"true,false" }};
+    // a line's discount above REASON_ABOVE % (its own with the invoice's share) says why (أسباب الحركات)
+    var REASON_ABOVE = parseFloat("{{ discount_reason_above }}") || 0;
+    var DISC_REASONS = JSON.parse(document.getElementById('os-disc-reasons').textContent) || [];
+    function lineDiscount(l) {
+        var own = parseFloat(l.discount_pct || 0) || 0, head = parseFloat(document.getElementById('discount').value || 0) || 0;
+        return 100 - (100 - own) * (100 - head) / 100;
+    }
     var URLS = {customers: "{% url 'invoicing:office_sale_customers' %}", customer: "{% url 'invoicing:office_sale_customer' %}",
                 products: "{% url 'invoicing:office_sale_products' %}", serials: "{% url 'invoicing:office_sale_serials' %}",
                 quote: "{% url 'invoicing:office_sale_quote' %}"};
@@ -171,6 +179,7 @@
     document.querySelectorAll('[name=pay]').forEach(function (r) { r.addEventListener('change', function () { showPayment(); requote(); }); });
     $('paidCash').addEventListener('input', updateCredit);
     ['warehouse', 'discount', 'rep'].forEach(function (id) { $(id).addEventListener('change', requote); });
+    $('discount').addEventListener('change', function () { render(); });      // the reason boxes follow the invoice's discount
     $('discount').addEventListener('input', requote);
 
     // --- customer -----------------------------------------------------------------------------------------
@@ -296,8 +305,15 @@
             tr.appendChild(el('td')).appendChild(price);
             var disc = el('input', {type: 'number', min: '0', max: '100', step: '0.01'});
             disc.value = l.discount_pct || '0';
-            disc.addEventListener('input', function () { l.discount_pct = disc.value || '0'; requote(); });
-            tr.appendChild(el('td')).appendChild(disc);
+            var why = el('select', {class: 'os-disc-reason', title: 'سبب الخصم'});
+            why.appendChild(el('option', {value: ''}, '— سبب الخصم —'));
+            DISC_REASONS.forEach(function (r) { var o = el('option', {value: r.id}, r.name); if (String(r.id) === String(l.discount_reason_id)) o.selected = true; why.appendChild(o); });
+            why.hidden = lineDiscount(l) <= REASON_ABOVE + 0.005;
+            why.addEventListener('change', function () { l.discount_reason_id = why.value || null; });
+            disc.addEventListener('input', function () { l.discount_pct = disc.value || '0'; why.hidden = lineDiscount(l) <= REASON_ABOVE + 0.005; requote(); });
+            var discCell = el('td');
+            discCell.appendChild(disc); discCell.appendChild(why);
+            tr.appendChild(discCell);
             ['sub', 'tax', 'total', 'stock'].forEach(function (k) { tr.appendChild(el('td', {class: 'num', 'data-cell': k + '-' + i}, '—')); });
             var del = el('button', {type: 'button', class: 'vn-btn danger'}, '🗑️');
             del.addEventListener('click', function () { S.lines.splice(i, 1); render(); requote(); });
@@ -322,7 +338,8 @@
                 lines: S.lines.map(function (l) {
                     return {product_id: l.product_id, name: l.name, product_type: l.product_type, uoms: l.uoms,
                             uom_id: l.uom_id, qty: l.qty, price: (CAN_PRICE || l.from_quote) ? l.price : null,
-                            from_quote: !!l.from_quote, discount_pct: l.discount_pct, serial_ids: l.serial_ids};
+                            from_quote: !!l.from_quote, discount_pct: l.discount_pct, serial_ids: l.serial_ids,
+                            discount_reason_id: l.discount_reason_id || null};
                 })};
     }
     var requote = debounce(function () {

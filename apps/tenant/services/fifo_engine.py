@@ -115,7 +115,7 @@ def _offset_deficits(product, warehouse, batch, user=None):
         post_entry(date=current_document_date(),            # the document's date, like its movements
                    reference=reference,
                    description=f'تسوية فروق تكلفة عجز المخزون (سالب) لصنف {product.name} مع دفعة #{batch.id}',
-                   lines=lines, user=user, source=product)
+                   lines=lines, user=user, source=product, kind='STOCK_COST', branch=warehouse.branch_id)
         # the same difference on the stock's own ledger: a cost adjustment of this product in this warehouse
         StockMovement.objects.create(
             product=product, warehouse=warehouse, batch=batch, quantity=Decimal('0'), unit_cost=Decimal('0'),

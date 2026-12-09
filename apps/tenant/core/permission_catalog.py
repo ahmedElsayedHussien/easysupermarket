@@ -240,6 +240,9 @@ SECTIONS = [
     ]),
     ('⚙️', 'الإعدادات والفروع', [
         ('core.view_systemsetting', 'فتح لوحة الإعدادات'),
+        ('core.view_reasoncode', 'عرض أسباب الحركات (المرتجع والإلغاء والتسوية والخصم)'),
+        ('core.add_reasoncode', 'إضافة سبب حركة'),
+        ('core.change_reasoncode', 'تعديل / إيقاف سبب حركة'),
         ('core.view_auditlog', 'سجل التعديلات (مين عدّل إيه وإمتى)'),
         ('core.view_branch', 'عرض الفروع'),
         ('core.add_branch', 'إضافة فرع'),

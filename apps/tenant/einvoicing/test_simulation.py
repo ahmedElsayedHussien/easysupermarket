@@ -104,7 +104,7 @@ class SimulationTests(ETATestBase):
         self.assertEqual(self.step(log, simulator.NATIONAL_ID)['status'], 'Invalid')
 
     def test_cancel_requested_then_cancelled_then_the_invoice_may_be_cancelled(self):
-        from apps.tenant.services.invoice_service import cancel_invoice
+        from apps.tenant.core.tests.factories import cancel_invoice
         inv = make_invoice(self.w, lines=[(self.w.product, 1, 10, 14)])
         log = self.send(inv)
         with self.assertRaisesMessage(ValueError, EInvoiceLog.HELD_MESSAGE):

@@ -6,9 +6,11 @@ from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 from django.contrib import messages
+from django.core.exceptions import ValidationError
 from django.db import models
 from .models import Invoice, InvoiceLine, POSSession
 from apps.tenant.inventory.models import Product, Warehouse, InventoryBatch
+from apps.tenant.core import reasons
 from apps.tenant.core.models import Branch, SystemSetting
 from apps.tenant.partners.models import Partner
 import json
@@ -203,6 +205,8 @@ def pos_view(request):
         'shift_stats': get_shift_stats_data(open_session),
         'settings': SystemSetting.get_settings(),
         'last_sale_info': last_sale_info,
+        'discount_reason_above': reasons.discount_threshold(),
+        'discount_reasons': [{'id': r.pk, 'name': r.name} for r in reasons.choices(reasons.DISCOUNT)],
         **_pos_default_ids(current_branch, open_session),
     }
     return render(request, 'pos/index.html', context)
@@ -392,7 +396,7 @@ def pos_close_shift(request):
                 if drafts and request.POST.get('cancel_drafts') == '1':
                     from apps.tenant.services.invoice_service import cancel_invoice
                     for pk, _num in drafts:
-                        cancel_invoice(pk, user=request.user)
+                        cancel_invoice(pk, user=request.user, reason=reasons.system('SYS_CANCEL'))
                 elif drafts:
                     raise _VE('على الوردية فواتير مسودة: ' + '، '.join(n for _pk, n in drafts)
                               + ' — رحّلها أو الغيها قبل الإقفال، أو اضغط «الغي المسودات وأقفل».')
@@ -980,7 +984,7 @@ def invoice_detail(request, invoice_id):
     from apps.tenant.partners.models import Partner
 
     invoice = get_object_or_404(_scope_by_allowed_branches(Invoice.objects.all(), request), id=invoice_id)
-    lines = invoice.lines.select_related('product', 'serial_item', 'uom__uom').all()
+    lines = invoice.lines.select_related('product', 'serial_item', 'uom__uom', 'discount_reason', 'promotion').all()
     
     is_fully_returned = False
     has_returns = False
@@ -1024,6 +1028,8 @@ def invoice_detail(request, invoice_id):
         'partners': partners,
         'title': f'تفاصيل فاتورة رقم {invoice.invoice_number}',
         'credit_status': _invoice_credit_status(invoice),
+        'return_reasons': reasons.choices(reasons.RETURN),
+        'cancel_reasons': reasons.choices(reasons.CANCEL),
     }
     return render(request, 'invoicing/invoice_detail.html', context)
 
@@ -1129,7 +1135,16 @@ def cancel_invoice_view(request, invoice_id):
 
     from apps.tenant.services.invoice_service import cancel_invoice
     try:
-        invoice = cancel_invoice(invoice_id, user=request.user)
+        body = json.loads(request.body or b'{}')
+    except (ValueError, TypeError):
+        body = {}
+    try:
+        reason = reasons.required(reasons.CANCEL, (body if isinstance(body, dict) else {}).get('reason_id')
+                                  or request.POST.get('reason_id'))
+    except ValidationError as e:
+        return JsonResponse({'success': False, 'error': e.messages[0]})
+    try:
+        invoice = cancel_invoice(invoice_id, user=request.user, reason=reason)
         return JsonResponse({
             'success': True,
             'message': f'تم إلغاء الفاتورة رقم {invoice.invoice_number} وعكس كافة الآثار المخزنية والمحاسبية بنجاح.'
@@ -1587,6 +1602,7 @@ def complete_sale(request):
                 notes = str(data.get('notes', '') or '')
 
                 discount_percentage = _to_decimal(data.get('discount_percentage', 0), 'نسبة الخصم')
+                reason_above = reasons.discount_threshold()
                 if discount_percentage < 0 or discount_percentage > 100:
                     raise _SaleAbort('نسبة الخصم يجب أن تكون بين 0 و 100.')
                 if max_discount_pct is not None and discount_percentage > max_discount_pct + discount_tolerance:
@@ -1696,6 +1712,14 @@ def complete_sale(request):
                             f'الخصم على الصنف "{product.name}" ({discount_pct:.2f}%) يتجاوز الحد الأقصى المسموح ({max_discount_pct:.2f}%). '
                             'يتطلب ذلك صلاحية مدير.', status=403
                         )
+                    discount_reason = None
+                    if reasons.discount_needs_reason(discount_pct, reason_above):    # أسباب الحركات
+                        try:
+                            discount_reason = reasons.required(
+                                reasons.DISCOUNT, item.get('discount_reason_id'),
+                                f'سبب خصم "{product.name}" ({discount_pct:.2f}%)')
+                        except ValidationError as e:
+                            raise _SaleAbort(e.messages[0])
                     if discount_pct > 0 and not can_override_discount and min_price > 0 and not below_min_ok:
                         net_unit = unit_price * (Decimal('1') - discount_pct / Decimal('100'))
                         if net_unit < min_price:
@@ -1734,7 +1758,9 @@ def complete_sale(request):
                         serial_item=serial_item,
                         quantity=quantity,
                         unit_price=unit_price,
+                        list_price=server_price,
                         discount_pct=discount_pct,
+                        discount_reason=discount_reason,
                         uom=puom,
                     )
                     vat_switch[created.pk] = vat_on
@@ -2023,6 +2049,13 @@ def process_invoice_return(request, invoice_id):
             return JsonResponse({'status': 'error', 'message': other_branch}, status=403)
             
         return_type = Invoice.RETURN_SALE if original_invoice.invoice_type == Invoice.SALE else Invoice.RETURN_PURCHASE
+        return_reason = None
+        if return_type == Invoice.RETURN_SALE:                       # a sale return says why (core.reasons)
+            from django.core.exceptions import ValidationError as _NoReason   # a local import below shadows the name
+            try:
+                return_reason = reasons.required(reasons.RETURN, data.get('reason_id'))
+            except _NoReason as e:
+                return JsonResponse({'status': 'error', 'message': ' '.join(e.messages)})
         
         from django.db import transaction
         import datetime
@@ -2124,6 +2157,7 @@ def process_invoice_return(request, invoice_id):
                 sales_rep=original_invoice.sales_rep,
                 discount_percentage=original_invoice.discount_percentage,
                 pos_session=session_to_use,
+                return_reason=return_reason,
             )
             
             for item in items:
@@ -2277,6 +2311,10 @@ def sales_return_no_invoice(request):
                 raise ValueError('يرجى تحديد العميل.')
             if warehouse is None:
                 raise ValueError('يرجى تحديد المستودع المستلم (من مخازن فرعك).')
+            try:
+                return_reason = reasons.required(reasons.RETURN, request.POST.get('reason_id'))
+            except ValidationError as e:
+                raise ValueError(e.messages[0])
             branch = warehouse.branch or get_working_branch(request)
             payment_type = request.POST.get('payment_type') or Invoice.CREDIT
             if payment_type not in (Invoice.CASH, Invoice.CREDIT, Invoice.CARD, Invoice.EWALLET, Invoice.BANK_TRANSFER):
@@ -2337,6 +2375,7 @@ def sales_return_no_invoice(request):
                     pos_session=session_for_return,
                     status=Invoice.DRAFT, cashier=request.user, date=timezone.localdate(),
                     notes=(request.POST.get('notes', '') + ' — مرتجع بدون فاتورة (رصيد أول المدة)').strip(' —'),
+                    return_reason=return_reason,
                 )
                 lines = 0
                 for idx, (pid, qty_str, price_str) in enumerate(zip(product_ids, quantities, prices)):
@@ -2432,6 +2471,7 @@ def sales_return_no_invoice(request):
         'ewallets': EWallet.objects.all(),
         'products': products,
         'settings': SystemSetting.get_settings(),
+        'return_reasons': reasons.choices(reasons.RETURN),
     }
     return render(request, 'invoicing/sales_return_no_invoice.html', context)
 
@@ -2767,7 +2807,10 @@ def quotation_convert(request, quotation_id):
         from django.core.exceptions import ValidationError as _VE
         from .office_sale import convert_quotation
         try:
-            invoice = convert_quotation(quotation, request.user)
+            discount_reason = None
+            if _quotation_lines_above(quotation):
+                discount_reason = reasons.required(reasons.DISCOUNT, request.POST.get('discount_reason_id'))
+            invoice = convert_quotation(quotation, request.user, discount_reason=discount_reason)
             messages.success(
                 request,
                 f'تم تسليم البضاعة وعمل فاتورة بيع مؤكدة رقم ({invoice.invoice_number}) وخصم المخزون بنجاح.'
@@ -2775,9 +2818,25 @@ def quotation_convert(request, quotation_id):
             return redirect('invoicing:invoice_detail', invoice_id=invoice.id)
         except _VE as e:
             messages.error(request, 'تعذر التحويل: ' + ' '.join(e.messages))
-            return redirect('invoicing:quotation_detail', quotation_id=quotation.id)
+            return redirect('invoicing:quotation_convert', quotation_id=quotation.id)
 
-    return redirect('invoicing:quotation_detail', quotation_id=quotation.id)
+    return render(request, 'invoicing/quotation_convert.html', {
+        'title': f'تحويل عرض السعر {quotation.quotation_number}', 'quotation': quotation,
+        'above': _quotation_lines_above(quotation), 'threshold': reasons.discount_threshold(),
+        'discount_reasons': reasons.choices(reasons.DISCOUNT)})
+
+
+def _quotation_lines_above(quotation):
+    """(line, its whole discount %) of the quotation's lines discounted above the setting — they need a reason."""
+    head = Decimal(str(quotation.discount_percentage or 0))
+    above = reasons.discount_threshold()
+    out = []
+    for line in quotation.lines.select_related('product').order_by('id'):
+        own = Decimal(str(line.discount_pct or 0))
+        whole = Decimal('100') - (Decimal('100') - own) * (Decimal('100') - head) / Decimal('100')
+        if reasons.discount_needs_reason(whole, above):
+            out.append((line, money(whole)))
+    return out
 
 
 @login_required

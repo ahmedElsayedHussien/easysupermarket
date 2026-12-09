@@ -178,7 +178,8 @@ def correct_payment(invoice, method, user, reason, bank_account=None, ewallet=No
         label = (f'تصحيح طريقة سداد الفاتورة {inv.invoice_number} (وردية مقفولة #{session.pk}): '
                  f'{names[method]} بدل {names[recorded]} — {reason}')
         entry = post_entry(reference=f'CSP-{inv.invoice_number}', description=label[:500],
-                           lines=[(acc, d, c, label) for acc, d, c in lines], user=user, source=inv)
+                           lines=[(acc, d, c, label) for acc, d, c in lines], user=user, source=inv,
+                           kind='SHIFT', branch=session.branch_id)
         try:
             with transaction.atomic():
                 correction = C.objects.create(

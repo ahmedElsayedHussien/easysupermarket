@@ -95,7 +95,7 @@ class LedgerSourcesTests(TestCase):
         e = JournalEntry.objects.create(date=TODAY, reference='CLOSE-TEST', description='إقفال')
         JournalItem.objects.create(entry=e, account=account('4100'), debit=D('99'), credit=0)
         JournalItem.objects.create(entry=e, account=account('3200'), debit=0, credit=D('99'))
-        e.post(self.w.admin)
+        e.post(self.w.admin, kind='CLOSING')
         FiscalYearClose.objects.create(year=1999, closing_entry=e)
         plain = self.engine('journal_lines', 'document_type', ['debit', 'entries'], **EVER)
         self.assertNotIn('CLOSING', [r['keys'][0][1] for r in plain.rows])

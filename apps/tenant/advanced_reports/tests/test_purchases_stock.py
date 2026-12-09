@@ -13,7 +13,7 @@ from apps.tenant.advanced_reports.engine.definition import Selection
 from apps.tenant.advanced_reports.engine.query import run
 from apps.tenant.advanced_reports.engine.registry import PRESETS
 from apps.tenant.advanced_reports.views import screen_url
-from apps.tenant.core.tests.factories import (assertInventoryMatchesLedger, build_world, login, make_branch,
+from apps.tenant.core.tests.factories import (test_reason, assertInventoryMatchesLedger, build_world, login, make_branch,
                                               make_invoice, make_product, make_user, make_warehouse)
 
 TODAY = timezone.localdate()
@@ -283,7 +283,7 @@ class StockTests(Base):
         for kind, qty in (('IN', D('5')), ('OUT', D('2'))):
             adj = StockAdjustment.objects.create(adjustment_type=kind, warehouse=self.w.warehouse, reason='جرد',
                                                  created_by=self.w.admin)
-            StockAdjustmentLine.objects.create(adjustment=adj, product=self.w.product, quantity=qty, unit_cost=D('4'))
+            StockAdjustmentLine.objects.create(reason_code=test_reason('STOCK_ADJ'), adjustment=adj, product=self.w.product, quantity=qty, unit_cost=D('4'))
             self.client.post(reverse('inventory:adjustment_confirm', args=[adj.pk]))
             adj.refresh_from_db()
             self.assertEqual(adj.status, 'POSTED')

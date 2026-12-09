@@ -90,6 +90,7 @@ class SystemSettingForm(forms.ModelForm):
         'rep_work_start_hour': (0, 23),
         'rep_work_end_hour': (1, 24),
         'max_pos_discount_percentage': (0, 100),
+        'discount_reason_above_pct': (0, 100),
         'large_amount_requires_customer': (0, None),
     }
 
@@ -135,6 +136,7 @@ class SystemSettingForm(forms.ModelForm):
             'rep_work_start_hour': _num(),
             'rep_work_end_hour': _num(),
             'max_pos_discount_percentage': _num(step='0.01'),
+            'discount_reason_above_pct': _num(step='0.01'),
             'pos_cash_rounding': forms.Select(attrs=_SELECT),
             'default_pos_treasury': forms.Select(attrs=_SELECT),
             'default_pos_bank_account': forms.Select(attrs=_SELECT),

@@ -60,7 +60,7 @@ class PosDamagedReturnTests(_ReturnBase):
         assertInventoryMatchesLedger(self)
 
     def test_cancel_takes_it_out_of_the_damaged_warehouse(self):
-        from apps.tenant.services.invoice_service import cancel_invoice
+        from apps.tenant.core.tests.factories import cancel_invoice
         dmg = make_warehouse(self.w.branch, 'توالف الفرع', is_damaged=True)
         self.give_back([{'line_id': self.lines[self.w.product2.id].id, 'quantity': 2, 'condition': 'DAMAGED'}])
         ret = Invoice.objects.get(invoice_type=Invoice.RETURN_SALE)
@@ -159,7 +159,7 @@ class SerialDamagedReturnTests(TestCase):
 
     def test_cancelling_the_damaged_return_takes_it_out_of_the_damaged_warehouse(self):
         from apps.tenant.inventory.models import StockMovement
-        from apps.tenant.services.invoice_service import cancel_invoice
+        from apps.tenant.core.tests.factories import cancel_invoice
         dmg = make_warehouse(self.w.branch, 'توالف الفرع', is_damaged=True)
         self.give_back('DAMAGED')
         cancel_invoice(Invoice.objects.get(invoice_type=Invoice.RETURN_SALE).id, user=self.w.admin)
@@ -219,7 +219,7 @@ class SerialDamagedReturnTests(TestCase):
 
     def test_cancel_reads_the_line_and_an_old_line_falls_back_to_the_movement(self):
         from apps.tenant.invoicing.models import InvoiceLine
-        from apps.tenant.services.invoice_service import cancel_invoice
+        from apps.tenant.core.tests.factories import cancel_invoice
         dmg = make_warehouse(self.w.branch, 'توالف الفرع', is_damaged=True)
         self.give_back('DAMAGED')
         ret = Invoice.objects.get(invoice_type=Invoice.RETURN_SALE)

@@ -8,7 +8,7 @@ from django.test import TestCase
 from apps.tenant.core.tests.factories import build_world, make_invoice, stock_in
 from apps.tenant.inventory.models import ProductUoM, UnitOfMeasure
 from apps.tenant.invoicing.models import Invoice, InvoiceLine
-from apps.tenant.services.invoice_service import cancel_invoice
+from apps.tenant.core.tests.factories import cancel_invoice
 
 
 class InvoiceIntegrityTests(TestCase):

@@ -8,7 +8,7 @@ from apps.tenant.accounting.models import Cheque, JournalEntry, JournalItem, Vou
 from apps.tenant.core.tests.factories import build_world, make_invoice, make_partner, stock_in
 from apps.tenant.partners.models import Partner
 from apps.tenant.partners.services import batch_get_partners_balances, get_partner_full_statement
-from apps.tenant.services.invoice_service import cancel_invoice
+from apps.tenant.core.tests.factories import cancel_invoice
 
 
 class LedgerBalanceTests(TestCase):

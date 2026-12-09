@@ -191,7 +191,8 @@ def _product_rows(rows, allow_service=False):
                         'condition': condition,
                         'disc': _dec(r.get('disc'), product.name),
                         'disc_type': 'amt' if r.get('disc_type') == 'amt' else 'pct',
-                        'asked_price': _dec(r.get('price'), product.name) if r.get('price') not in (None, '') else None}
+                        'asked_price': _dec(r.get('price'), product.name) if r.get('price') not in (None, '') else None,
+                        'reason_id': r.get('reason_id') or None}
     if not out:
         raise ValidationError('ضيف صنف واحد على الأقل بكمية.')
     return out
@@ -751,8 +752,16 @@ def _new_invoice(rep, user, kind, partner, cart, notes, **extra):
         date=timezone.localdate(), status=Invoice.DRAFT, cashier=user, sales_rep=rep,
         discount_percentage=cart['invoice_disc'], notes=(notes or '').strip()[:500] or
         f'{"بيع" if kind == Invoice.SALE else "مرتجع"} مندوب — {rep_name(rep)}', **extra)
+    from apps.tenant.core import reasons
+    reason_above = reasons.discount_threshold()
     for l in cart['lines']:
+        discount_reason = None
+        if kind == Invoice.SALE and reasons.discount_needs_reason(l['disc_pct'], reason_above):   # أسباب الحركات
+            discount_reason = reasons.required(reasons.DISCOUNT, l.get('reason_id'),
+                                               f'سبب خصم "{l["product"].name}" ({l["disc_pct"]:.2f}%)')
         InvoiceLine.objects.create(invoice=invoice, product=l['product'], quantity=l['qty'], unit_price=l['price'],
+                                   discount_reason=discount_reason,
+                                   list_price=l.get('list_price') if kind == Invoice.SALE else None,
                                    discount_fixed=l['disc_amount'], discount_pct=money(min(l['disc_pct'], Decimal('100'))),
                                    uom=l['uom'],
                                    return_condition=(l.get('condition') or InvoiceLine.SOUND)
@@ -877,7 +886,7 @@ def rep_sale(rep, user, rows, partner=None, payment='CASH', paid_amount=None, di
 
 
 def rep_return(rep, user, rows, partner, refund='CREDIT', discount_pct=ZERO, notes='', discount_type='pct',
-               without_invoice=False, idempotency_key=None, customer_has_bonus=True):
+               without_invoice=False, idempotency_key=None, customer_has_bonus=True, reason=None):
     """A customer gives goods back to the rep: they go back into the van. Only a registered customer,
     never more than he bought (net of earlier returns), at today's server price; refund in cash from the
     rep's cash box (if it holds enough) or off the customer's balance."""
@@ -932,7 +941,7 @@ def rep_return(rep, user, rows, partner, refund='CREDIT', discount_pct=ZERO, not
                                        lines__product__in=list(need)).order_by('-date', '-id').first())
             invoice, confirm = _new_invoice(rep, user, Invoice.RETURN_SALE, partner, cart, notes, payment_type=refund,
                                             treasury=rep.treasury if refund == 'CASH' else None, parent_invoice=parent,
-                                            idempotency_key=idem_key)
+                                            idempotency_key=idem_key, return_reason=reason)
             from .bonus import add_required_bonus_returns       # the bonus that must come back with it
             add_required_bonus_returns(invoice, customer_has_bonus=customer_has_bonus)
             from .line_taxes import apply_invoice_taxes
@@ -1090,13 +1099,15 @@ def cancel_block_reason(rep, invoice):
     return None
 
 
-def rep_cancel(rep, user, invoice, reason):
+def rep_cancel(rep, user, invoice, reason_code, note=''):
     """Cancel the rep's own invoice completely: stock back into the very batches (a return's goods out of its
-    return batch), the entries reversed (cash box / customer balance), and the reason kept on the invoice."""
+    return batch), the entries reversed (cash box / customer balance), and the reason kept on the invoice
+    (``reason_code``: core.ReasonCode of kind CANCEL, or its id; ``note``: his words, optional)."""
+    from apps.tenant.core import reasons
     from apps.tenant.services.invoice_service import cancel_invoice
-    reason = (reason or '').strip()
-    if len(reason) < 3:
-        raise ValidationError('اكتب سبب الإلغاء.')
+    reason_code = reason_code if hasattr(reason_code, 'pk') else reasons.required(reasons.CANCEL, reason_code)
+    note = (note or '').strip()[:200]
+    reason = f'{reason_code.name}: {note}' if note else reason_code.name
     with transaction.atomic():
         invoice = Invoice.objects.select_for_update(of=('self',)).get(pk=invoice.pk)
         why = cancel_block_reason(rep, invoice)
@@ -1120,7 +1131,7 @@ def rep_cancel(rep, user, invoice, reason):
         else:
             _check_stock(invoice.warehouse, goods, 'البضاعة المرتجعة مش في عربيتك دلوقتي')
         try:
-            cancel_invoice(invoice.id, user=user)
+            cancel_invoice(invoice.id, user=user, reason=reason_code)
         except ValueError as e:
             raise ValidationError(str(e))
         invoice.refresh_from_db()

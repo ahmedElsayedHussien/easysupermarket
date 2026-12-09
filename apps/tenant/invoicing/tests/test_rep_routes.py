@@ -7,7 +7,7 @@ from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.urls import reverse
 
-from apps.tenant.core.tests.factories import (assertInventoryMatchesLedger, build_world, login, make_invoice,
+from apps.tenant.core.tests.factories import (test_reason, assertInventoryMatchesLedger, build_world, login, make_invoice,
                                               make_partner, make_user)
 from apps.tenant.invoicing import route_services as svc
 from apps.tenant.invoicing.models import RouteStop, SalesRep
@@ -234,7 +234,7 @@ class TodaysVisitsTests(_VisitsBase):
         assertInventoryMatchesLedger(self)
 
     def test_cancelling_the_invoice_brings_the_status_back(self):
-        from apps.tenant.services.invoice_service import cancel_invoice
+        from apps.tenant.core.tests.factories import cancel_invoice
         inv = self.sell(self.cs[0])
         self.assertEqual(self.statuses()[self.cs[0].pk]['label'], 'اتباع')
         cancel_invoice(inv.id, user=self.w.admin)
@@ -351,10 +351,10 @@ class AssignedOnlyTests(VanBase):
         self.sell(self.theirs, 'CREDIT')
         set_assigned_only(True)
         rows = [{'product_id': self.w.product.id, 'qty': 1}]
-        ret = van.rep_return(self.rep, self.rep_user, rows, self.theirs)          # his own invoice: allowed
+        ret = van.rep_return(self.rep, self.rep_user, rows, self.theirs, reason=test_reason('RETURN'))          # his own invoice: allowed
         self.assertEqual(ret.invoice_type, 'RETURN_SALE')
         with self.assertRaisesMessage(ValidationError, 'العميل ده تبع المندوب'):
-            van.rep_return(self.rep, self.rep_user, rows, self.theirs, without_invoice=True)
+            van.rep_return(self.rep, self.rep_user, rows, self.theirs, without_invoice=True, reason=test_reason('RETURN'))
         assertInventoryMatchesLedger(self)
 
     def test_a_customer_added_from_the_app_is_his(self):

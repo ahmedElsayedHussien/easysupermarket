@@ -11,7 +11,8 @@ from apps.tenant.core.tests.factories import (
     account_net, build_world, entry_totals, login, make_invoice, stock_in,
 )
 from apps.tenant.invoicing.models import Invoice, InvoiceLine
-from apps.tenant.services.invoice_service import cancel_invoice, confirm_invoice
+from apps.tenant.services.invoice_service import confirm_invoice
+from apps.tenant.core.tests.factories import cancel_invoice
 from apps.tenant.services.journal_service import reverse_journal_entry
 
 

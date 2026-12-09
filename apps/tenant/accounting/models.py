@@ -422,6 +422,11 @@ class JournalEntry(models.Model):
     posted_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
                                   verbose_name='رحّله')
     posted_at = models.DateTimeField(null=True, blank=True, verbose_name='وقت الترحيل')
+    # written once when posted (entry_source.resolve_source): the document type and the branch, so a report never
+    # looks the document up per line
+    source_type = models.CharField(max_length=30, blank=True, default='', verbose_name='نوع المستند')
+    branch = models.ForeignKey('core.Branch', on_delete=models.PROTECT, null=True, blank=True, related_name='+',
+                               verbose_name='الفرع')
 
     objects = JournalEntryQuerySet.as_manager()
 
@@ -429,7 +434,9 @@ class JournalEntry(models.Model):
         verbose_name = 'قيد يومية'
         verbose_name_plural = 'قيود اليومية'
         ordering = ['-date', '-created_at']
-        indexes = [models.Index(fields=['status', 'date'], name='je_status_date_idx')]   # reports / balances
+        indexes = [models.Index(fields=['status', 'date'], name='je_status_date_idx'),   # reports / balances
+                   models.Index(fields=['status', 'date', 'source_type'], name='je_status_date_source_idx'),
+                   models.Index(fields=['status', 'date', 'branch'], name='je_status_date_branch_idx')]
         permissions = [('post_to_controlled_accounts', 'قيد يدوي على حسابات بيتحكم فيها السيستم')]
 
     def _check_period_lock(self, update_fields=None):
@@ -545,10 +552,12 @@ class JournalEntry(models.Model):
                     f' الفرق: {diff:.4f}'
                 )
 
-    def post(self, user=None):
+    def post(self, user=None, document=None, kind=None, branch=None):
         """
         The ONLY way an entry becomes POSTED. Refused when: already posted, empty (total 0), not balanced,
-        a line is on a group (parent) account, or its date is in the closed period. Records who / when.
+        a line is on a group (parent) account, or its date is in the closed period. Records who / when, and where it
+        comes from (entry_source): ``document`` — the entry's document when it is linked only after posting;
+        ``kind`` / ``branch`` — said outright (a manual entry, a closing, a cost difference).
         """
         from django.utils import timezone
         with transaction.atomic():
@@ -578,6 +587,14 @@ class JournalEntry(models.Model):
                 if inactive:
                     raise ValidationError('مينفعش ترحيل على حساب موقوف: '
                                           + '، '.join(f'{c} {n}' for c, n in inactive))
+            from .entry_source import check_resolved, resolve_source
+            if kind:
+                source_type, source_branch = kind, None
+            else:
+                source_type, source_branch = resolve_source(self, document)
+                check_resolved(self, source_type, document)
+            self.source_type = source_type
+            self.branch_id = branch if branch is not None else source_branch
             self.status = self.POSTED
             self.posted_at = timezone.now()
             if user is not None and getattr(user, 'pk', None):
@@ -586,7 +603,7 @@ class JournalEntry(models.Model):
                 self.posted_by_id = self.created_by_id
             self._posting = True
             try:
-                self.save(update_fields=['status', 'posted_at', 'posted_by', 'updated_at'])
+                self.save(update_fields=['status', 'posted_at', 'posted_by', 'source_type', 'branch', 'updated_at'])
             finally:
                 self._posting = False
             # inside a stock operation: its 1140 lines are matched with the operation's stock movements
@@ -1020,7 +1037,7 @@ def book_opening_balance(instance, ref_prefix=None):
                                    description=f"رصيد افتتاحي - {instance.name}")
         JournalItem.objects.create(entry=entry, account=opening_equity_acc, debit=0, credit=amount,
                                    description=f"رصيد افتتاحي - {instance.name}")
-        entry.post()
+        entry.post(document=instance)
         return entry
 
 
@@ -1189,7 +1206,7 @@ class Expense(models.Model):
                 description=f"سداد مصروف {self.expense_account.name}"
             )
             
-            entry.post(self.created_by)
+            entry.post(self.created_by, document=self)
             self.status = self.POSTED
             self.journal_entry = entry
             self.save()
@@ -1515,7 +1532,7 @@ class Voucher(models.Model):
                     if self.paid_bank > 0:
                         JournalItem.objects.create(entry=entry, account=trans_acc.account, debit=0, credit=self.paid_bank, description=f"{self.voucher_number} - إنستاباي / تحويل بنكي")
 
-                entry.post()
+                entry.post(document=self)
                 self.status = self.POSTED
                 self.journal_entry = entry
                 self.save()
@@ -1543,7 +1560,7 @@ class Voucher(models.Model):
                     JournalItem.objects.create(entry=entry, account=self.account, debit=self.amount, credit=0)
                     JournalItem.objects.create(entry=entry, account=self.payment_account, debit=0, credit=self.amount)
                 
-                entry.post()
+                entry.post(document=self)
                 
                 self.status = self.POSTED
                 self.journal_entry = entry
@@ -2078,7 +2095,7 @@ class EServiceTransaction(models.Model):
                     line(treasury_account, 0, principal + fee,
                          'دفع كاش للمندوب' + (f' {self.agent.name}' if self.agent_id else ''))
 
-            entry.post()
+            entry.post(document=self)
 
             self.journal_entry = entry
             self.status = self.POSTED
@@ -2505,7 +2522,7 @@ class InternalTransfer(models.Model):
             # Credit: Source Account
             JournalItem.objects.create(entry=entry, account=src_acc, debit=0, credit=self.amount)
 
-            entry.post()
+            entry.post(document=self)
 
             self.status = self.POSTED
             self.journal_entry = entry
@@ -2897,7 +2914,7 @@ class Cheque(models.Model):
                 entry=entry, account=partner_acc, debit=0, credit=self.amount,
                 description=f"سداد بشيك رقم {self.cheque_number} - استحقاق {self.due_date}"
             )
-            entry.post()
+            entry.post(user, document=self)
 
             old_status = self.status
             self.status = ChequeStatus.UNDER_COLLECTION
@@ -2990,7 +3007,7 @@ class Cheque(models.Model):
                 entry=entry, account=notes_rec_acc, debit=0, credit=self.amount,
                 description=f"إقفال ورقة قبض شيك {self.cheque_number} بعد التحصيل"
             )
-            entry.post()
+            entry.post(user, document=self)
 
             old_status = self.status
             self.status = ChequeStatus.COLLECTED
@@ -3038,7 +3055,7 @@ class Cheque(models.Model):
                 entry=entry, account=notes_rec_acc, debit=0, credit=self.amount,
                 description=f"إلغاء ورقة قبض شيك مرتد {self.cheque_number}"
             )
-            entry.post()
+            entry.post(user, document=self)
 
             old_status = self.status
             self.status = ChequeStatus.BOUNCED
@@ -3083,7 +3100,7 @@ class Cheque(models.Model):
                 entry=entry, account=notes_pay_acc, debit=0, credit=self.amount,
                 description=f"ورقة دفع شيك رقم {self.cheque_number} - استحقاق {self.due_date}"
             )
-            entry.post()
+            entry.post(user, document=self)
 
             # تقدم رقم دفتر الشيكات إذا كان مسجلاً بالدفتر
             if self.cheque_book:
@@ -3134,7 +3151,7 @@ class Cheque(models.Model):
                 entry=entry, account=bank_acc, debit=0, credit=self.amount,
                 description=f"خصم قيمة شيك {self.cheque_number} من كشف حساب {self.bank_account.name}"
             )
-            entry.post()
+            entry.post(user, document=self)
 
             old_status = self.status
             self.status = ChequeStatus.CLEARED
@@ -3178,7 +3195,7 @@ class Cheque(models.Model):
                 entry=entry, account=supplier_acc, debit=0, credit=self.amount,
                 description=f"إعادة مديونية لإلغاء شيك {self.cheque_number} - {cancel_reason}"
             )
-            entry.post()
+            entry.post(user, document=self)
 
             old_status = self.status
             self.status = ChequeStatus.CANCELLED
@@ -3275,7 +3292,7 @@ class Cheque(models.Model):
                                        description=f'إعادة تقديم ورقة قبض شيك {self.cheque_number}')
             JournalItem.objects.create(entry=entry, account=partner_acc, debit=0, credit=self.amount,
                                        description=f'سداد بشيك مُعاد تقديمه رقم {self.cheque_number}')
-            entry.post(user=user)
+            entry.post(user=user, document=self)
             old_status = self.status
             # the bounce stays in the ledger and the log; a new cycle starts (it may bounce again)
             self.entry_bounce, self.bounce_reason = None, ''

@@ -9,9 +9,9 @@ balance (closing entries included, like the trial balance and the balance sheet)
 cash_movements: the posted lines on the accounts of the money boxes (a Treasury — cash or bank —, a BankAccount, an
 EWallet): debit = received, credit = paid — the treasury statement's own rows.
 
-A journal entry carries no branch / partner / document type of its own: they are read from the document that
-made it (an invoice through its generic link, a voucher, a cheque, a rep's hand-over …), in SQL — one grouped
-query whatever the rows."""
+An entry's document type and branch are its own fields (written when it was posted — accounting.entry_source);
+the partner and the rep are read from its document (an invoice, a voucher, a cheque, a rep's hand-over) in SQL —
+one grouped query whatever the rows."""
 from dataclasses import dataclass
 
 from django.db.models import (Case, CharField, Count, Exists, F, IntegerField, OuterRef, Q, Subquery, Value,
@@ -23,6 +23,7 @@ from django.utils.functional import cached_property
 from ..engine import dimensions as dims
 from ..engine.datasets import Attribute, Dataset, Dimension, Lookup, Measure, Option
 from ..engine.expressions import plain_sum, signed_sum
+from apps.tenant.accounting.entry_source import DOCUMENT_TYPES
 
 ACCOUNTING_PERMISSION = 'core.view_accounting_reports'
 ACCOUNTS = 'الحسابات'
@@ -32,27 +33,13 @@ ACCOUNT_TYPES = {'ASSET': 'أصول', 'LIABILITY': 'خصوم', 'EQUITY': 'حقو
                  'EXPENSE': 'مصروفات'}
 CREDIT_TYPES = ('LIABILITY', 'EQUITY', 'REVENUE')            # their normal balance is a credit
 NATURES = {'DEBIT': 'مدين', 'CREDIT': 'دائن'}
-DOCUMENT_TYPES = {
-    'INV_SALE': 'فاتورة بيع', 'INV_PURCHASE': 'فاتورة شراء', 'INV_RETURN_SALE': 'مرتجع بيع',
-    'INV_RETURN_PURCHASE': 'مرتجع شراء', 'INV_SERVICE': 'فاتورة خدمة', 'INV_RETURN_SERVICE': 'إشعار دائن خدمة',
-    'VCH_RECEIPT': 'سند قبض', 'VCH_PAYMENT': 'سند صرف', 'CHEQUE': 'شيك', 'HANDOVER': 'توريد نقدية مندوب',
-    'TRANSFER': 'تحويل بين الخزن', 'EXPENSE': 'مصروف', 'PAYROLL': 'مرتبات', 'STOCK_ADJ': 'تسوية مخزون',
-    'OPENING': 'أرصدة افتتاحية', 'CLOSING': 'إقفال سنة', 'MANUAL': 'قيد يدوي', 'REVERSAL': 'قيد عكسي',
-    'OTHER': 'أخرى',
-}
 BOX_KINDS = {'CASH': 'خزنة', 'BANK': 'بنك', 'WALLET': 'محفظة'}
 
 
 # --- the document behind an entry -----------------------------------------------------------------------------
-def closing_entries():
-    from apps.tenant.accounting.models import FiscalYearClose
-    return FiscalYearClose.objects.exclude(closing_entry=None).values('closing_entry_id')
-
-
 def is_closing():
-    """A fiscal-year closing entry, or the reversal of one (statements._items(without_closing=True))."""
-    ids = closing_entries()
-    return Q(entry_id__in=ids) | Q(entry__reversal_of_id__in=ids)
+    """A fiscal-year closing entry, or the reversal of one (a reversal takes its original's type)."""
+    return Q(entry__source_type='CLOSING')
 
 
 def _is_invoice():
@@ -80,27 +67,6 @@ def _handovers_of_entry():
     return RepCashHandover.objects.filter(journal_entry_id=OuterRef('entry_id'))
 
 
-def document_type():
-    """The kind of document that made the line's entry (DOCUMENT_TYPES)."""
-    return Case(
-        When(is_closing(), then=Value('CLOSING')),
-        When(_is_invoice(), then=Concat(Value('INV_'), _invoice('invoice_type'), output_field=CharField())),
-        When(entry__voucher__isnull=False,
-             then=Concat(Value('VCH_'), F('entry__voucher__voucher_type'), output_field=CharField())),
-        When(Exists(_cheques_of_entry()), then=Value('CHEQUE')),
-        When(Exists(_handovers_of_entry()), then=Value('HANDOVER')),
-        When(entry__reference__startswith='TRF-', then=Value('TRANSFER')),
-        When(entry__expense_doc__isnull=False, then=Value('EXPENSE')),
-        When(entry__payroll__isnull=False, then=Value('PAYROLL')),
-        When(entry__content_type__model='stockadjustment', then=Value('STOCK_ADJ')),
-        When(Q(entry__content_type__app_label='inventory', entry__content_type__model='product')
-             | Q(entry__reference__startswith='OPN-') | Q(entry__reference__startswith='OPENING'),
-             then=Value('OPENING')),
-        When(entry__reversal_of__isnull=False, then=Value('REVERSAL')),
-        When(entry__reference__startswith='JE-MANUAL', then=Value('MANUAL')),
-        default=Value('OTHER'), output_field=CharField())
-
-
 def _document_partner(field, output):
     """The partner of the entry's document: the invoice's, the voucher's, the cheque's."""
     return Coalesce(_of_invoice(f'partner__{field}' if field != 'id' else 'partner_id', output),
@@ -109,10 +75,10 @@ def _document_partner(field, output):
                     output_field=output)
 
 
-def _document_branch(field, output):
-    return Coalesce(_of_invoice('branch_id' if field == 'id' else f'branch__{field}', output),
-                    F('entry__voucher__branch_id' if field == 'id' else f'entry__voucher__branch__{field}'),
-                    output_field=output)
+def entry_branch():
+    """The entry's own branch (written when it was posted)."""
+    return Dimension('الفرع', 'entry__branch_id', 'entry__branch__name', drill_filter='entry__branch_id',
+                     empty_label='من غير فرع', lookup=Lookup('core.Branch', 'name', small=True))
 
 
 def _entry_link(value):
@@ -127,7 +93,8 @@ def _username(value):
 def document_dimensions():
     """The dimensions read from the entry and its document — the same for journal lines and cash movements."""
     return {
-        'document_type': Dimension('نوع المستند', document_type(), kind='text', choices=DOCUMENT_TYPES),
+        'document_type': Dimension('نوع المستند', 'entry__source_type', drill_filter='entry__source_type',
+                                   kind='text', choices=DOCUMENT_TYPES),
         'partner': Dimension('الطرف', _document_partner('id', IntegerField()),
                              _document_partner('name', CharField()), empty_label='من غير طرف',
                              lookup=Lookup('partners.Partner', 'name', ('name', 'phone'))),
@@ -141,7 +108,8 @@ def document_dimensions():
                            attributes={
                                'date': Attribute('التاريخ', 'entry__date', 'date'),
                                'description': Attribute('البيان', 'entry__description'),
-                               'document_type': Attribute('نوع المستند', document_type(), choices=DOCUMENT_TYPES),
+                               'document_type': Attribute('نوع المستند', 'entry__source_type',
+                                                          choices=DOCUMENT_TYPES),
                            }),
     }
 
@@ -218,9 +186,7 @@ class JournalLines(Dataset):
         return {
             **dims.dates('entry__date'),
             **account_dimensions(),
-            'branch': Dimension('الفرع', _document_branch('id', IntegerField()),
-                                _document_branch('name', CharField()), empty_label='من غير فرع',
-                                lookup=Lookup('core.Branch', 'name', small=True)),
+            'branch': entry_branch(),
             **document_dimensions(),
         }
 
@@ -251,9 +217,7 @@ class AccountBalances(Dataset):
     def dimensions(self):
         return {
             **account_dimensions(),
-            'branch': Dimension('الفرع', _document_branch('id', IntegerField()),
-                                _document_branch('name', CharField()), empty_label='من غير فرع',
-                                lookup=Lookup('core.Branch', 'name', small=True)),
+            'branch': entry_branch(),
             **document_dimensions(),
         }
 
@@ -308,9 +272,7 @@ def box_dimensions():
                                   'branch': Attribute('الفرع', Subquery(treasury.values('branch__name')[:1])),
                               }),
         'treasury_kind': Dimension('نوع الخزنة', kind, kind='text', choices=BOX_KINDS),
-        'branch': Dimension('الفرع', Subquery(treasury.values('branch_id')[:1]),
-                            Subquery(treasury.values('branch__name')[:1]), empty_label='على مستوى الشركة',
-                            lookup=Lookup('core.Branch', 'name', small=True, branch_field='pk')),
+        'branch': entry_branch(),
         # a rep's own box (his collections), else the invoice's rep, else the rep of a hand-over
         'sales_rep': Dimension('المندوب',
                                Coalesce(Subquery(rep_box.values('pk')[:1]),

@@ -8,7 +8,7 @@ from decimal import Decimal as D
 from django.test import TestCase
 
 from apps.tenant.core.money import line_amounts
-from apps.tenant.core.tests.factories import build_world, make_invoice, stock_in
+from apps.tenant.core.tests.factories import build_world, make_invoice, stock_in, test_reason
 
 
 def two_places(value):
@@ -106,8 +106,9 @@ class VanCartMatchesTheInvoiceTests(TestCase):
                                                       {'product_id': self.w.product2.id, 'qty': 30}], self.rep_user)
         van.approve_loading(order, {l.id: l.requested_qty for l in order.lines.all()}, self.w.admin)
         van.issue_loading(order, self.w.admin)
-        rows = [{'product_id': self.w.product.id, 'qty': '3', 'disc': '7', 'disc_type': 'pct'},
-                {'product_id': self.w.product2.id, 'qty': '7', 'disc': '1.333', 'disc_type': 'amt'}]
+        reason = test_reason('DISCOUNT').pk                             # 7% + 3.5% is above the reason's threshold
+        rows = [{'product_id': self.w.product.id, 'qty': '3', 'disc': '7', 'disc_type': 'pct', 'reason_id': reason},
+                {'product_id': self.w.product2.id, 'qty': '7', 'disc': '1.333', 'disc_type': 'amt', 'reason_id': reason}]
         cart = van.price_cart(self.rep, self.rep_user, rows, None, D('3.5'), 'pct')
         inv = van.rep_sale(self.rep, self.rep_user, rows, discount_pct=D('3.5'), discount_type='pct')
         saved = {l.product_id: l for l in inv.lines.all()}

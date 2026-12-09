@@ -70,7 +70,7 @@ class MoneyOutTests(Base):
         self.assertFalse(self.purchases().exists())
 
     def test_cancelling_a_cash_sale_whose_cash_was_spent_is_refused(self):
-        from apps.tenant.services.invoice_service import cancel_invoice
+        from apps.tenant.core.tests.factories import cancel_invoice
         stock_in(self.w.product, self.w.warehouse, 10, '4')
         sale = make_invoice(self.w, lines=[(self.w.product, 2, 10)], payment_type='CASH')   # 20 in
         spend = make_treasury(self.w.branch, 'وسيط')
@@ -137,7 +137,7 @@ class PurchaseOrderReviewTests(Base):
         self.assertTrue(AuditLog.objects.filter(object_id=str(o.pk), changes__has_key='استلام أكتر من الباقي').exists())
 
     def test_cancelling_the_invoice_takes_the_quantities_back(self):
-        from apps.tenant.services.invoice_service import cancel_invoice
+        from apps.tenant.core.tests.factories import cancel_invoice
         o = self.order()
         self.buy(payment_type='CREDIT', po_id=o.id, **{'quantity[]': ['2'], 'uom_id[]': [str(self.carton.id)],
                                                        'price[]': ['20']})

@@ -6,13 +6,13 @@ from decimal import Decimal as D
 from django.core.exceptions import ValidationError
 from django.urls import reverse
 
-from apps.tenant.core.tests.factories import (assertInventoryMatchesLedger, login, make_invoice, make_partner,
+from apps.tenant.core.tests.factories import (test_reason, assertInventoryMatchesLedger, login, make_invoice, make_partner,
                                               make_user, make_warehouse)
 from apps.tenant.invoicing.models import Invoice
 from apps.tenant.invoicing.tests.test_bonus_lines import BonusBase, balance
 from apps.tenant.pricing import promotions as promos
 from apps.tenant.pricing.models import Promotion
-from apps.tenant.services.invoice_service import cancel_invoice
+from apps.tenant.core.tests.factories import cancel_invoice
 
 
 class BonusReturnTests(BonusBase):
@@ -168,8 +168,8 @@ class RepReturnBonusTests(VanBase):
         self.assertTrue(sale.lines.filter(is_bonus=True).exists())
         rows = [{'product_id': self.w.product.id, 'qty': 5}]
         with self.assertRaisesMessage(ValidationError, 'العميل مش معاه البونص'):
-            van.rep_return(self.rep, self.rep_user, rows, self.customer, customer_has_bonus=False)
-        ret = van.rep_return(self.rep, self.rep_user, rows, self.customer)
+            van.rep_return(self.rep, self.rep_user, rows, self.customer, customer_has_bonus=False, reason=test_reason('RETURN'))
+        ret = van.rep_return(self.rep, self.rep_user, rows, self.customer, reason=test_reason('RETURN'))
         self.assertEqual(sorted((l.is_bonus, l.quantity) for l in ret.lines.all()), [(False, D('5')), (True, D('1'))])
         with self.assertRaisesMessage(ValidationError, 'رجّعه على الفاتورة'):     # without invoice: refused
             sale2 = van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 10}],
@@ -178,7 +178,7 @@ class RepReturnBonusTests(VanBase):
             s = SystemSetting.get_settings()
             s.rep_allow_return_without_invoice = True
             s.save()
-            van.rep_return(self.rep, self.rep_user, rows, self.customer, without_invoice=True)
+            van.rep_return(self.rep, self.rep_user, rows, self.customer, without_invoice=True, reason=test_reason('RETURN'))
         self.assertTrue(sale2.lines.filter(is_bonus=True).exists())
         assertInventoryMatchesLedger(self)
 

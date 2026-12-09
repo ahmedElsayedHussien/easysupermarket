@@ -37,6 +37,7 @@ urlpatterns = [
     path('reports/sales/shifts/<int:pk>/api/', reports_views.shift_detail_api, name='report_shift_detail_api'),
 
     path('settings/system/', views.SystemSettingUpdateView.as_view(), name='system_settings'),
+    path('settings/reasons/', views.reason_list, name='reason_list'),
     path('settings/backup/', views.database_backup_view, name='database_backup'),
     path('settings/backup/create/', views.database_backup_create, name='database_backup_create'),
     path('settings/backup/download/<str:filename>/', views.database_backup_download, name='database_backup_download'),

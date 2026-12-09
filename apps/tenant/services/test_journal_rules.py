@@ -67,7 +67,7 @@ class JournalServiceRuleTests(TestCase):
     def test_purchase_return_and_its_cancellation_keep_stock_equal_to_1140(self):
         from django.db.models import F, Sum
         from apps.tenant.inventory.models import InventoryBatch
-        from apps.tenant.services.invoice_service import cancel_invoice
+        from apps.tenant.core.tests.factories import cancel_invoice
 
         def check(expected_value):
             stock = InventoryBatch.objects.aggregate(v=Sum(F('quantity_remaining') * F('unit_cost')))['v'] or D('0')

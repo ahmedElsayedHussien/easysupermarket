@@ -371,6 +371,11 @@ class Invoice(_TaxDisplay, models.Model):
         verbose_name='القيد المحاسبي'
     )
     notes = models.TextField(blank=True, verbose_name='ملاحظات')
+    # أسباب الحركات (core.reasons): a sale return's, an invoice cancellation's — empty on older ones («غير محدد»)
+    return_reason = models.ForeignKey('core.ReasonCode', on_delete=models.PROTECT, null=True, blank=True,
+                                      related_name='+', verbose_name='سبب المرتجع')
+    cancel_reason = models.ForeignKey('core.ReasonCode', on_delete=models.PROTECT, null=True, blank=True,
+                                      related_name='+', verbose_name='سبب الإلغاء')
     idempotency_key = models.UUIDField(null=True, blank=True, editable=False, verbose_name='مفتاح منع التكرار')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -560,6 +565,10 @@ class InvoiceLine(_TaxDisplay, models.Model):
     unit_price = models.DecimalField(
         max_digits=18, decimal_places=4, verbose_name='سعر الوحدة'
     )
+    # a sale line: the price of the customer's / branch's price list for this unit when it was sold (the price
+    # before any change by hand) — empty on older lines
+    list_price = models.DecimalField(max_digits=18, decimal_places=4, null=True, blank=True,
+                                     verbose_name='سعر القايمة وقت البيع')
     discount_fixed = models.DecimalField(
         max_digits=18, decimal_places=4, null=True, blank=True,
         verbose_name='خصم بمبلغ ثابت (لو متحدد بيتاخد بدل النسبة)'
@@ -612,6 +621,9 @@ class InvoiceLine(_TaxDisplay, models.Model):
     # «🎁 بونص»: a free line of a promotion (unit_price = the customer's price, discount 100% → net 0, tax 0); its
     # FIFO cost goes to «مصروف عروض وبونص». The rule is snapshotted at posting (returns read it, not the promotion).
     is_bonus = models.BooleanField(default=False, db_index=True, verbose_name='بونص')
+    # a discount above SystemSetting.discount_reason_above_pct: why (core.reasons)
+    discount_reason = models.ForeignKey('core.ReasonCode', on_delete=models.PROTECT, null=True, blank=True,
+                                        related_name='+', verbose_name='سبب الخصم')
     promotion = models.ForeignKey('pricing.Promotion', on_delete=models.PROTECT, null=True, blank=True,
                                   related_name='invoice_lines', verbose_name='العرض')
     bonus_buy_qty = QtyField(max_digits=18, decimal_places=4, null=True, blank=True,

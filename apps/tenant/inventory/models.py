@@ -98,6 +98,30 @@ class Warehouse(models.Model):
 # Category (MPTT tree)
 # ---------------------------------------------------------------------------
 
+class Brand(models.Model):
+    """A product's brand (optional) — typed on the product screen or in the products' Excel import, created the
+    first time it is used (Brand.named)."""
+    name = models.CharField(max_length=150, unique=True, verbose_name=_('الماركة'))
+    is_active = models.BooleanField(default=True, verbose_name=_('نشطة'))
+
+    class Meta:
+        verbose_name = _('ماركة')
+        verbose_name_plural = _('الماركات')
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+    @classmethod
+    def named(cls, name):
+        """The brand of this name (any letter case), created when there is none; None for an empty name."""
+        name = ' '.join(str(name or '').split())[:150]
+        if not name:
+            return None
+        found = cls.objects.filter(name__iexact=name).first()
+        return found or cls.objects.create(name=name)
+
+
 class Category(MPTTModel):
     """
     Product category using MPTT for efficient tree queries.
@@ -197,6 +221,8 @@ class Product(models.Model):
         related_name='products',
         verbose_name=_('الفئة')
     )
+    brand = models.ForeignKey(Brand, on_delete=models.PROTECT, null=True, blank=True, related_name='products',
+                              verbose_name=_('الماركة'))
     unit = models.CharField(
         max_length=10, choices=UNIT_CHOICES, default='PIECE', verbose_name=_('وحدة القياس')
     )
@@ -649,6 +675,9 @@ class StockMovement(models.Model):
         max_length=100, blank=True, verbose_name=_('المرجع')
     )
     notes = models.TextField(blank=True, verbose_name=_('ملاحظات'))
+    # why it moved (core.reasons): a stock adjustment line's reason, a sale return's — empty when none
+    reason = models.ForeignKey('core.ReasonCode', on_delete=models.PROTECT, null=True, blank=True,
+                               related_name='+', verbose_name=_('السبب'))
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
                                    related_name='+', verbose_name=_('بواسطة'))
     created_at = models.DateTimeField(auto_now_add=True, verbose_name=_('تاريخ الحركة'))
@@ -775,6 +804,8 @@ class StockAdjustmentLine(models.Model):
         max_digits=18, decimal_places=4, default=Decimal('0'), verbose_name=_('الرصيد الفعلي (على الرف)')
     )
     unit_cost = models.DecimalField(max_digits=18, decimal_places=4, default=Decimal('0'), verbose_name=_('تكلفة الوحدة (تقديرية)'))
+    reason_code = models.ForeignKey('core.ReasonCode', on_delete=models.PROTECT, null=True, blank=True,
+                                    related_name='+', verbose_name=_('سبب التسوية'))
 
     class Meta:
         verbose_name = _('بند تسوية')

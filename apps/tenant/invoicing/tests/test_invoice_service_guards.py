@@ -7,7 +7,8 @@ from django.test import TestCase
 from apps.tenant.core.tests.factories import build_world, make_invoice, make_partner, make_product, stock_in
 from apps.tenant.inventory.models import SerialItem, StockMovement
 from apps.tenant.invoicing.models import Invoice, InvoiceLine, POSSession
-from apps.tenant.services.invoice_service import cancel_invoice, update_invoice_payment_method
+from apps.tenant.services.invoice_service import update_invoice_payment_method
+from apps.tenant.core.tests.factories import cancel_invoice
 
 
 class InvoiceServiceGuardTests(TestCase):

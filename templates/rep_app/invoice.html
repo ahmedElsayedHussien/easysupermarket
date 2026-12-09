@@ -37,7 +37,8 @@
     {% else %}
     <form method="post" style="margin-top:.6rem;" onsubmit="return confirm('إلغاء {{ inv.invoice_number }} بالكامل؟ المخزون والفلوس هيرجعوا زي ما كانوا ومينفعش ترجع فيه.');">
         {% csrf_token %}<input type="hidden" name="action" value="cancel">
-        <div class="field"><label>سبب الإلغاء</label><input name="reason" required minlength="3" maxlength="200" placeholder="مثال: العميل رفض الاستلام"></div>
+        <div class="field"><label>سبب الإلغاء</label><select name="reason_id" required><option value="">— اختار السبب —</option>{% for r in cancel_reasons %}<option value="{{ r.pk }}">{{ r.name }}</option>{% endfor %}</select></div>
+        <div class="field"><label>ملاحظة (اختياري)</label><input name="reason" maxlength="200" placeholder="مثال: العميل رفض الاستلام"></div>
         <button class="btn" style="background:var(--bad);">🗑️ إلغاء الفاتورة</button>
     </form>
     {% endif %}

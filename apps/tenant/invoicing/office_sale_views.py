@@ -2,6 +2,7 @@
 JSON helpers of the screen (customers, customer panel, products, serials, the server quote). Everything behind
 invoicing.add_office_sale."""
 import json
+from apps.tenant.core import reasons as _reasons
 from decimal import Decimal
 
 from django.contrib import messages
@@ -61,6 +62,7 @@ def _draft_state(invoice):
             continue
         row = {**_product_json(p, p.uoms.all()), 'product_id': p.pk, 'uom_id': l.uom_id, 'qty': str(l.quantity),
                'price': str(l.unit_price), 'discount_pct': str(l.discount_pct or 0),
+               'discount_reason_id': l.discount_reason_id,
                'serial_ids': [l.serial_item_id] if l.serial_item_id else []}
         if p.product_type == 'SERIALIZED':
             by_product[p.pk] = row
@@ -134,6 +136,8 @@ def _form(request, invoice=None, initial=None):
         'reps': [{'id': r.pk, 'name': r.employee.user.get_full_name() or r.employee.user.username}
                  for r in office_sale_reps(user)],
         'can_price': user.has_perm('invoicing.change_office_sale_price'),
+        'discount_reasons': [{'id': r.pk, 'name': r.name} for r in _reasons.choices(_reasons.DISCOUNT)],
+        'discount_reason_above': str(_reasons.discount_threshold()),
     }, status=200)
 
 

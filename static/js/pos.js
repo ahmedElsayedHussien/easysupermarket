@@ -1074,6 +1074,65 @@ const POS = {
         }
     },
 
+    // --- أسباب الحركات: a line whose discount (with the invoice's) is above discountReasonAbove % says why ---
+    discountReasonAbove: 10,
+    discountReasons: [],
+
+    ensureDiscountReasons() {
+        const globalPct = this.getGlobalDiscountPct();
+        const applyTax = !!(document.getElementById('posApplyTax') || {}).checked;
+        const applyWht = !!(document.getElementById('posApplyWht') || {}).checked;
+        const need = this.cart.filter(item => !item.discount_reason_id
+            && this.lineFigures(item, globalPct, applyTax, applyWht).effPct > this.discountReasonAbove + 0.005);
+        if (!need.length) return Promise.resolve(true);
+        return new Promise(resolve => {
+            const box = document.createElement('div');
+            box.style.cssText = 'position:fixed; inset:0; z-index:10050; background:rgba(0,0,0,.7); display:flex; align-items:center; justify-content:center;';
+            const card = document.createElement('div');
+            card.style.cssText = 'background:#0f1923; border:1px solid rgba(255,115,0,.4); border-radius:14px; padding:18px 22px; width:460px; max-width:94vw; color:#e2e8f0;';
+            const title = document.createElement('h5');
+            title.textContent = 'سبب الخصم';
+            title.style.cssText = 'margin:0 0 4px; color:#ff7300; font-weight:700;';
+            const hint = document.createElement('p');
+            hint.textContent = 'الخصم أكبر من ' + this.discountReasonAbove + '% — اختار السبب لكل صنف.';
+            hint.style.cssText = 'color:#94a3b8; font-size:.85rem;';
+            card.appendChild(title); card.appendChild(hint);
+            const selects = need.map(item => {
+                const row = document.createElement('div');
+                row.style.cssText = 'margin:8px 0;';
+                const label = document.createElement('label');
+                label.textContent = item.name + ' (' + this.lineFigures(item, globalPct, applyTax, applyWht).effPct.toFixed(2) + '%)';
+                label.style.cssText = 'display:block; font-size:.85rem; margin-bottom:4px;';
+                const sel = document.createElement('select');
+                sel.className = 'form-control';
+                const empty = document.createElement('option');
+                empty.value = ''; empty.textContent = '— اختار السبب —';
+                sel.appendChild(empty);
+                this.discountReasons.forEach(r => {
+                    const o = document.createElement('option');
+                    o.value = r.id; o.textContent = r.name;
+                    sel.appendChild(o);
+                });
+                row.appendChild(label); row.appendChild(sel); card.appendChild(row);
+                return [item, sel];
+            });
+            const buttons = document.createElement('div');
+            buttons.style.cssText = 'display:flex; gap:8px; justify-content:flex-end; margin-top:14px;';
+            const back = document.createElement('button');
+            back.type = 'button'; back.className = 'btn btn-secondary'; back.textContent = 'رجوع';
+            const ok = document.createElement('button');
+            ok.type = 'button'; ok.className = 'btn btn-primary'; ok.textContent = 'تمام';
+            buttons.appendChild(back); buttons.appendChild(ok); card.appendChild(buttons);
+            box.appendChild(card); document.body.appendChild(box);
+            back.onclick = () => { box.remove(); resolve(false); };
+            ok.onclick = () => {
+                if (selects.some(([, sel]) => !sel.value)) { alert('اختار السبب لكل صنف.'); return; }
+                selects.forEach(([item, sel]) => { item.discount_reason_id = sel.value; });
+                box.remove(); resolve(true);
+            };
+        });
+    },
+
     // --- Discount cap (SystemSetting.max_pos_discount_percentage) ---
     // The cap applies to the TOTAL effective discount of each line
     // (line discount combined with the invoice discount), exactly as the
@@ -2118,6 +2177,7 @@ const POS = {
 
         const totals = this.calculateTotals();
         if (!this.checkLargeAmountCustomer(totals.total)) return;
+        if (!(await this.ensureDiscountReasons())) return;     // a discount above the limit says why
         const customerSelect = document.getElementById('posCustomer');
         const partner_id = customerSelect ? customerSelect.value : null;
         const customerOption = customerSelect ? customerSelect.options[customerSelect.selectedIndex] : null;
@@ -2155,7 +2215,8 @@ const POS = {
                     tax_rate: applyTax ? item.tax_rate : 0,
                     wht_rate: applyWht ? item.wht_rate : 0,
                     uom_id: item.uom_id,
-                    serial_item_id: item.serial_item_id || null
+                    serial_item_id: item.serial_item_id || null,
+                    discount_reason_id: item.discount_reason_id || null
                 };
             }),
             payment_type: paymentType,

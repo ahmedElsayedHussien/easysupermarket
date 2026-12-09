@@ -1796,7 +1796,8 @@ class ManualJournalEntryCreateView(CustomPermissionRequiredMixin, CreateView):
                 warnings = check_manual_entry(entry, self.request.user)
                 if not entry.is_balanced():
                     raise ValidationError('القيد مش متوازن — المدين لازم يساوي الدائن.')
-                entry.post(user=self.request.user)
+                from .entry_source import manual_branch
+                entry.post(user=self.request.user, kind="MANUAL", branch=manual_branch(self.request.user))
         except ValidationError as e:
             # e.g. the closed period, a controlled account, a stopped account: nothing was kept
             form.instance.pk, form.instance.reference, form.instance.status = None, '', JournalEntry.DRAFT
@@ -2516,7 +2517,7 @@ class FixedAssetCreateView(CustomPermissionRequiredMixin, CreateView):
                             entry=entry, account=credit_acc, debit=Decimal('0.00'), credit=asset.purchase_cost,
                             description=f"سداد تكلفة أصل {asset.name}"
                         )
-                        entry.post()
+                        entry.post(document=asset)
                         asset.purchase_entry = entry
                         asset.save(update_fields=['purchase_entry'])
                     # a cash / bank purchase never takes the box below zero (locked)
@@ -2666,7 +2667,7 @@ class FixedAssetDisposalView(CustomPermissionRequiredMixin, View):
                     description=f"خسائر رأسمالية من استبعاد الأصل {asset.name}"
                 )
 
-            entry.post()
+            entry.post(document=asset)
 
             asset.status = FixedAsset.AssetStatus.DISPOSED
             asset.disposal_date = disposal_date
@@ -2840,7 +2841,7 @@ class FixedAssetDepreciationRunView(CustomPermissionRequiredMixin, View):
                         description=f"مجمع إهلاك أصول شهر {month:02d}/{year}"
                     )
 
-                entry.post()
+                entry.post(kind='ASSET')
         except IntegrityError:
             messages.error(request, f"تم احتساب إهلاك بعض هذه الأصول عن شهر {month:02d}/{year} بالتزامن من مستخدم آخر. برجاء مراجعة الشاشة وإعادة المحاولة.")
             return redirect(f"{reverse_lazy('accounting:fixed_asset_depreciation_run')}?year={year}&month={month}")
@@ -2994,7 +2995,7 @@ class LoanCreateView(CustomPermissionRequiredMixin, CreateView):
                         description=f"إثبات التزام قرض {loan.name} لصالح {loan.lender_name}"
                     )
 
-                    entry.post()
+                    entry.post(document=loan)
                     loan.disbursement_entry = entry
                     loan.save(update_fields=['disbursement_entry'])
 
@@ -3115,7 +3116,7 @@ class LoanInstallmentPayView(CustomPermissionRequiredMixin, View):
                 description=f"سداد قسط #{installment.installment_number} لقرض {loan.name}"
             )
 
-            entry.post()
+            entry.post(document=installment)
 
             installment.is_paid = True
             installment.payment_date = pay_date

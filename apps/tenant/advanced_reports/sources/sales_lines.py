@@ -2,14 +2,14 @@
 quantity and money measure is multiplied by."""
 from decimal import Decimal
 
-from django.db.models import Case, Count, DecimalField, ExpressionWrapper, F, Q, Sum, Value, When
-from django.db.models.functions import Coalesce
+from django.db.models import Case, CharField, Count, DecimalField, ExpressionWrapper, F, Q, Sum, Value, When
+from django.db.models.functions import Coalesce, Greatest
 from django.utils.functional import cached_property
 from django.urls import reverse
 
 from ..engine import dimensions as dims
 from ..engine.datasets import Attribute, Dataset, Dimension, Lookup, Measure, Ratio, safe_div, with_better
-from ..engine.expressions import base_qty
+from ..engine.expressions import base_qty, plain_sum
 
 DEC = DecimalField(max_digits=24, decimal_places=8)
 ZERO = Decimal('0')
@@ -29,6 +29,7 @@ def signed_sum(expr, flt=None):
 
 
 NOT_BONUS = Q(is_bonus=False)
+LISTED = Q(list_price__isnull=False, is_bonus=False, invoice__invoice_type=SALE)   # a sale line with its list price
 
 
 def _invoice_link(value):
@@ -63,6 +64,14 @@ class SalesLines(Dataset):
             'product': dims.product(),
             'category': dims.category(),
             'parent_category': dims.parent_category(),
+            'brand': dims.brand(),
+            # a return's reason, or a sale line's discount reason (أسباب الحركات)
+            'reason': dims.reason(
+                Case(When(invoice__invoice_type=RETURN, then=F('invoice__return_reason__code')),
+                     default=F('discount_reason__code'), output_field=CharField()),
+                Case(When(invoice__invoice_type=RETURN, then=F('invoice__return_reason__name')),
+                     default=F('discount_reason__name'), output_field=CharField()),
+                ('RETURN', 'DISCOUNT')),
             'customer': dims.customer(),
             'cashier': dims.user('invoice__cashier', 'الكاشير'),
             'sales_rep': Dimension('المندوب', 'invoice__sales_rep_id', 'invoice__sales_rep__employee__user__username',
@@ -124,6 +133,11 @@ class SalesLines(Dataset):
         'lines': Measure('عدد السطور', lambda: Count('id', filter=NOT_BONUS), 'count'),
         'returns_value': Measure('قيمة المرتجعات', lambda: Coalesce(
             Sum('subtotal', filter=Q(invoice__invoice_type=RETURN)), Value(ZERO), output_field=DEC)),
+        # sold under the price list (InvoiceLine.list_price — the lines that carry it, never a bonus): the list price
+        # less the line's price, times its quantity (in the unit it was sold in), when positive
+        'below_list': Measure('البيع بأقل من سعر القايمة', lambda: plain_sum(
+            Greatest(F('list_price') - F('unit_price'), Value(ZERO), output_field=DEC) * F('quantity'), LISTED)),
+        'list_value': Measure('قيمة سعر القايمة', lambda: plain_sum(F('list_price') * F('quantity'), LISTED)),
         'discounted_invoices': Measure('فواتير فيها خصم', lambda: Count(
             'invoice_id', distinct=True, filter=Q(discount_amount__gt=0, invoice__invoice_type=SALE, is_bonus=False)),
             'count'),
@@ -136,6 +150,8 @@ class SalesLines(Dataset):
                             ('net_sales', 'cost'), 'pct', permission=COST_PERMISSION),
         'avg_invoice': Ratio('متوسط الفاتورة', lambda v: safe_div(v['net_sales'], v['invoices']),
                              ('net_sales', 'invoices')),
+        'below_list_pct': Ratio('أقل من سعر القايمة %', lambda v: safe_div(v['below_list'], v['list_value'], HUNDRED),
+                                ('below_list', 'list_value'), 'pct'),
         'discount_pct': Ratio('نسبة الخصم %', lambda v: safe_div(v['discount'], v['gross_sales'], HUNDRED),
                               ('discount', 'gross_sales'), 'pct'),
     }
@@ -143,5 +159,5 @@ class SalesLines(Dataset):
     # cost, discount, returns, bonus cost — less is better; tax (and lines) — neutral
     measures = with_better(measures, up=('qty', 'gross_sales', 'net_sales', 'invoices'),
                            down=('discount', 'cost', 'bonus_cost', 'return_invoices', 'returns_value',
-                                 'discounted_invoices'))
-    ratios = with_better(ratios, up=('profit', 'margin_pct', 'avg_invoice'), down=('discount_pct',))
+                                 'discounted_invoices', 'below_list'))
+    ratios = with_better(ratios, up=('profit', 'margin_pct', 'avg_invoice'), down=('discount_pct', 'below_list_pct'))

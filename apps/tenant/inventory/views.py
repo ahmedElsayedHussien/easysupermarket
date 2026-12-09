@@ -133,7 +133,7 @@ from django.views.generic import ListView, CreateView, UpdateView
 from django.urls import reverse_lazy
 from django.contrib.auth.mixins import LoginRequiredMixin
 from apps.tenant.core.mixins import CustomPermissionRequiredMixin
-from .models import Warehouse, Category, Product, UnitOfMeasure
+from .models import Brand, Warehouse, Category, Product, UnitOfMeasure
 from .forms import UnitOfMeasureForm
 
 # --- Warehouse Generic Views ---
@@ -294,6 +294,7 @@ def product_template_download(request):
         "وحدة القياس (اختياري)",
         "حد إعادة الطلب (اختياري)",
         "المخزن (اختياري)",
+        "الماركة (اختياري)",
     ]
 
     ws.append(headers)
@@ -317,6 +318,7 @@ def product_template_download(request):
         "كيلو",
         15,
         "",
+        "الضحى",
     ]
     # صف توضيحي 2: منتج بدون باركود (الخانة فارغة تماماً للتأكيد على أن الباركود اختياري)
     sample_row_2 = [
@@ -328,6 +330,7 @@ def product_template_download(request):
         "حلويات ومخبوزات",
         "قطعة",
         5,
+        "",
         "",
     ]
 
@@ -355,6 +358,7 @@ def product_template_download(request):
         'G': 18, # وحدة القياس
         'H': 22, # حد إعادة الطلب
         'I': 26, # المخزن
+        'J': 20, # الماركة
     }
     for col_letter, width in col_widths.items():
         ws.column_dimensions[col_letter].width = width
@@ -477,6 +481,8 @@ def product_bulk_import(request):
                     is_qty_header = 'كمية' in h or 'رصيد' in h or 'qty' in h_lower or 'quantity' in h_lower
                     if ('مخزن' in h or 'مستودع' in h or 'warehouse' in h_lower) and not is_qty_header:
                         col_map['warehouse'] = col_idx
+                    elif 'ماركة' in h or 'ماركه' in h or 'براند' in h or 'brand' in h_lower:
+                        col_map['brand'] = col_idx               # before «اسم»: «اسم الماركة» is no product name
                     elif 'اسم' in h or 'product' in h_lower or 'item' in h_lower:
                         col_map['name'] = col_idx
                     elif 'باركود' in h or 'barcode' in h_lower:
@@ -506,6 +512,7 @@ def product_bulk_import(request):
                 'unit': 6,
                 'min_stock': 7,
                 'warehouse': 8,
+                'brand': 9,
             }
             header_row_idx = 0
 
@@ -555,6 +562,7 @@ def product_bulk_import(request):
 
         # كاش الفئات لتسريع المعالجة الفائقة لآلاف الأصناف
         category_cache = {normalize_name(c.name): c for c in Category.objects.all()}
+        brand_cache = {}
 
         # استخراج الباركودات والأسماء دفعة واحدة وتجزئة الاستعلامات لتفادي حدود قاعدة البيانات
         raw_sheet_barcodes = []
@@ -704,6 +712,16 @@ def product_bulk_import(request):
                             category, _ = Category.objects.get_or_create(name=cat_name)
                             category_cache[norm_cat_name] = category
     
+                        # الماركة (اختياري): بتتعمل أول مرة تتكتب
+                        raw_brand = get_col('brand')
+                        brand_name = ' '.join(str(raw_brand).split()) if raw_brand not in (None, '') else ''
+                        brand = None
+                        if brand_name:
+                            brand = brand_cache.get(brand_name.lower())
+                            if brand is None:
+                                brand = Brand.named(brand_name)
+                                brand_cache[brand_name.lower()] = brand
+
                         # الوحدة
                         raw_unit = get_col('unit')
                         unit_code = 'PIECE'
@@ -747,6 +765,9 @@ def product_bulk_import(request):
                                         if category and not existing_product.category:
                                             existing_product.category = category
                                             update_fields.append('category')
+                                        if brand and not existing_product.brand_id:
+                                            existing_product.brand = brand
+                                            update_fields.append('brand')
                                         if unit_code and not existing_product.unit:
                                             existing_product.unit = unit_code
                                             update_fields.append('unit')
@@ -801,6 +822,7 @@ def product_bulk_import(request):
                                             sale_price=sale_price,
                                             last_purchase_price=cost_price,
                                             category=category,
+                                            brand=brand,
                                             unit=unit_code,
                                             min_stock_level=min_stock,
                                             is_active=True,
@@ -863,7 +885,7 @@ def product_bulk_import(request):
                         entry=je, account=opening_acc, debit=Decimal('0'), credit=total_opening_cost,
                         description=f'أرصدة افتتاحية رأس مال بضاعة (استيراد إكسيل) - {wh_names}'
                     )
-                    je.post()
+                    je.post(request.user, kind='OPENING', branch=warehouse.branch_id if warehouse else None)
                 except Exception as je_err:
                     errors.append(f'تنبيه محاسبي: تم تسجيل البضاعة في المخزن ولكن تعذر ترحيل القيد الافتتاحي تلقائياً: {str(je_err)}')
 
@@ -1183,18 +1205,21 @@ def adjustment_create(request):
         uom_ids = request.POST.getlist('uom_id[]')
         quantities = request.POST.getlist('quantity[]')
         unit_costs = request.POST.getlist('unit_cost[]')
+        reason_ids = request.POST.getlist('reason_id[]')
 
         if len(uom_ids) < len(product_ids):
             uom_ids += [''] * (len(product_ids) - len(uom_ids))
+        if len(reason_ids) < len(product_ids):
+            reason_ids += [''] * (len(product_ids) - len(reason_ids))
 
         # Validate that there is at least one valid line with product and positive quantity
         valid_lines = []
-        for pid, uom_id, qty, cost in zip(product_ids, uom_ids, quantities, unit_costs):
+        for pid, uom_id, qty, cost, reason_id in zip(product_ids, uom_ids, quantities, unit_costs, reason_ids):
             if pid and qty:
                 try:
                     q = Decimal(str(qty))
                     if q > Decimal('0'):
-                        valid_lines.append((pid, uom_id, q, cost))
+                        valid_lines.append((pid, uom_id, q, cost, reason_id))
                 except (InvalidOperation, ValueError):
                     pass
 
@@ -1214,7 +1239,17 @@ def adjustment_create(request):
         except ValueError:
             messages.error(request, 'التاريخ غير صحيح.')
             return redirect('inventory:adjustment_create')
-        bad_units = [pid for pid, uom_id, q, cost in valid_lines if uom_id and uom_id != 'base' and not
+        # every line says why (core.reasons — أسباب الحركات)
+        from apps.tenant.core import reasons as _reasons
+        from django.core.exceptions import ValidationError as _ReasonError
+        line_reasons = []
+        for line in valid_lines:
+            try:
+                line_reasons.append(_reasons.required(_reasons.STOCK_ADJ, line[4]))
+            except _ReasonError:
+                messages.error(request, 'اختار سبب التسوية لكل صنف.')
+                return redirect('inventory:adjustment_create')
+        bad_units = [pid for pid, uom_id, q, cost, _r in valid_lines if uom_id and uom_id != 'base' and not
                      ProductUoM.objects.filter(id=uom_id if str(uom_id).isdigit() else 0, product_id=pid).exists()]
         if bad_units:
             names = ', '.join(Product.objects.filter(id__in=[p for p in bad_units if str(p).isdigit()])
@@ -1231,7 +1266,7 @@ def adjustment_create(request):
             status='DRAFT'
         )
 
-        for pid, uom_id, q, cost in valid_lines:
+        for (pid, uom_id, q, cost, _r), line_reason in zip(valid_lines, line_reasons):
             product = Product.objects.get(id=pid)
             puom = None
             conversion = Decimal('1.0')
@@ -1255,7 +1290,8 @@ def adjustment_create(request):
                 uom=puom,
                 conversion_factor=conversion or Decimal('1.0'),
                 quantity=q,
-                unit_cost=final_cost
+                unit_cost=final_cost,
+                reason_code=line_reason,
             )
             
         messages.success(request, 'تم إنشاء التسوية بنجاح كمسودة.')
@@ -1265,11 +1301,27 @@ def adjustment_create(request):
     from .models import van_warehouse_ids
     warehouses = filter_by_branch(Warehouse.objects.filter(is_active=True), request).exclude(pk__in=van_warehouse_ids())
     products = Product.objects.filter(is_active=True).prefetch_related('uoms__uom', 'extra_barcodes')
+    from apps.tenant.core import reasons as _reasons
     return render(request, 'inventory/adjustment_form.html', {
         'warehouses': warehouses,
         'products': products,
+        'adjustment_reasons': _reasons.choices(_reasons.STOCK_ADJ),
         'title': 'إضافة تسوية مخزون جديدة'
     })
+
+def _mark_reason(adj, line, ref, stocktake_code=None):
+    """The line's reason on the stock movements it just made (a stock-take line: «زيادة جرد» / «عجز جرد» by the
+    sign of its variance when it has none)."""
+    from apps.tenant.core import reasons
+    reason = line.reason_code
+    if reason is None and stocktake_code:
+        reason = reasons.system(stocktake_code)
+        line.reason_code = reason
+        line.save(update_fields=['reason_code'])
+    if reason is not None:
+        StockMovement.objects.filter(reference=ref, product=line.product, warehouse=adj.warehouse,
+                                     reason__isnull=True).update(reason=reason)
+
 
 class _AdjustmentAbort(Exception):
     """Raised inside adjustment_confirm's atomic block so every partial write is rolled back."""
@@ -1348,6 +1400,12 @@ def adjustment_confirm(request, pk):
                                            'اكتب تكلفة الوحدة في سطر التسوية.')
                 return cost
 
+            # أسباب الحركات — the one gate: every line says why (a stock-take's take «عجز / زيادة جرد» on their own)
+            if adj.adjustment_type != 'STOCKTAKE':
+                missing = [l.product.name for l in adj.lines.select_related('product') if l.reason_code_id is None]
+                if missing:
+                    raise _AdjustmentAbort('لازم سبب التسوية لكل صنف: ' + '، '.join(missing))
+
             if adj.adjustment_type == 'STOCKTAKE':
                 for line in adj.lines.select_related('product', 'uom').order_by('product_id', 'id'):
                     factor = line.factor
@@ -1392,6 +1450,7 @@ def adjustment_confirm(request, pk):
                             notes=adj.reason,
                         )
                         total_gain_cost += (base_variance * cost_per_base_unit)
+                        _mark_reason(adj, line, ref, 'ADJ_SURPLUS')
 
                     elif base_variance < Decimal('0'):
                         try:
@@ -1406,6 +1465,7 @@ def adjustment_confirm(request, pk):
                         except ValueError as e:
                             raise _AdjustmentAbort(str(e))
                         total_loss_cost += sum((c['total_cost'] for c in consumptions), Decimal('0'))
+                        _mark_reason(adj, line, ref, 'ADJ_SHORTAGE')
 
                 if total_gain_cost > Decimal('0') or total_loss_cost > Decimal('0'):
                     inventory_acc = _get_system_account('1140')
@@ -1445,6 +1505,7 @@ def adjustment_confirm(request, pk):
                     except ValueError as e:
                         raise _AdjustmentAbort(str(e))
                     total_cost += sum((c['total_cost'] for c in consumptions), Decimal('0'))
+                    _mark_reason(adj, line, ref)
 
                 if total_cost > Decimal('0'):
                     exp_acc = _get_system_account('5250')
@@ -1480,6 +1541,7 @@ def adjustment_confirm(request, pk):
                         notes=adj.reason,
                     )
                     total_cost += (base_qty * cost_per_base_unit)
+                    _mark_reason(adj, line, ref)
 
                 if total_cost > Decimal('0'):
                     inv_acc = _get_system_account('1140')
@@ -1645,6 +1707,8 @@ def stocktake_create(request):
         products_by_id = Product.objects.in_bulk(ids)
         snapshot = _stocktake_snapshot(warehouse, ids)
         new_lines = []
+        from apps.tenant.core import reasons as _reasons
+        stocktake_reasons = {c: _reasons.system(c) for c in ("ADJ_SURPLUS", "ADJ_SHORTAGE")}
         for pid, p_qty, cost in zip(product_ids, physical_qtys, unit_costs):
             if not pid or p_qty == '':
                 continue
@@ -1660,9 +1724,13 @@ def stocktake_create(request):
                     typed = Decimal(str(cost))
                     if abs(typed - server_cost) >= Decimal('0.01'):
                         c = typed
+                variance = phys_q - sys_q
                 new_lines.append(StockAdjustmentLine(
                     adjustment=adj, product=product, system_quantity=sys_q, physical_quantity=phys_q,
-                    quantity=phys_q - sys_q, unit_cost=c, conversion_factor=Decimal('1'),
+                    quantity=variance, unit_cost=c, conversion_factor=Decimal('1'),
+                    # the count says why on its own: «زيادة جرد» / «عجز جرد»
+                    reason_code=(stocktake_reasons['ADJ_SURPLUS'] if variance > 0
+                                 else stocktake_reasons['ADJ_SHORTAGE'] if variance < 0 else None),
                 ))
             except (InvalidOperation, ValueError):
                 continue
