@@ -192,5 +192,7 @@ def accounting_dashboard(request):
         # accounts with postings and no line in the financial statements («غير مصنّف»)
         'unclassified_accounts': len(__import__('apps.tenant.accounting.statement_lines', fromlist=['x'])
                                      .unclassified_with_postings()),
+        # a customer's / supplier's account outside the receivables / payables account (the wrong balance-sheet line)
+        'misplaced_partner_accounts': __import__('apps.tenant.accounting.partner_accounts', fromlist=['x']).misplaced(),
     }
     return render(request, 'accounting/accounting_dashboard.html', context)

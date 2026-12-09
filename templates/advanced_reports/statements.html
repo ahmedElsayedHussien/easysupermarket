@@ -52,10 +52,26 @@
     </div>
 </form>
 
+{% if defaults_missing %}
+<div class="alert alert-warning">
+    ⚠ الحسابات الرئيسية الافتراضية ({{ defaults_missing|join:"، " }}) مش متصنّفة للقوايم.
+    {% if can_classify %}<form method="post" action="{% url 'advanced_reports:statements_apply_defaults' %}" style="display: inline;">{% csrf_token %}<input type="hidden" name="query" value="{{ query }}"><button type="submit" class="btn btn-sm btn-primary">طبّق التصنيف الافتراضي</button></form>{% endif %}
+</div>
+{% endif %}
 {% if unclassified %}
 <div class="alert alert-warning" id="unclassified">
-    ⚠ {{ unclassified|length }} حساب عليه حركة ومش متصنّف للقوايم — بيظهروا في سطر «غير مصنّف» تحت نوعهم:
-    {% for a in unclassified %}<a href="{% url 'accounting:account_update' a.pk %}">{{ a.code }} {{ a.name }}</a>{% if not forloop.last %}، {% endif %}{% endfor %}
+    <details>
+        <summary style="cursor: pointer;">⚠ {{ unclassified|length }} حساب عليه حركة ومش متصنّف للقوايم — اعرضهم</summary>
+        <table class="data-table" style="margin-top: .5rem;">
+            <thead><tr><th>الكود</th><th>الاسم</th><th>النوع</th><th style="text-align: left;">الرصيد</th><th></th></tr></thead>
+            <tbody>
+            {% for a in unclassified %}<tr><td class="en">{{ a.code }}</td><td>{{ a.name }}</td><td>{{ a.get_account_type_display }}</td>
+                <td class="en" style="text-align: left;">{{ a.balance|floatformat:2 }}</td>
+                <td><a href="{% url 'accounting:account_update' a.pk %}">تعديل الحساب</a></td></tr>{% endfor %}
+            </tbody>
+        </table>
+    </details>
+    <a href="{% url 'accounting:chart_of_accounts' %}">صنّفهم من دليل الحسابات</a>
 </div>
 {% endif %}
 

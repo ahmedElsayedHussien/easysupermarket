@@ -181,9 +181,13 @@ def _display(c, data):
     return rows
 
 
-def _unclassified():
+UNCLASSIFIED_TYPES = {'income': ('REVENUE', 'EXPENSE'), 'balance': ('ASSET', 'LIABILITY', 'EQUITY')}
+
+
+def _unclassified(kind):
+    """The accounts with postings and no line — the ones this statement shows (the trial balance / cash flow: all)."""
     from apps.tenant.accounting.statement_lines import unclassified_with_postings
-    return unclassified_with_postings()
+    return unclassified_with_postings(UNCLASSIFIED_TYPES.get(kind))
 
 
 @reports_user
@@ -201,7 +205,9 @@ def statements(request):
         'periods': periods.periods_for(_Periods(c['as_of'])), 'compares': periods.compares_for(_Periods(c['as_of'])),
         'column_choices': COLUMNS[c['kind']], 'levels': LEVELS, 'data': data, 'query': _query(c),
         'branches': [] if c['restricted'] else list(Branch.objects.filter(is_active=True).values_list('pk', 'name')),
-        'no_branch': st.NO_BRANCH, 'unclassified': _unclassified(),
+        'no_branch': st.NO_BRANCH, 'unclassified': _unclassified(c['kind']),
+        'defaults_missing': __import__('apps.tenant.accounting.statement_lines', fromlist=['x']).defaults_missing(),
+        'can_classify': request.user.has_perm('accounting.change_account'),
         'excel_url': reverse('advanced_reports:statements') + '?' + _query(c) + '&export=excel',
         'saved_report': None,
     }
@@ -305,3 +311,15 @@ def _excel(request, c, data):
                             content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     response['Content-Disposition'] = f'attachment; filename="{c["kind"]}_statement.xlsx"'
     return response
+
+
+@reports_user
+@require_POST
+def statements_apply_defaults(request):
+    """«طبّق التصنيف الافتراضي»: the default chart's classification on its main accounts still unclassified."""
+    if not request.user.has_perm('accounting.change_account'):
+        raise Http404
+    from apps.tenant.accounting.statement_lines import apply_defaults
+    done = apply_defaults()
+    messages.success(request, f'اتصنّف {done} حساب بالتصنيف الافتراضي.')
+    return redirect(reverse('advanced_reports:statements') + '?' + request.POST.get('query', ''))

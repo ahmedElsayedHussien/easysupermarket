@@ -88,6 +88,16 @@
     <a class="lq-alert st-serious" href="{% url 'advanced_reports:statements' %}#unclassified">
       <div class="k">⚠️ حسابات عليها حركة ومش متصنّفة للقوايم</div><div class="v">{{ unclassified_accounts }}</div><div class="s">حساب — بيظهر في «غير مصنّف»</div></a>
     {% endif %}
+    {% if misplaced_partner_accounts %}
+    <details class="lq-alert st-serious" id="misplaced-partners">
+      <summary><div class="k">⚠️ حسابات عملاء / موردين تحت حساب غلط</div><div class="v">{{ misplaced_partner_accounts|length }}</div>
+        <div class="s">مكانها تحت الذمم — اعرضهم</div></summary>
+      <ul style="margin: .4rem 0; padding-inline-start: 1.2rem;">
+        {% for m in misplaced_partner_accounts %}<li>{{ m.account.code }} {{ m.account.name }} ({{ m.role }}) — تحت {{ m.parent.code|default:"—" }}، مكانه تحت {{ m.target.code }}{% if not m.movable %} — {{ m.why }}{% endif %}</li>{% endfor %}
+      </ul>
+      <div class="s">التصليح: <code>python manage.py fix_partner_accounts --dry-run</code> ثم <code>--apply</code> (نقل في الشجرة بس، القيود زي ما هي).</div>
+    </details>
+    {% endif %}
     {% if inventory_diff %}
     <a class="lq-alert st-critical" href="{% url 'core:report_trial_balance' %}">
       <div class="k">❗ فارق بين المخزون وحساب 1140</div><div class="v"><bdi dir="ltr">{{ inventory_diff|money }}</bdi></div><div class="s">راجع الدفعات والقيود</div></a>

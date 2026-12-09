@@ -39,10 +39,23 @@ DEFAULTS = {
 }
 
 
+# the default chart's main accounts: one of them unclassified = the defaults were never applied (the alert's button)
+MAIN_CODES = ('1100', '1200', '2100', '2200', '3000', '4100', '5100', '5200', '5300')
+
+
 def apply_defaults():
-    """The default classification on the accounts of these codes that have none yet (never changes a choice)."""
+    """The default classification on the accounts of these codes that have none yet (never changes a choice).
+    Returns how many accounts it classified."""
+    done = 0
     for code, line in DEFAULTS.items():
-        Account.objects.filter(code=code, statement_line='').update(statement_line=line)
+        done += Account.objects.filter(code=code, statement_line='').update(statement_line=line)
+    return done
+
+
+def defaults_missing():
+    """The default chart's main accounts that exist and are still unclassified."""
+    return list(Account.objects.filter(code__in=MAIN_CODES, statement_line='').order_by('code')
+                .values_list('code', flat=True))
 
 
 def line_map():
@@ -88,11 +101,19 @@ def resolve_statement_line(account):
     return inherited_from(account)[0]
 
 
-def unclassified_with_postings():
-    """The accounts with posted lines whose line is «غير مصنّف» (each type's own)."""
+def unclassified_with_postings(types=None):
+    """The accounts with posted lines whose line is «غير مصنّف» (of ``types``, else every type), each with its
+    balance in its own direction (``balance``) — one grouped query."""
+    from django.db.models import Sum
     from .models import JournalEntry, JournalItem
     lines = line_map()
-    used = set(JournalItem.objects.filter(entry__status=JournalEntry.POSTED).values_list('account_id', flat=True)
-               .distinct())
-    ids = [aid for aid in used if lines.get(aid) == UNCLASSIFIED]
-    return list(Account.objects.filter(pk__in=ids).order_by('code'))
+    qs = JournalItem.objects.filter(entry__status=JournalEntry.POSTED)
+    if types:
+        qs = qs.filter(account__account_type__in=types)
+    sums = {r['account_id']: (r['d'] or 0) - (r['c'] or 0)
+            for r in qs.values('account_id').annotate(d=Sum('debit'), c=Sum('credit')).order_by()}
+    ids = [aid for aid in sums if lines.get(aid) == UNCLASSIFIED]
+    out = list(Account.objects.filter(pk__in=ids).order_by('code'))
+    for acc in out:
+        acc.balance = sums[acc.pk] if acc.normal_balance == 'DEBIT' else -sums[acc.pk]
+    return out
