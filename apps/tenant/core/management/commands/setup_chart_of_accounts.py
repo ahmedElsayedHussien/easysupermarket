@@ -168,6 +168,10 @@ def setup_chart_of_accounts_data():
 
     Account.objects.rebuild()
 
+    # the financial statements' lines of the main accounts — only those still unclassified (a choice stays)
+    from apps.tenant.accounting.statement_lines import apply_defaults
+    apply_defaults()
+
     # ── Auto-link / heal all existing Treasuries, BankAccounts, and EWallets
     try:
         from apps.tenant.accounting.models import Treasury, BankAccount, EWallet

@@ -123,9 +123,14 @@ def income_statement(date_from=None, date_to=None):
 
 
 # ------------------------------------------------------------------------------------------------ trial balance
-def trial_balance(date_from=None, date_to=None):
-    """Per account: opening (before date_from), the period's debit / credit, closing — one aggregate query."""
+def trial_balance(date_from=None, date_to=None, branch=None):
+    """Per account: opening (before date_from), the period's debit / credit, closing — one aggregate query.
+    ``branch``: the entries of one branch (JournalEntry.branch; NO_BRANCH: those without one)."""
     items = _items(None, date_to)
+    if branch == NO_BRANCH:
+        items = items.filter(entry__branch__isnull=True)
+    elif branch:
+        items = items.filter(entry__branch_id=branch)
     if date_from:
         before, inside = Q(entry__date__lt=date_from), Q(entry__date__gte=date_from)
     else:
@@ -199,3 +204,306 @@ def balance_sheet(as_of=None):
         'difference': total_assets - total_liabilities_and_equity,
         'is_balanced': total_assets == total_liabilities_and_equity,
     }
+
+
+# ================================================================================================================
+# The statements by their lines (statement_lines), in columns — the advanced reports' «القوائم المالية»
+# ================================================================================================================
+COLUMN_KINDS = ('month', 'quarter', 'year', 'branch')
+NO_BRANCH = 'none'
+MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر',
+          'ديسمبر']
+
+
+def _month_starts(date_from, date_to, step):
+    d = date_from.replace(day=1)
+    if step == 3:
+        d = d.replace(month=(d.month - 1) // 3 * 3 + 1)
+    out = []
+    while d <= date_to:
+        out.append(d)
+        m = d.month - 1 + step
+        d = d.replace(year=d.year + m // 12, month=m % 12 + 1)
+    return out
+
+
+def statement_columns(date_from, date_to, kind, present=()):
+    """[{'key', 'label', 'from', 'to', 'branch'}] — every month / quarter / year of the period (an empty one too), or
+    each branch with postings (and «من غير فرع» for entries without one). None: one column, the period."""
+    if kind == 'month':
+        starts = _month_starts(date_from, date_to, 1)
+        return [{'key': s, 'label': f'{MONTHS[s.month - 1]} {s.year}', 'from': max(s, date_from),
+                 'to': min(_month_end(s), date_to)} for s in starts]
+    if kind == 'quarter':
+        starts = _month_starts(date_from, date_to, 3)
+        return [{'key': s, 'label': f'الربع {(s.month - 1) // 3 + 1} — {s.year}', 'from': max(s, date_from),
+                 'to': min(_month_end(s.replace(month=s.month + 2)), date_to)} for s in starts]
+    if kind == 'year':
+        return [{'key': y, 'label': str(y), 'from': max(datetime.date(y, 1, 1), date_from),
+                 'to': min(datetime.date(y, 12, 31), date_to)} for y in range(date_from.year, date_to.year + 1)]
+    if kind == 'branch':
+        from apps.tenant.core.models import Branch
+        names = dict(Branch.objects.filter(pk__in=[p for p in present if p]).values_list('pk', 'name'))
+        cols = [{'key': pk, 'label': names[pk], 'from': date_from, 'to': date_to, 'branch': pk}
+                for pk in sorted(names, key=lambda k: names[k])]
+        if None in present:
+            cols.append({'key': None, 'label': 'من غير فرع', 'from': date_from, 'to': date_to, 'branch': NO_BRANCH})
+        return cols
+    return [{'key': 'total', 'label': 'الإجمالي', 'from': date_from, 'to': date_to}]
+
+
+def _month_end(d):
+    nxt = d.replace(day=28) + datetime.timedelta(days=4)
+    return nxt - datetime.timedelta(days=nxt.day)
+
+
+def _grouped(qs, kind):
+    """{account id: {column key: (debit, credit)}} — ONE grouped query (account × column)."""
+    from django.db.models import F
+    from django.db.models.functions import ExtractYear, TruncMonth, TruncQuarter
+    group = {'month': TruncMonth('entry__date'), 'quarter': TruncQuarter('entry__date'),
+             'year': ExtractYear('entry__date'), 'branch': F('entry__branch_id')}.get(kind)
+    out = {}
+    if group is None:
+        for r in qs.values('account_id').annotate(d=Sum('debit'), c=Sum('credit')).order_by():
+            out.setdefault(r['account_id'], {})['total'] = (r['d'] or ZERO, r['c'] or ZERO)
+        return out
+    for r in qs.annotate(col=group).values('account_id', 'col').annotate(d=Sum('debit'), c=Sum('credit')).order_by():
+        key = r['col']
+        if isinstance(key, datetime.datetime):
+            key = key.date()
+        out.setdefault(r['account_id'], {})[key] = (r['d'] or ZERO, r['c'] or ZERO)
+    return out
+
+
+def _accounts():
+    from .statement_lines import line_map
+    lines = line_map()
+    rows = {r['id']: r for r in Account.objects.values('id', 'parent_id', 'code', 'name', 'account_type',
+                                                       'is_contra', 'is_contra_revenue', 'level')}
+    for aid, r in rows.items():
+        r['line'] = lines.get(aid, '')
+    return rows
+
+
+def _tree(section_key, ids, rows, values_of, ncols):
+    """The section's accounts as a tree (the accounts, and their parents in the same section), each node with its
+    own + its descendants' values; depth-first by code."""
+    in_section = set(ids)
+    nodes, children = {}, {}
+
+    def node(aid):
+        if aid not in nodes:
+            r = rows[aid]
+            nodes[aid] = {'kind': 'account', 'account_id': aid, 'code': r['code'], 'label': f"{r['code']} - {r['name']}",
+                          'values': [ZERO] * ncols, 'section': section_key, 'ids': set(),
+                          'account_type': r['account_type']}
+        return nodes[aid]
+    for aid in ids:
+        vals = values_of(aid)
+        cur = aid
+        while cur is not None:
+            n = node(cur)
+            n['values'] = [a + b for a, b in zip(n['values'], vals)]
+            n['ids'].add(aid)                                   # the accounts its figure is the sum of
+            parent = rows[cur]['parent_id']
+            if parent is None or parent not in rows or not (parent in in_section or rows[parent]['_sec'] == section_key):
+                break
+            children.setdefault(parent, set()).add(cur)
+            cur = parent
+    has_parent = set().union(*children.values()) if children else set()
+    roots = sorted((aid for aid in nodes if aid not in has_parent), key=lambda a: rows[a]['code'])
+    out = []
+
+    def walk(aid, level, parent_key):
+        n = nodes[aid]
+        n['level'], n['parent'] = level, parent_key
+        n['key'] = f'a{aid}'
+        n['has_children'] = bool(children.get(aid))
+        out.append(n)
+        for child in sorted(children.get(aid, ()), key=lambda a: rows[a]['code']):
+            walk(child, level + 1, n['key'])
+    for aid in roots:
+        walk(aid, 1, section_key)
+    return out
+
+
+INCOME_SECTIONS = [
+    ('OPERATING_REVENUE', 'إيرادات النشاط', +1), ('CONTRA_REVENUE', 'المردودات والخصومات', +1),
+    ('=net_sales', 'صافي المبيعات', None),
+    ('COGS', 'تكلفة المبيعات', -1), ('=gross_profit', 'مجمل الربح', None),
+    ('SELLING', 'مصروفات البيع والتوزيع', -1), ('ADMIN', 'المصروفات الإدارية والعمومية', -1),
+    ('=operating_profit', 'ربح التشغيل', None),
+    ('OTHER_INCOME', 'إيرادات أخرى', +1), ('UNCLASSIFIED_REVENUE', 'إيرادات غير مصنّفة', +1),
+    ('OTHER_EXPENSE', 'مصروفات أخرى', -1), ('FINANCE', 'مصروفات تمويلية', -1),
+    ('UNCLASSIFIED_EXPENSE', 'مصروفات غير مصنّفة', -1),
+    ('=before_tax', 'صافي الربح قبل الضريبة', None),
+    ('INCOME_TAX', 'ضريبة الدخل', -1), ('=net_profit', 'صافي الربح', None),
+]
+
+
+def _income_section(r):
+    if r['account_type'] == Account.REVENUE and r['is_contra_revenue']:
+        return 'CONTRA_REVENUE'
+    if r['line']:
+        return r['line']
+    return 'UNCLASSIFIED_REVENUE' if r['account_type'] == Account.REVENUE else 'UNCLASSIFIED_EXPENSE'
+
+
+def _build(sections, rows, sums, cols, sign_of, section_of, show_zero=False):
+    """The statement's lines: a section header with its accounts (a tree) and its total; a total line (=key) is
+    the running sum of the sections above it, each by its sign."""
+    ncols = len(cols)
+    keys = [c['key'] for c in cols]
+    for aid, r in rows.items():
+        r['_sec'] = section_of(r) if r['account_type'] in sign_of else None
+
+    def values_of(aid):
+        by_col = sums.get(aid, {})
+        sign = sign_of[rows[aid]['account_type']]
+        return [(by_col[k][0] - by_col[k][1]) * sign if k in by_col else ZERO for k in keys]
+    lines, running, totals = [], [ZERO] * ncols, {}
+    for key, label, sign in sections:
+        if key.startswith('='):
+            totals[key[1:]] = list(running)
+            lines.append({'kind': 'total', 'key': key[1:], 'label': label, 'values': list(running), 'level': 0})
+            continue
+        ids = [aid for aid, r in rows.items() if r['_sec'] == key and (aid in sums or show_zero)]
+        accounts = _tree(key, ids, rows, values_of, ncols)
+        values = [sum((n['values'][i] for n in accounts if n['level'] == 1), ZERO) for i in range(ncols)]
+        if not accounts and key.startswith('UNCLASSIFIED') and not show_zero:
+            continue
+        lines.append({'kind': 'section', 'key': key, 'label': label, 'values': values, 'level': 0,
+                      'has_children': bool(accounts)})
+        lines += accounts
+        running = [a + b * sign for a, b in zip(running, values)]
+    return lines, totals
+
+
+def statement_income(date_from=None, date_to=None, columns=None, branch=None, show_zero=False):
+    """قايمة الدخل by its lines: صافي المبيعات ← تكلفة المبيعات ← مجمل الربح ← البيع والتوزيع ← الإدارية ← ربح
+    التشغيل ← إيرادات أخرى ← مصروفات أخرى وتمويلية ← قبل الضريبة ← ضريبة الدخل ← صافي الربح; each line's
+    accounts as a tree. ``columns``: None / month / quarter / year / branch — every column from ONE grouped query.
+    ``branch``: an entry's own branch (JournalEntry.branch), NO_BRANCH for entries without one. Without the
+    fiscal-year closing entries (like income_statement)."""
+    date_from = date_from or year_start()
+    date_to = date_to or timezone.localdate()
+    qs = _items(date_from, date_to, (Account.REVENUE, Account.EXPENSE), without_closing=True)
+    if branch == NO_BRANCH:
+        qs = qs.filter(entry__branch__isnull=True)
+    elif branch:
+        qs = qs.filter(entry__branch_id=branch)
+    sums = _grouped(qs, columns if columns in COLUMN_KINDS else None)
+    present = {k for by_col in sums.values() for k in by_col} if columns == 'branch' else ()
+    cols = statement_columns(date_from, date_to, columns if columns in COLUMN_KINDS else None, present)
+    rows = _accounts()
+    lines, totals = _build(INCOME_SECTIONS, rows, sums, cols,
+                           {Account.REVENUE: Decimal('-1'), Account.EXPENSE: Decimal('1')}, _income_section, show_zero)
+    # a revenue's balance is credit − debit: values_of used debit − credit × −1
+    return {'kind': 'income', 'title': 'قائمة الدخل', 'date_from': date_from, 'date_to': date_to,
+            'columns': cols, 'lines': lines, 'totals': totals, 'base': totals['net_sales'],
+            'net_profit': totals['net_profit']}
+
+
+BALANCE_SECTIONS = [
+    ('CURRENT_ASSET', 'الأصول المتداولة', +1), ('NON_CURRENT_ASSET', 'الأصول غير المتداولة', +1),
+    ('UNCLASSIFIED_ASSET', 'أصول غير مصنّفة', +1), ('=total_assets', 'إجمالي الأصول', None),
+]
+LIABILITY_SECTIONS = [
+    ('CURRENT_LIABILITY', 'الخصوم المتداولة', +1), ('NON_CURRENT_LIABILITY', 'الخصوم طويلة الأجل', +1),
+    ('UNCLASSIFIED_LIABILITY', 'خصوم غير مصنّفة', +1), ('=total_liabilities', 'إجمالي الخصوم', None),
+    ('EQUITY', 'حقوق الملكية', +1), ('UNCLASSIFIED_EQUITY', 'حقوق ملكية غير مصنّفة', +1),
+]
+
+
+def _balance_section(r):
+    if r['line']:
+        return r['line']
+    return {Account.ASSET: 'UNCLASSIFIED_ASSET', Account.LIABILITY: 'UNCLASSIFIED_LIABILITY',
+            Account.EQUITY: 'UNCLASSIFIED_EQUITY'}[r['account_type']]
+
+
+def statement_balance(as_of=None, dates=None, show_zero=False):
+    """الميزانية on one date or several (``dates``: the columns, newest first) — ONE query: each account's balance
+    up to each date. Assets = liabilities + equity + the open period's profit (revenue − expenses not closed yet
+    into retained earnings), in every column."""
+    as_of = as_of or timezone.localdate()
+    dates = list(dates or [as_of])
+    agg = {}
+    for i, d in enumerate(dates):
+        agg[f'd{i}'] = Sum('debit', filter=Q(entry__date__lte=d))
+        agg[f'c{i}'] = Sum('credit', filter=Q(entry__date__lte=d))
+    sums = {}
+    for r in _items(None, max(dates)).values('account_id').annotate(**agg).order_by():
+        sums[r['account_id']] = {i: (r[f'd{i}'] or ZERO, r[f'c{i}'] or ZERO) for i in range(len(dates))}
+    cols = [{'key': i, 'label': d.isoformat(), 'from': None, 'to': d} for i, d in enumerate(dates)]
+    rows = _accounts()
+    assets, totals_a = _build(BALANCE_SECTIONS, rows, sums, cols, {Account.ASSET: Decimal('1')}, _balance_section,
+                              show_zero)
+    liab, totals_l = _build(LIABILITY_SECTIONS, rows, sums, cols,
+                            {Account.LIABILITY: Decimal('-1'), Account.EQUITY: Decimal('-1')}, _balance_section,
+                            show_zero)
+    ncols = len(cols)
+    profit = [ZERO] * ncols
+    for aid, by_col in sums.items():
+        t = rows[aid]['account_type']
+        if t in (Account.REVENUE, Account.EXPENSE):
+            for i in range(ncols):
+                d, c = by_col.get(i, (ZERO, ZERO))
+                profit[i] += c - d
+    total_l = totals_l['total_liabilities']
+    equity = [sum((line['values'][i] for line in liab if line['kind'] == 'section'
+                   and line['key'] in ('EQUITY', 'UNCLASSIFIED_EQUITY')), ZERO) for i in range(ncols)]
+    total_equity = [e + p for e, p in zip(equity, profit)]
+    total_le = [a + b for a, b in zip(total_l, total_equity)]
+    lines = assets + liab + [
+        {'kind': 'section', 'key': 'OPEN_PROFIT', 'label': 'ربح الفترة المفتوحة (لسه ما اتقفلش)', 'values': profit,
+         'level': 0, 'has_children': False},
+        {'kind': 'total', 'key': 'total_equity', 'label': 'إجمالي حقوق الملكية', 'values': total_equity, 'level': 0},
+        {'kind': 'total', 'key': 'total_liabilities_and_equity', 'label': 'إجمالي الخصوم وحقوق الملكية',
+         'values': total_le, 'level': 0},
+    ]
+    totals = {'total_assets': totals_a['total_assets'], 'total_liabilities': total_l,
+              'total_equity': total_equity, 'total_liabilities_and_equity': total_le, 'open_profit': profit}
+    return {'kind': 'balance', 'title': 'الميزانية العمومية', 'as_of': as_of, 'columns': cols, 'lines': lines,
+            'totals': totals, 'base': totals['total_assets'],
+            'balanced': [a == b for a, b in zip(totals['total_assets'], total_le)]}
+
+
+def trial_balance_levels(date_from=None, date_to=None, level=None, branch=None):
+    """trial_balance rolled up to the accounts of ``level`` (1 = the roots; deeper accounts add into their parent of
+    that level), with the totals — the same figures, fewer lines."""
+    tb = trial_balance(date_from, date_to, branch)
+    if not level:
+        return tb
+    info = {r['id']: r for r in Account.objects.values('id', 'parent_id', 'level', 'code', 'name', 'account_type')}
+    types = dict(Account.ACCOUNT_TYPES)
+
+    def ancestor(aid):
+        while info[aid]['level'] > level - 1 and info[aid]['parent_id']:
+            aid = info[aid]['parent_id']
+        return aid
+    rolled = {}
+    for a in tb['accounts']:
+        top = ancestor(a['id'])
+        r = info[top]
+        row = rolled.setdefault(top, {'id': top, 'code': r['code'], 'name': r['name'],
+                                      'type': types.get(r['account_type'], r['account_type']),
+                                      **{k: ZERO for k in ('opening', 'debit', 'credit', 'close')}})
+        row['opening'] += a['opening_debit'] - a['opening_credit']
+        row['debit'] += a['debit']
+        row['credit'] += a['credit']
+        row['close'] += a['net_debit'] - a['net_credit']
+    accounts = []
+    for row in sorted(rolled.values(), key=lambda r: r['code']):
+        op, close = row.pop('opening'), row.pop('close')
+        accounts.append({**row, 'opening_debit': op if op > 0 else ZERO, 'opening_credit': -op if op < 0 else ZERO,
+                         'net_debit': close if close > 0 else ZERO, 'net_credit': -close if close < 0 else ZERO})
+    return {**tb, 'accounts': accounts, 'level': level}
+
+
+def cash_flow_columns(date_from, date_to, kind=None):
+    """قائمة التدفقات النقدية (accounting.cash_flow), in columns of a month / a quarter: [(column, its statement)]."""
+    from .cash_flow import cash_flow
+    return [(col, cash_flow(col['from'], col['to']))
+            for col in statement_columns(date_from, date_to, kind if kind in ('month', 'quarter') else None)]

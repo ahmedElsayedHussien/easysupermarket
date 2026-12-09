@@ -108,9 +108,19 @@ class OpenPeriodDateMixin:
 
 
 class AccountForm(BaseGlassForm):
+    def clean_statement_line(self):
+        """A line of the account's own type (a revenue account is never «أصول متداولة»)."""
+        from .statement_lines import BY_TYPE
+        line = self.cleaned_data.get('statement_line') or ''
+        kind = self.cleaned_data.get('account_type') or getattr(self.instance, 'account_type', None)
+        if line and line not in BY_TYPE.get(kind, ()):
+            raise forms.ValidationError('البند ده مش من نوع الحساب.')
+        return line
+
     class Meta:
         model = Account
-        fields = ['code', 'name', 'account_type', 'parent', 'allow_reconcile', 'is_cogs', 'is_contra_revenue', 'is_contra', 'allow_direct_payment', 'description']
+        fields = ['code', 'name', 'account_type', 'parent', 'statement_line', 'allow_reconcile', 'is_cogs',
+                  'is_contra_revenue', 'is_contra', 'allow_direct_payment', 'description']
         widgets = {
             'description': forms.Textarea(attrs={'rows': 2}),
         }
@@ -119,6 +129,16 @@ class AccountForm(BaseGlassForm):
         super().__init__(*args, **kwargs)
         from django.db.models import Exists, OuterRef, Q
         from .models import JournalItem
+        if 'statement_line' in self.fields:
+            self.fields['statement_line'].help_text = ('بنده في قايمة الدخل / الميزانية. فاضي = موروث من أقرب حساب أب '
+                                                       'متصنّف.')
+            if self.instance and self.instance.pk and not self.instance.statement_line:
+                from .statement_lines import LINES, inherited_from
+                line, parent = inherited_from(self.instance)
+                self.fields['statement_line'].help_text = (
+                    f'موروث من «{parent.code} - {parent.name}»: {LINES[line]}.' if parent is not None
+                    else f'{LINES[line]} (حساب تكلفة).' if line else
+                    '⚠ غير مصنّف — مفيش حساب أب متصنّف؛ هيظهر في «غير مصنّف» في القوايم.')
         # Show main/group accounts only (accounts with children OR main category levels 0, 1, 2) — never an account
         # with postings of its own (the model refuses it too)
         qs = Account.objects.filter(is_active=True).filter(

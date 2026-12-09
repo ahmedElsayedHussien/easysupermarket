@@ -189,5 +189,8 @@ def accounting_dashboard(request):
         'recent_entries': recent_entries,
         'stock_value_alerts': (StockValueAlert.objects.filter(reviewed=False).count()
                                if request.user.has_perm('accounting.view_stockvaluealert') else None),
+        # accounts with postings and no line in the financial statements («غير مصنّف»)
+        'unclassified_accounts': len(__import__('apps.tenant.accounting.statement_lines', fromlist=['x'])
+                                     .unclassified_with_postings()),
     }
     return render(request, 'accounting/accounting_dashboard.html', context)

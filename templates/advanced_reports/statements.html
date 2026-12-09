@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<div class="content-header">
+    <div class="content-title">
+        <h1>📑 {{ title }}</h1>
+        <p>{% if c.as_of %}في {{ c.date_to|date:"Y-m-d" }}{% else %}من {{ c.date_from|date:"Y-m-d" }} إلى {{ c.date_to|date:"Y-m-d" }}{% endif %} — المبالغ بالجنيه المصري</p>
+    </div>
+    <div class="content-actions">
+        <a href="{% url 'advanced_reports:index' %}" class="btn btn-orange">⬅️ تقارير متقدمة</a>
+        <a href="{{ excel_url }}" class="btn btn-success">📊 Excel</a>
+        <button onclick="window.print()" class="btn btn-primary">🖨️ طباعة</button>
+    </div>
+</div>
+
+<form method="get" class="card builder-card" style="margin-bottom: 1rem;" id="st-form">
+    {% if saved_report %}<input type="hidden" name="saved" value="{{ saved_report.pk }}">{% endif %}
+    <div style="display: flex; gap: .75rem; flex-wrap: wrap; align-items: flex-end;">
+        <div class="form-group"><label class="form-label">القايمة</label>
+            <select name="kind" class="form-control" onchange="this.form.submit()">
+                {% for k, lbl in kinds %}<option value="{{ k }}" {% if k == c.kind %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
+            </select></div>
+        <div class="form-group"><label class="form-label">{% if c.as_of %}في تاريخ{% else %}الفترة{% endif %}</label>
+            <select name="period" class="form-control">
+                {% for k, lbl in periods %}<option value="{{ k }}" {% if k == c.period %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
+            </select></div>
+        {% if not c.as_of %}<div class="form-group"><label class="form-label">من</label><input type="date" name="date_from" class="form-control" value="{{ c.date_from|date:'Y-m-d' }}"></div>{% endif %}
+        <div class="form-group"><label class="form-label">{% if c.as_of %}التاريخ{% else %}إلى{% endif %}</label><input type="date" name="date_to" class="form-control" value="{{ c.date_to|date:'Y-m-d' }}"></div>
+        {% if column_choices|length > 1 %}<div class="form-group"><label class="form-label">الأعمدة</label>
+            <select name="columns" class="form-control">
+                {% for k, lbl in column_choices %}{% if not c.restricted or k != 'branch' %}<option value="{{ k }}" {% if k == c.columns %}selected{% endif %}>{{ lbl }}</option>{% endif %}{% endfor %}
+            </select></div>{% endif %}
+        {% if c.kind == 'income' or c.kind == 'balance' %}<div class="form-group"><label class="form-label">المقارنة</label>
+            <select name="compare" class="form-control">
+                {% for k, lbl in compares %}<option value="{{ k }}" {% if k == c.compare %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
+            </select></div>{% endif %}
+        {% if c.kind != 'cash' %}<div class="form-group"><label class="form-label">مستوى التفصيل</label>
+            <select name="level" class="form-control">
+                {% for k, lbl in levels %}<option value="{{ k }}" {% if k == c.level %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
+            </select></div>{% endif %}
+        {% if c.kind == 'income' or c.kind == 'trial' %}{% if not c.restricted %}<div class="form-group"><label class="form-label">الفرع</label>
+            <select name="branch" class="form-control">
+                <option value="">كل الفروع</option>
+                {% for pk, name in branches %}<option value="{{ pk }}" {% if c.branch == pk|stringformat:'s' %}selected{% endif %}>{{ name }}</option>{% endfor %}
+                <option value="{{ no_branch }}" {% if c.branch == no_branch %}selected{% endif %}>من غير فرع</option>
+            </select></div>{% endif %}{% endif %}
+        {% if c.kind == 'income' or c.kind == 'balance' %}
+        <label style="display: inline-flex; gap: .3rem; align-items: center;"><input type="checkbox" name="vertical" value="1" {% if c.vertical %}checked{% endif %}> التحليل الرأسي %</label>
+        <label style="display: inline-flex; gap: .3rem; align-items: center;"><input type="checkbox" name="zero" value="1" {% if c.zero %}checked{% endif %}> إظهار الصفري</label>
+        {% endif %}
+        <button type="submit" class="btn btn-primary">عرض</button>
+    </div>
+</form>
+
+{% if unclassified %}
+<div class="alert alert-warning" id="unclassified">
+    ⚠ {{ unclassified|length }} حساب عليه حركة ومش متصنّف للقوايم — بيظهروا في سطر «غير مصنّف» تحت نوعهم:
+    {% for a in unclassified %}<a href="{% url 'accounting:account_update' a.pk %}">{{ a.code }} {{ a.name }}</a>{% if not forloop.last %}، {% endif %}{% endfor %}
+</div>
+{% endif %}
+
+<div class="card st-print">
+    <div class="st-print-head">
+        <div>{{ company_name }}</div><div>{{ title }}</div>
+        <div>{% if c.as_of %}في {{ c.date_to|date:"Y-m-d" }}{% else %}عن الفترة من {{ c.date_from|date:"Y-m-d" }} إلى {{ c.date_to|date:"Y-m-d" }}{% endif %}</div>
+        <div>المبالغ بالجنيه المصري</div>
+    </div>
+    <div class="table-container">
+    {% if rows %}
+    {% if balance_checks %}<div style="padding: .5rem .75rem;">{% for label, ok in balance_checks %}<span class="badge {% if ok %}badge-success{% else %}badge-danger{% endif %}">{{ label }}: {% if ok %}✔ متوازنة{% else %}✖ مش متوازنة{% endif %}</span> {% endfor %}</div>{% endif %}
+    <table class="data-table" id="st-table">
+        <thead><tr>
+            <th>البيان</th>
+            {% for col in data.columns %}<th style="text-align: left;">{{ col.label }}</th>{% endfor %}
+            {% if c.vertical %}{% for col in data.columns %}<th style="text-align: left;">% {{ col.label }}</th>{% endfor %}{% endif %}
+            {% if data.compare %}<th style="text-align: left;">{% if c.as_of %}في {{ data.compare.to|date:"Y-m-d" }}{% else %}{{ data.compare.from|date:"Y-m-d" }} – {{ data.compare.to|date:"Y-m-d" }}{% endif %}</th><th style="text-align: left;">الفرق</th><th style="text-align: left;">الفرق %</th>{% endif %}
+        </tr></thead>
+        <tbody>
+        {% for r in rows %}
+        <tr class="st-{{ r.kind }}" data-key="{{ r.key }}" data-parent="{{ r.parent }}"{% if r.hidden %} hidden{% endif %}>
+            <td style="padding-inline-start: {{ r.level }}.2rem;">
+                {% if r.has_children and r.kind != 'total' %}<button type="button" class="st-toggle" data-key="{{ r.key }}" aria-label="فتح / قفل">▾</button>{% endif %}
+                {{ r.label }}
+            </td>
+            {% for cell in r.cells %}<td class="en" style="text-align: left;">{% if cell.link %}<a href="{{ cell.link }}" title="سطور القيود">{{ cell.text }}</a>{% else %}{{ cell.text }}{% endif %}</td>{% endfor %}
+            {% if c.vertical %}{% for cell in r.cells %}<td class="en" style="text-align: left; color: var(--text-muted);">{{ cell.pct }}</td>{% endfor %}{% endif %}
+            {% if r.compare %}<td class="en" style="text-align: left;">{{ r.compare.prev }}</td><td class="en" style="text-align: left;">{{ r.compare.diff }}</td><td class="en" style="text-align: left;">{{ r.compare.pct }}</td>{% endif %}
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% elif c.kind == 'trial' %}
+    <table class="data-table">
+        <thead><tr><th>الكود</th><th>الحساب</th><th>النوع</th><th>أول المدة مدين</th><th>أول المدة دائن</th><th>حركة مدين</th><th>حركة دائن</th><th>آخر المدة مدين</th><th>آخر المدة دائن</th></tr></thead>
+        <tbody>
+        {% for a in data.accounts %}<tr><td class="en">{{ a.code }}</td><td>{{ a.name }}</td><td>{{ a.type }}</td>
+            <td class="en">{{ a.opening_debit|floatformat:2 }}</td><td class="en">{{ a.opening_credit|floatformat:2 }}</td>
+            <td class="en">{{ a.debit|floatformat:2 }}</td><td class="en">{{ a.credit|floatformat:2 }}</td>
+            <td class="en">{{ a.net_debit|floatformat:2 }}</td><td class="en">{{ a.net_credit|floatformat:2 }}</td></tr>
+        {% empty %}<tr><td colspan="9" style="text-align: center;">مفيش حركة في الفترة دي</td></tr>{% endfor %}
+        </tbody>
+        <tfoot><tr class="st-total"><td></td><td>الإجمالي</td><td></td>
+            <td class="en">{{ data.total_opening_debit|floatformat:2 }}</td><td class="en">{{ data.total_opening_credit|floatformat:2 }}</td>
+            <td class="en">{{ data.total_debit|floatformat:2 }}</td><td class="en">{{ data.total_credit|floatformat:2 }}</td>
+            <td class="en">{{ data.total_net_debit|floatformat:2 }}</td><td class="en">{{ data.total_net_credit|floatformat:2 }}</td></tr></tfoot>
+    </table>
+    {% else %}
+    <table class="data-table">
+        <thead><tr><th>البيان</th>{% for col, flow in data.columns_cash %}<th style="text-align: left;">{{ col.label }}</th>{% endfor %}</tr></thead>
+        <tbody>
+        <tr class="st-total"><td>رصيد أول المدة</td>{% for col, flow in data.columns_cash %}<td class="en" style="text-align: left;">{{ flow.opening|floatformat:2 }}</td>{% endfor %}</tr>
+        {% with first=data.columns_cash.0.1 %}{% for sec in first.sections %}
+        <tr class="st-section"><td>{{ sec.label }}</td>{% for col, flow in data.columns_cash %}{% for s in flow.sections %}{% if s.key == sec.key %}<td class="en" style="text-align: left;">{{ s.net|floatformat:2 }}</td>{% endif %}{% endfor %}{% endfor %}</tr>
+        {% endfor %}{% endwith %}
+        <tr class="st-total"><td>صافي التغير في النقدية</td>{% for col, flow in data.columns_cash %}<td class="en" style="text-align: left;">{{ flow.change|floatformat:2 }}</td>{% endfor %}</tr>
+        <tr class="st-total"><td>رصيد آخر المدة</td>{% for col, flow in data.columns_cash %}<td class="en" style="text-align: left;">{{ flow.closing|floatformat:2 }}</td>{% endfor %}</tr>
+        </tbody>
+    </table>
+    {% endif %}
+    </div>
+</div>
+
+<form method="post" action="{% url 'advanced_reports:statements_save' %}" class="card builder-card" style="margin-top: 1rem; display: flex; gap: .75rem; align-items: flex-end; flex-wrap: wrap;">
+    {% csrf_token %}<input type="hidden" name="query" value="{{ query }}">
+    <div class="form-group" style="min-width: 240px;"><label class="form-label">احفظ كتقرير مفضل</label><input type="text" name="name" class="form-control" maxlength="150" placeholder="اسم التقرير" required></div>
+    <button type="submit" class="btn btn-success">💾 احفظ</button>
+</form>
+
+<script>
+// ▶ / ▾ : open / close a line's accounts (the total lines never close)
+document.querySelectorAll('.st-toggle').forEach(function (b) {
+    var rows = Array.prototype.slice.call(document.querySelectorAll('#st-table tbody tr'));
+    function kids(key) { return rows.filter(function (r) { return r.dataset.parent === key; }); }
+    function hide(key) { kids(key).forEach(function (r) { r.hidden = true; hide(r.dataset.key); }); }
+    var first = kids(b.dataset.key)[0];
+    b.textContent = first && first.hidden ? '▸' : '▾';
+    b.addEventListener('click', function () {
+        var closed = b.textContent === '▾';
+        if (closed) { hide(b.dataset.key); } else { kids(b.dataset.key).forEach(function (r) { r.hidden = false; }); }
+        b.textContent = closed ? '▸' : '▾';
+        rows.forEach(function (r) {
+            var t = r.querySelector('.st-toggle');
+            if (t && t !== b) {
+                var k = kids(t.dataset.key)[0];
+                t.textContent = k && k.hidden ? '▸' : '▾';
+            }
+        });
+    });
+});
+</script>
+<style>
+.st-section td { font-weight: bold; background: rgba(127,127,127,.06); }
+.st-total td { font-weight: 800; border-top: 2px solid var(--border-bright, #888); }
+.st-toggle { background: none; border: 0; cursor: pointer; color: inherit; padding: 0 .25rem; }
+.st-print-head { display: none; }
+@media print {
+  .builder-card, .content-actions, .alert, .st-toggle, .content-header { display: none !important; }
+  .st-print-head { display: block; text-align: center; font-weight: bold; margin-bottom: .75rem; }
+  #st-table tr[hidden] { display: none; }
+}
+</style>
+{% endblock %}

@@ -1,11 +1,13 @@
 from django.urls import path
 
-from . import views
+from . import statements_views, views
 
 app_name = 'advanced_reports'
 
 urlpatterns = [
     path('', views.index, name='index'),
+    path('statements/', statements_views.statements, name='statements'),
+    path('statements/save/', statements_views.statements_save, name='statements_save'),
     path('r/<slug:key>/', views.preset, name='preset'),
     path('s/<slug:dataset>/', views.source, name='source'),
     path('s/<slug:dataset>/options/<slug:dim>/', views.options, name='options'),

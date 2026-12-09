@@ -126,6 +126,14 @@ def index(request):
         ds = DATASETS.get(s.dataset)
         if ds is not None and ds.allowed(user):
             sections[ds.section or ds.label]['saved'].append({'report': s, 'source': ds.label})
+    if user.has_perm('core.view_accounting_reports'):             # «القوائم المالية»: computed by accounting
+        from .statements_views import KINDS, SAVED_DATASET
+        sections['القوائم المالية'] = {
+            'sources': [{'label': label, 'url': reverse('advanced_reports:statements') + f'?kind={key}'}
+                        for key, label in KINDS],
+            'presets': [], 'saved': [{'report': s, 'source': 'القوائم المالية'}
+                                     for s in SavedReport.visible_to(user).filter(dataset=SAVED_DATASET)
+                                     .select_related('owner')]}
     return render(request, 'advanced_reports/index.html', {'title': 'تقارير متقدمة', 'sections': sections})
 
 
@@ -442,6 +450,12 @@ def saved_update(request, pk):
 @reports_user
 def saved(request, pk):
     report = get_object_or_404(SavedReport.visible_to(request.user), pk=pk)
+    if report.dataset == 'statements':                       # «القوائم المالية»: its own screen
+        from .statements_views import PERMISSION, saved_url
+        if not request.user.has_perm(PERMISSION):
+            messages.error(request, 'مالكش صلاحية على التقرير ده.')
+            return redirect('advanced_reports:index')
+        return redirect(saved_url(report))
     ds = DATASETS.get(report.dataset)
     if ds is None or not ds.allowed(request.user):
         messages.error(request, 'مالكش صلاحية على التقرير ده.')

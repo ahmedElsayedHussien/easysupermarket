@@ -238,6 +238,17 @@ class Account(MPTTModel):
         help_text='حدد هذا الخيار إذا كان الحساب يمثل مصروفاً قابلاً للصرف المباشر بالسندات (مثل الإيجار، المرافق، الأجور)'
     )
     description = models.TextField(blank=True, verbose_name='وصف')
+    # its line in the financial statements (statement_lines) — set on the main accounts; a sub-account without one
+    # takes its nearest classified parent's (resolve_statement_line)
+    statement_line = models.CharField(max_length=30, blank=True, default='', verbose_name='بند القوائم المالية',
+                                      choices=[('', '— موروث من الحساب الأب —')] + [
+                                          ('OPERATING_REVENUE', 'إيرادات النشاط'), ('OTHER_INCOME', 'إيرادات أخرى'),
+                                          ('COGS', 'تكلفة المبيعات'), ('SELLING', 'مصروفات بيع وتوزيع'),
+                                          ('ADMIN', 'مصروفات إدارية وعمومية'), ('FINANCE', 'مصروفات تمويلية'),
+                                          ('OTHER_EXPENSE', 'مصروفات أخرى'), ('INCOME_TAX', 'ضريبة الدخل'),
+                                          ('CURRENT_ASSET', 'أصول متداولة'), ('NON_CURRENT_ASSET', 'أصول غير متداولة'),
+                                          ('CURRENT_LIABILITY', 'خصوم متداولة'),
+                                          ('NON_CURRENT_LIABILITY', 'خصوم طويلة الأجل'), ('EQUITY', 'حقوق الملكية')])
     created_at = models.DateTimeField(auto_now_add=True)
 
     class MPTTMeta:

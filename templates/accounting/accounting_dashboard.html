@@ -84,6 +84,10 @@
     <a class="lq-alert st-serious{% if not stock_value_alerts %} is-zero{% endif %}" href="{% url 'accounting:stock_value_alerts' %}">
       <div class="k">⚠️ فروق قيمة مخزون محتاجة مراجعة</div><div class="v">{{ stock_value_alerts }}</div><div class="s">عملية</div></a>
     {% endif %}
+    {% if unclassified_accounts %}
+    <a class="lq-alert st-serious" href="{% url 'advanced_reports:statements' %}#unclassified">
+      <div class="k">⚠️ حسابات عليها حركة ومش متصنّفة للقوايم</div><div class="v">{{ unclassified_accounts }}</div><div class="s">حساب — بيظهر في «غير مصنّف»</div></a>
+    {% endif %}
     {% if inventory_diff %}
     <a class="lq-alert st-critical" href="{% url 'core:report_trial_balance' %}">
       <div class="k">❗ فارق بين المخزون وحساب 1140</div><div class="v"><bdi dir="ltr">{{ inventory_diff|money }}</bdi></div><div class="s">راجع الدفعات والقيود</div></a>
