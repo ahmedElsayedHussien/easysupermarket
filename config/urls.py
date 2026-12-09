@@ -63,3 +63,9 @@ urlpatterns = [
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
     urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)
+elif getattr(settings, 'SERVE_MEDIA', False):
+    # production at the client: Waitress has no web server in front of it, so the uploads are served here
+    # (static() serves nothing when DEBUG is False). Static files are served by WhiteNoise.
+    from django.views.static import serve as _serve_media
+    urlpatterns += [re_path(r'^%s(?P<path>.*)$' % settings.MEDIA_URL.lstrip('/'), _serve_media,
+                            {'document_root': settings.MEDIA_ROOT})]

@@ -7,6 +7,10 @@ from apps.tenant.core.access import (
     get_open_shift_branch, SHIFT_BRANCH_LOCK_MESSAGE, attach_branch_context,
 )
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 
 def _wants_html_page(request):
     if request.method != 'GET':
@@ -31,7 +35,7 @@ def _add_unassigned_notice(request):
         if any(str(m.message) == BRANCH_UNASSIGNED_MESSAGE for m in pending):
             return
     except Exception:
-        pass
+        logger.warning('branch warning: the queued messages could not be read', exc_info=True)
     messages.warning(request, BRANCH_UNASSIGNED_MESSAGE)
 
 

@@ -220,7 +220,8 @@ def cleanup_sqlite():
 
 
 def cleanup_django(apply_changes=True):
-    os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings.development')
+    from config.profile import settings_module
+    os.environ.setdefault('DJANGO_SETTINGS_MODULE', settings_module())  # SETTINGS_PROFILE in .env
     import django
     django.setup()
     from django.core.management import call_command

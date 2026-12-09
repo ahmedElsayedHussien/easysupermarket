@@ -1926,7 +1926,7 @@ def receipt_view(request, invoice_id):
     try:
         system_settings = SystemSetting.get_settings()
     except Exception:
-        pass
+        logger.exception('receipt: the system settings could not be read — printing with the defaults')
 
     # Default paper width: SystemSetting.receipt_paper_width (58 / 80 mm).
     default_size = f"{getattr(system_settings, 'receipt_paper_width', '80') or '80'}mm"

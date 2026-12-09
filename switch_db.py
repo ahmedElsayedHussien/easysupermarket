@@ -171,7 +171,8 @@ def switch_to_postgresql():
 
     print("  [5/6] Applying database migrations (migrate_schemas)...")
     os.environ['DB_ENGINE'] = 'postgresql'
-    os.environ['DJANGO_SETTINGS_MODULE'] = 'config.settings.development'
+    from config.profile import settings_module
+    os.environ['DJANGO_SETTINGS_MODULE'] = settings_module()  # SETTINGS_PROFILE in .env
 
     cmd_migrate = [sys.executable, 'manage.py', 'migrate_schemas', '--noinput']
     subprocess.run(cmd_migrate)

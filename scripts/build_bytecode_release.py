@@ -147,11 +147,17 @@ for root, dirs, files in os.walk(DEST_DIR):
 print(f"Compiled and removed {removed_count} .py source files.")
 
 # 5. Verify in a separate process from inside the release folder
-print("\nVerifying release (manage.py check)...")
-env = dict(os.environ, DJANGO_SETTINGS_MODULE='config.settings.development')
+print("\nVerifying release (manage.py check --deploy on the production settings)...")
+# the settings the client runs (SETTINGS_PROFILE=production): DEBUG off, HTTPS settings as a LAN install writes them
+env = dict(os.environ, DJANGO_SETTINGS_MODULE='config.settings.production')
 if not os.path.exists(os.path.join(DEST_DIR, '.env')):
-    env.setdefault('DB_ENGINE', 'sqlite')   # fresh release: same default a new machine gets
-res = subprocess.run([sys.executable, 'manage.py', 'check'], cwd=DEST_DIR, env=env, capture_output=True, text=True)
+    # fresh release: the values setup_database.bat (config/write_env.py) writes on a new machine
+    env.setdefault('DB_ENGINE', 'sqlite')
+    for key, value in (('SECURE_SSL_REDIRECT', 'False'), ('SESSION_COOKIE_SECURE', 'False'),
+                       ('CSRF_COOKIE_SECURE', 'False'), ('SECURE_HSTS_SECONDS', '0')):
+        env.setdefault(key, value)
+res = subprocess.run([sys.executable, 'manage.py', 'check', '--deploy', '--fail-level', 'WARNING'],
+                     cwd=DEST_DIR, env=env, capture_output=True, text=True)
 print(res.stdout.strip() or res.stderr.strip()[-2000:])
 if res.returncode != 0:
     sys.exit("[ERROR] Release verification failed.")

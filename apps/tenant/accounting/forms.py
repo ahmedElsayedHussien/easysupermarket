@@ -12,6 +12,10 @@ from .models import (
 )
 from apps.tenant.partners.models import Partner
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 
 def _branch_scope(user):
     """
@@ -1088,7 +1092,7 @@ class FixedAssetForm(BaseGlassForm):
                 if acc_5220:
                     self.fields['depreciation_expense_account'].initial = acc_5220
             except Exception:
-                pass
+                logger.warning('fixed asset form: default accounts 1220 / 5220 not found', exc_info=True)
         else:
             # On update: disable financial baseline fields to preserve ledger integrity
             self.fields['purchase_cost'].disabled = True
@@ -1315,7 +1319,7 @@ class LoanForm(BaseGlassForm):
                 if acc_5500:
                     self.fields['interest_expense_account'].initial = acc_5500
             except Exception:
-                pass
+                logger.warning('loan form: default accounts 2210 / 5500 not found', exc_info=True)
             
             # Default dates
             today = timezone.localdate()

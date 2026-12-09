@@ -635,7 +635,8 @@ def _cli_setup():
     import sys
     sys.path.insert(0, BASE_DIR)
     os.chdir(BASE_DIR)
-    os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings.development')
+    from config.profile import settings_module
+    os.environ.setdefault('DJANGO_SETTINGS_MODULE', settings_module())  # SETTINGS_PROFILE in .env
     import django
     django.setup()
 

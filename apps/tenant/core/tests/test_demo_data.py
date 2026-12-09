@@ -9,6 +9,7 @@ from django.core.management.base import CommandError
 from django.db import connection
 from django.test import TestCase, override_settings
 
+from apps.public.tenants.models import Tenant
 from apps.tenant.core import demo_data
 from apps.tenant.core.management.commands.reset_demo import Command
 
@@ -17,6 +18,10 @@ DEV = {'DEBUG': True, 'ALLOW_DEMO_RESET': True}
 
 class ResetDemoGuardsTests(TestCase):
     """Every refusal comes before the backup and the drop."""
+
+    def setUp(self):
+        # the test company is marked as a demo, so each test reaches the guard it is about (rolled back after the test)
+        Tenant.objects.filter(schema_name=connection.schema_name).update(is_demo=True)
 
     def run_it(self, schema=None, answer=None, yes=True, **settings):
         schema = schema or connection.schema_name
@@ -40,6 +45,19 @@ class ResetDemoGuardsTests(TestCase):
 
     def test_refused_for_a_schema_without_a_company(self):
         self.assertIn('مفيش شركة', self.run_it(schema='no_such_company'))
+
+    def test_refused_for_a_company_not_marked_as_a_demo(self):
+        Tenant.objects.filter(schema_name=connection.schema_name).update(is_demo=False)
+        self.assertIn('مش متعلّمة تجريبية', self.run_it())
+
+    def test_mark_demo_marks_and_unmarks(self):
+        schema = connection.schema_name
+        call_command('mark_demo', schema=schema, off=True, stdout=io.StringIO())
+        self.assertFalse(Tenant.objects.get(schema_name=schema).is_demo)
+        call_command('mark_demo', schema=schema, stdout=io.StringIO())
+        self.assertTrue(Tenant.objects.get(schema_name=schema).is_demo)
+        with self.assertRaises(CommandError):
+            call_command('mark_demo', schema='public', stdout=io.StringIO())
 
     def test_refused_when_the_confirmation_does_not_match(self):
         self.assertIn('التأكيد', self.run_it(answer='wrong', yes=False))

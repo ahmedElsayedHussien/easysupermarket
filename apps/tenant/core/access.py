@@ -14,6 +14,10 @@ and in single-instance SQLite mode (django_tenants stripped).
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import connection
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 # (alias, schema) pairs where the Employee table is known to exist.
 _EMPLOYEE_TABLE_PRESENT = set()
 
@@ -120,7 +124,7 @@ def is_branch_unassigned(request):
     try:
         request._branch_unassigned_cache = result
     except Exception:
-        pass
+        logger.warning('branch scope: could not cache the result on the request', exc_info=True)
     return result
 
 
@@ -220,7 +224,7 @@ def attach_branch_context(request):
         user.working_branch = get_working_branch(request)
         user.has_branch_context = True
     except Exception:
-        pass
+        logger.exception("branch scope: the user's branch context could not be set")
 
 
 def user_working_branch(user):

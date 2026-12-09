@@ -18,8 +18,8 @@ if exist venv\Scripts\python.exe (
 )
 
 if not exist ".env" (
-    echo [0/3] .env not found - creating it from .env.example with a new SECRET_KEY...
-    "%PY%" -c "import secrets,io; t=io.open('.env.example',encoding='utf-8').read(); io.open('.env','w',encoding='utf-8').write(t.replace('SECRET_KEY=change-me','SECRET_KEY='+secrets.token_urlsafe(50)))"
+    echo [0/3] .env not found - creating it with production settings ^(DEBUG=False, a new SECRET_KEY^)...
+    "%PY%" -m config.write_env
     echo       Done. Edit .env later if you use PostgreSQL ^(or run switch_database.bat^).
     echo.
 )

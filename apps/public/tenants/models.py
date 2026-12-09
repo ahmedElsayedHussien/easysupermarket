@@ -25,6 +25,9 @@ class Tenant(TenantMixin):
     )
     paid_until = models.DateField(null=True, blank=True, verbose_name='مدفوع حتى')
     on_trial = models.BooleanField(default=True, verbose_name='على فترة تجريبية')
+    # a demo company: the only kind `manage.py reset_demo` may wipe (set on the companies screen or by
+    # `manage.py mark_demo --schema X`)
+    is_demo = models.BooleanField(default=False, verbose_name='شركة تجريبية (ينفع تتمسح بـ reset_demo)')
     created_on = models.DateField(auto_now_add=True)
 
     # django-tenants: auto-create the schema when a Tenant is saved

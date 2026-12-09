@@ -6,6 +6,8 @@ import os
 
 from django.core.wsgi import get_wsgi_application
 
-os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings.development')
+from config.profile import settings_module  # noqa: E402
+
+os.environ.setdefault('DJANGO_SETTINGS_MODULE', settings_module())  # SETTINGS_PROFILE in .env
 
 application = get_wsgi_application()

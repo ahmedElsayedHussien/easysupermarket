@@ -2,8 +2,9 @@
 
     python manage.py reset_demo --schema test [--with-transactions] [--yes]
 
-Guards first: refused unless settings.DEBUG and settings.ALLOW_DEMO_RESET (True in the development settings only),
-never on public, the schema typed back to confirm (unless --yes), and a backup taken first (its path printed).
+Guards first: refused unless settings.DEBUG and settings.ALLOW_DEMO_RESET (.env, off by default), never on public,
+never on a company not marked as a demo (Tenant.is_demo), the schema typed back to confirm (unless --yes), and a
+backup taken first (its path printed).
 Then the company's schema is dropped and created again (migrate_schemas for that company only: empty tables, the
 chart of accounts from post_migrate); the company (Tenant / Domain in public) and its subscription stay as they are.
 The users live in public: they stay, and are linked to the company again (the demo users with their roles, the
@@ -36,6 +37,9 @@ class Command(BaseCommand):
         tenant = Tenant.objects.filter(schema_name=schema).first()
         if tenant is None:
             raise CommandError(f'مفيش شركة schema بتاعها «{schema}».')
+        if not tenant.is_demo:
+            raise CommandError(f'الشركة دي مش متعلّمة تجريبية («{tenant.name}») — علّمها من شاشة الشركات أو بـ '
+                               f'python manage.py mark_demo --schema {schema}')
         if not yes:
             typed = input(f'هيتمسح كل بيانات «{tenant.name}» ({schema}). اكتب اسم الـ schema للتأكيد: ').strip()
             if typed != schema:

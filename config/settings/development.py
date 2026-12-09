@@ -5,6 +5,8 @@ Reads sensitive config from .env file using python-decouple
 from .base import *
 from decouple import config
 
+from .sqlite import is_postgres, sqlite_settings
+
 # =============================================================================
 # CORE
 # =============================================================================
@@ -27,7 +29,7 @@ ALLOWED_HOSTS = config(
 
 DB_ENGINE = config('DB_ENGINE', default='sqlite').strip().lower()
 
-if DB_ENGINE in ['postgresql', 'postgres', 'pgsql', 'pg']:
+if is_postgres(DB_ENGINE):
     # PostgreSQL with django-tenants (Multi-Tenant)
     DATABASES = {
         'default': {
@@ -43,36 +45,8 @@ if DB_ENGINE in ['postgresql', 'postgres', 'pgsql', 'pg']:
         }
     }
 else:
-    # SQLite3 (Standalone / Single Instance)
-    DATABASES = {
-        'default': {
-            'ENGINE': 'django.db.backends.sqlite3',
-            'NAME': BASE_DIR / 'db.sqlite3',
-            'OPTIONS': {
-                'timeout': 30,
-            }
-        }
-    }
-    # -------------------------------------------------------------------------
-    # SQLite concurrency note
-    # select_for_update() is a silent no-op on SQLite, so row locks used by the
-    # stock / sequence / journal code do not protect against lost updates.
-    # With the default DEFERRED transactions two writers can both read the
-    # same row and the second commit overwrites the first. From Django 5.1,
-    # transaction_mode='IMMEDIATE' makes every atomic() block take SQLite's
-    # write lock at BEGIN, serialising writers (readers are unaffected in WAL
-    # mode). The 30s timeout / busy_timeout below make writers wait instead of
-    # failing with "database is locked". On Django < 5.1 the option does not
-    # exist and is skipped.
-    # -------------------------------------------------------------------------
-    import django as _django
-    if _django.VERSION >= (5, 1):
-        DATABASES['default']['OPTIONS']['transaction_mode'] = 'IMMEDIATE'
-    # Auto-adjust for SQLite: remove django_tenants and its schema dependencies
-    INSTALLED_APPS = [app for app in INSTALLED_APPS if app != 'django_tenants']
-    MIDDLEWARE = [m for m in MIDDLEWARE if 'django_tenants' not in m]
-    DATABASE_ROUTERS = []
-    ROOT_URLCONF = 'config.urls'
+    # SQLite3 (Standalone / Single Instance) — see config/settings/sqlite.py
+    globals().update(sqlite_settings(BASE_DIR, INSTALLED_APPS, MIDDLEWARE))
 
 # =============================================================================
 # CACHING (simple local-memory for dev)
@@ -113,26 +87,5 @@ SECURE_SSL_REDIRECT = False
 SESSION_COOKIE_SECURE = False
 CSRF_COOKIE_SECURE = False
 
-# Auto-tune SQLite on connection (WAL mode + 30s busy timeout + auto indexes)
-if DB_ENGINE != 'postgresql':
-    from django.db.backends.signals import connection_created
-    _sqlite_tuned = False
-    def _tune_sqlite(sender, connection, **kwargs):
-        global _sqlite_tuned
-        if connection.vendor == 'sqlite' and not _sqlite_tuned:
-            _sqlite_tuned = True
-            with connection.cursor() as cursor:
-                cursor.execute('PRAGMA journal_mode=WAL;')
-                cursor.execute('PRAGMA synchronous=NORMAL;')
-                cursor.execute('PRAGMA busy_timeout=30000;')
-                try:
-                    cursor.execute('CREATE INDEX IF NOT EXISTS idx_prod_name_fast ON inventory_product(name);')
-                    cursor.execute('CREATE INDEX IF NOT EXISTS idx_prod_active_fast ON inventory_product(is_active);')
-                    cursor.execute('CREATE INDEX IF NOT EXISTS idx_batch_fast ON inventory_inventorybatch(quantity_remaining, created_at);')
-                    cursor.execute('CREATE INDEX IF NOT EXISTS idx_batch_prod_qty_fast ON inventory_inventorybatch(product_id, quantity_remaining);')
-                except Exception:
-                    pass
-    connection_created.connect(_tune_sqlite)
-
-# `manage.py reset_demo`: wipes a company and sets up demo data — allowed here only (never in production)
-ALLOW_DEMO_RESET = config('ALLOW_DEMO_RESET', default=True, cast=bool)
+# `manage.py reset_demo`: wipes a (demo) company and sets up demo data — off unless .env says ALLOW_DEMO_RESET=True
+ALLOW_DEMO_RESET = config('ALLOW_DEMO_RESET', default=False, cast=bool)

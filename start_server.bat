@@ -50,6 +50,9 @@ if not exist ".env" (
     set "SETUP_NO_PAUSE="
 )
 
+findstr /i /b "SETTINGS_PROFILE=production" .env >nul
+if %errorlevel% equ 0 (echo   [SETTINGS]: production - DEBUG off) else (echo   [SETTINGS]: development)
+
 echo Checking and applying database updates...
 findstr /i "DB_ENGINE=postgresql" .env >nul
 if %errorlevel% equ 0 (

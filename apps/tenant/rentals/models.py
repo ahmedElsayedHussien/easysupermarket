@@ -9,6 +9,10 @@ from django.utils import timezone
 from apps.tenant.partners.models import Partner
 from apps.tenant.accounting.models import Treasury, EWallet, JournalEntry
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 ZERO = Decimal('0')
 
 
@@ -28,7 +32,8 @@ def _get_or_create_account(code, name, account_type, parent_code=None):
         if acc:
             return acc
     except Exception:
-        pass
+        logger.warning('rentals: system account %s not found by mapping — falling back to the code', code,
+                       exc_info=True)
     parent = None
     if parent_code:
         parent = Account.objects.filter(code=parent_code).first()
