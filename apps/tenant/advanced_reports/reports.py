@@ -7,6 +7,7 @@ from .sources.sales_lines import SalesLines
 from .sources.cheques import OPEN, Cheques
 from .sources.ledger import AccountBalances, CashMovements, JournalLines
 from .sources.stock import StockBalance, StockMovements
+from .sources.vouchers import Vouchers
 
 # the section's page shows them in this order: المبيعات / المشتريات / المخزون / الحسابات / الخزن والشيكات
 register_dataset(SalesLines())
@@ -16,6 +17,7 @@ register_dataset(StockBalance())
 register_dataset(JournalLines())
 register_dataset(AccountBalances())
 register_dataset(CashMovements())
+register_dataset(Vouchers())
 register_dataset(Cheques())
 
 SALES = 'المبيعات'
@@ -195,5 +197,41 @@ for p in (
              filters={'status': ['BOUNCED'], 'direction': ['RECEIVABLE']}), MONEY),
     Preset('cheques_by_bank', 'الشيكات حسب البنك',
            Q('bank', ['amount', 'count'], period='this_year', sort='amount', drill=['cheque']), MONEY),
+):
+    register_preset(p)
+
+
+# --- vouchers ------------------------------------------------------------------------------------------------------
+def V(d1, measures, **kw):
+    return Selection('vouchers', d1=d1, measures=list(measures), **kw)
+
+
+LEGS = ['paid_cash', 'paid_card', 'paid_ewallet', 'paid_bank']
+VOUCHER_COLUMNS = ['number', 'date', 'description', 'partner', 'account', 'status']
+for p in (
+    Preset('receipts_by_customer', 'سندات القبض حسب العميل',
+           V('partner', ['amount', 'count', 'avg_amount'], sort='amount', filters={'voucher_type': ['RECEIPT']},
+             drill=['voucher']), MONEY, 'المقبوض من كل عميل بسندات قبض مرحّلة'),
+    Preset('payments_account_month', 'سندات الصرف حسب الحساب × الشهر',
+           V('account', ['amount'], d2='month', period='this_year', view='pivot',
+             filters={'voucher_type': ['PAYMENT']}), MONEY,
+           'المصروف بسندات صرف على كل حساب مقابل في كل شهر'),
+    Preset('vouchers_by_payment_method', 'السندات حسب طريقة الدفع',
+           V('voucher_type', [*LEGS, 'amount', 'count'], drill=['payment_method', 'voucher']), MONEY,
+           'نقدي / فيزا / محفظة / تحويل — السند المقسّم متوزع على طرقه'),
+    Preset('unallocated_receipts', 'قبض تحت الحساب لسه ما اتوزعش على فواتير',
+           V('partner', ['unallocated', 'allocated', 'amount', 'count'], period='this_year', sort='unallocated',
+             filters={'voucher_type': ['RECEIPT'], 'allocation': ['PARTIAL', 'NONE']}, drill=['voucher']), MONEY,
+           'سندات قبض على عملاء جزء منها أو كلها مش مربوط بفواتير'),
+    Preset('stale_draft_vouchers', 'مسودات سندات ما اترحّلتش (أقدم من يومين)',
+           V('user', ['amount', 'count'], period='this_year', options=['all_statuses'],
+             filters={'status': ['DRAFT'], 'age': ['OLD']}, drill=['voucher']), MONEY,
+           'حسب المستخدم اللي سجّلها'),
+    Preset('cancelled_vouchers_by_user', 'السندات الملغية حسب المستخدم',
+           V('user', ['amount', 'count'], period='this_year', options=['all_statuses'],
+             filters={'status': ['CANCELLED']}, drill=['voucher']), MONEY),
+    Preset('voucher_detail', 'كشف السندات التفصيلي',
+           V('voucher', ['amount', *LEGS], attrs={'voucher': VOUCHER_COLUMNS}), MONEY,
+           'كل سند برقمه وتاريخه وبيانه وطرفه وحسابه وحالته، مرتب بالتاريخ'),
 ):
     register_preset(p)
