@@ -14,6 +14,7 @@ GUARDS=(
   apps.tenant.inventory.tests.test_inventory_ledger_check  # batches = ledger 1140 (assertInventoryMatchesLedger)
   apps.tenant.invoicing.tests.test_invoice_integrity       # a posted invoice is fixed, the unit factor is kept
   apps.tenant.inventory.tests.test_stock_value_ledger      # movements = the subsidiary ledger of 1140 on any date; every type classified
+  apps.tenant.core.tests.test_demo_data                    # a whole company through the real services: the 5 checks pass
 )
 
 python manage.py test "${GUARDS[@]}" "$@" --settings=config.settings.test_pg --keepdb --noinput

@@ -133,3 +133,6 @@ if DB_ENGINE != 'postgresql':
                 except Exception:
                     pass
     connection_created.connect(_tune_sqlite)
+
+# `manage.py reset_demo`: wipes a company and sets up demo data — allowed here only (never in production)
+ALLOW_DEMO_RESET = config('ALLOW_DEMO_RESET', default=True, cast=bool)
