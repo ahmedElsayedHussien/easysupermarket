@@ -28,13 +28,17 @@ class Attendance(models.Model):
     # manager on the daily attendance sheet (MANUAL) — e.g. when the system runs locally.
     SOURCE_GPS = 'GPS'
     SOURCE_MANUAL = 'MANUAL'
-    SOURCE_CHOICES = ((SOURCE_GPS, _('بصمة الموقع')), (SOURCE_MANUAL, _('إدخال يدوي')))
+    SOURCE_DEVICE = 'DEVICE'      # imported from the fingerprint device's punch file (AttendanceImport)
+    SOURCE_CHOICES = ((SOURCE_GPS, _('بصمة الموقع')), (SOURCE_MANUAL, _('إدخال يدوي')),
+                      (SOURCE_DEVICE, _('بصمة الجهاز')))
     source = models.CharField(max_length=10, choices=SOURCE_CHOICES, default=SOURCE_GPS, verbose_name=_('طريقة التسجيل'))
     entered_by = models.ForeignKey('auth.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
                                    verbose_name=_('أدخله'))
     notes = models.CharField(max_length=255, blank=True, default='', verbose_name=_('ملاحظات'))
     leave_request = models.ForeignKey('hr.LeaveRequest', on_delete=models.SET_NULL, null=True, blank=True,
                                       related_name='attendance_days', verbose_name=_('طلب الإجازة'))
+    device_import = models.ForeignKey('hr.AttendanceImport', on_delete=models.SET_NULL, null=True, blank=True,
+                                      related_name='days', verbose_name=_('استيراد البصمة'))
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -46,6 +50,37 @@ class Attendance(models.Model):
 
     def __str__(self):
         return f"حضور {display_username(self.employee.user)} - {self.date}"
+
+class AttendanceImport(models.Model):
+    """One punch file of the fingerprint device turned into attendance days (hr.attendance_import).
+
+    ``changes`` keeps, for every day it touched, how to take it back: [{"id": attendance id,
+    "created": true} | {"id": …, "created": false, "before": {field: value before the import}}]."""
+    file_name = models.CharField(max_length=255, verbose_name=_('الملف'))
+    file_hash = models.CharField(max_length=64, db_index=True, verbose_name=_('بصمة الملف (sha256)'))
+    date_from = models.DateField(verbose_name=_('من'))
+    date_to = models.DateField(verbose_name=_('إلى'))
+    mapping = models.JSONField(default=dict, blank=True, verbose_name=_('الأعمدة'))
+    created_count = models.PositiveIntegerField(default=0, verbose_name=_('أيام جديدة'))
+    updated_count = models.PositiveIntegerField(default=0, verbose_name=_('أيام اتحدّثت'))
+    skipped_count = models.PositiveIntegerField(default=0, verbose_name=_('أيام متسابة'))
+    absent_count = models.PositiveIntegerField(default=0, verbose_name=_('أيام غياب'))
+    changes = models.JSONField(default=list, blank=True)
+    created_by = models.ForeignKey('auth.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+                                   verbose_name=_('بواسطة'))
+    created_at = models.DateTimeField(auto_now_add=True)
+    reverted_at = models.DateTimeField(null=True, blank=True, verbose_name=_('اتلغى في'))
+    reverted_by = models.ForeignKey('auth.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+                                    verbose_name=_('لغاه'))
+
+    class Meta:
+        verbose_name = _('استيراد بصمة')
+        verbose_name_plural = _('استيرادات البصمة')
+        ordering = ['-created_at', '-id']
+
+    def __str__(self):
+        return f'{self.file_name} ({self.date_from} - {self.date_to})'
+
 
 class Payroll(models.Model):
     employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name='payrolls', verbose_name=_('الموظف'))

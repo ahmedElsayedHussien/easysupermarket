@@ -1,0 +1,192 @@
+{% extends "base.html" %}
+{% load i18n user_tags %}
+
+{% block title %}{{ title }}{% endblock %}
+
+{% block extra_css %}
+<style>
+.ai { max-width: 1200px; margin: 0 auto; display: flex; flex-direction: column; gap: 1rem; }
+.ai-panel { background: var(--bg-card); border: 1px solid var(--border-default); border-radius: 12px; padding: 1rem 1.1rem; }
+.ai-panel h1 { font-size: 1.3rem; font-weight: 800; color: var(--text-primary); margin: 0; }
+.ai-panel h2 { font-size: 1.05rem; font-weight: 800; color: var(--text-primary); margin: 0 0 .6rem; }
+.ai-help { color: var(--text-muted); font-size: .85rem; margin: .35rem 0 0; }
+.ai-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: .7rem; }
+.ai-grid label { display: block; font-size: .8rem; font-weight: 700; color: var(--text-muted); margin-bottom: .2rem; }
+.ai select, .ai input[type=date], .ai input[type=file] { width: 100%; background: var(--bg-input); border: 1px solid var(--border-bright);
+    color: var(--text-primary); border-radius: 6px; padding: .35rem .45rem; font-size: .86rem; }
+.ai-btn { padding: .45rem .9rem; border-radius: 8px; border: 1px solid var(--border-bright); background: var(--bg-secondary);
+    color: var(--text-primary); font-weight: 700; font-size: .85rem; cursor: pointer; text-decoration: none; }
+.ai-btn.primary { background: var(--neon-orange); border-color: var(--neon-orange); color: #fff; }
+.ai-table { width: 100%; border-collapse: collapse; font-size: .84rem; }
+.ai-table th { text-align: right; color: var(--text-muted); font-weight: 700; font-size: .78rem; padding: .45rem .4rem; border-bottom: 1px solid var(--border-bright); white-space: nowrap; }
+.ai-table td { padding: .4rem; border-bottom: 1px solid var(--border-default); color: var(--text-primary); }
+.chips { display: flex; flex-wrap: wrap; gap: .4rem; }
+.chip { font-size: .8rem; font-weight: 700; padding: .2rem .65rem; border-radius: 999px; background: var(--bg-secondary); color: var(--text-muted); }
+.chip b { color: var(--text-primary); }
+.act { font-size: .72rem; font-weight: 800; padding: .1rem .5rem; border-radius: 999px; white-space: nowrap; }
+.act-new { background: rgba(46,213,115,.15); color: var(--neon-green); }
+.act-update { background: rgba(56,189,248,.15); color: var(--neon-blue); }
+.act-skipped { background: rgba(148,163,184,.18); color: var(--text-muted); }
+.act-locked { background: rgba(255,71,87,.15); color: var(--neon-red); }
+.warn { color: var(--neon-gold); font-size: .75rem; font-weight: 700; }
+.ai-warn { background: rgba(251,191,36,.12); border: 1px solid rgba(251,191,36,.4); color: var(--neon-gold); border-radius: 8px; padding: .55rem .8rem; font-size: .85rem; font-weight: 600; }
+.muted { color: var(--text-muted); font-size: .78rem; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="ai">
+    <div class="ai-panel">
+        <h1>🖐 {{ title }}</h1>
+        <p class="ai-help">ارفع ملف الحركات اللي جهاز البصمة بيطلّعه (Excel أو CSV): رقم الموظف في الجهاز + التاريخ والوقت. البرنامج بيحوّله لحضور يومي بنفس حسبة الإدخال اليدوي — الحضور أول بصمة والانصراف آخر بصمة — ومفيش حاجة بتتحفظ قبل المعاينة.</p>
+    </div>
+
+    {% if step == 'upload' %}
+    <form method="post" enctype="multipart/form-data" class="ai-panel">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="upload">
+        <h2>1) الملف</h2>
+        <div class="ai-grid">
+            <div><label>ملف الحركات (‎.xlsx / ‎.csv)</label><input type="file" name="file" accept=".xlsx,.xlsm,.csv,.txt,.tsv,.dat" required></div>
+        </div>
+        <div style="margin-top:.8rem;"><button class="ai-btn primary">التالي ←</button></div>
+        <p class="ai-help">لازم كل موظف يكون له «رقم جهاز البصمة» في شاشة المستخدم — أو تربطه من شاشة المعاينة.</p>
+    </form>
+
+    <div class="ai-panel">
+        <h2>الاستيرادات اللي فاتت</h2>
+        {% if imports %}
+        <table class="ai-table">
+            <thead><tr><th>الملف</th><th>الفترة</th><th>جديد</th><th>اتحدّث</th><th>متساب</th><th>بواسطة</th><th>الوقت</th><th></th></tr></thead>
+            <tbody>
+            {% for imp in imports %}
+            <tr>
+                <td>{{ imp.file_name }}</td>
+                <td>{{ imp.date_from|date:'Y-m-d' }} → {{ imp.date_to|date:'Y-m-d' }}</td>
+                <td>{{ imp.created_count }}{% if imp.absent_count %} <span class="muted">(منها {{ imp.absent_count }} غياب)</span>{% endif %}</td>
+                <td>{{ imp.updated_count }}</td>
+                <td>{{ imp.skipped_count }}</td>
+                <td>{{ imp.created_by|display_name }}</td>
+                <td>{{ imp.created_at|date:'Y-m-d H:i' }}</td>
+                <td>
+                    {% if imp.reverted_at %}<span class="muted">اتلغى {{ imp.reverted_at|date:'Y-m-d' }}</span>
+                    {% else %}
+                    <form method="post" action="{% url 'hr:attendance_import_undo' imp.pk %}" onsubmit="return confirm('تتراجع عن الاستيراد ده؟ الأيام اللي عملها هتتمسح، واللي حدّثها هترجع زي ما كانت.');">
+                        {% csrf_token %}<button class="ai-btn">↩ تراجع عن الاستيراد</button>
+                    </form>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        {% else %}<p class="muted">لسه مفيش استيرادات.</p>{% endif %}
+    </div>
+
+    {% else %}
+    <form method="post" class="ai">
+        {% csrf_token %}
+        <input type="hidden" name="token" value="{{ token }}">
+        <input type="hidden" name="file_name" value="{{ file_name }}">
+
+        <div class="ai-panel">
+            <h2>2) الأعمدة — {{ file_name }} <span class="muted">({{ rows_count }} حركة)</span></h2>
+            <div class="ai-grid">
+                {% for key, label, required, selected in mapping_fields %}
+                <div>
+                    <label>{{ label }}</label>
+                    <select name="col_{{ key }}" {% if required %}required{% endif %}>
+                        {% if not required %}<option value="">— مفيش —</option>{% endif %}
+                        {% for i, h in headers %}<option value="{{ i }}" {% if i == selected %}selected{% endif %}>{{ h }}</option>{% endfor %}
+                    </select>
+                </div>
+                {% endfor %}
+                <div>
+                    <label>صيغة التاريخ</label>
+                    <select name="order">
+                        <option value="DMY" {% if mapping.order != 'MDY' %}selected{% endif %}>يوم/شهر/سنة</option>
+                        <option value="MDY" {% if mapping.order == 'MDY' %}selected{% endif %}>شهر/يوم/سنة</option>
+                    </select>
+                    {% if ambiguous_order %}<span class="warn">⚠ الملف مش موضّح الصيغة — اتأكد منها.</span>{% endif %}
+                </div>
+                <div><label>من يوم</label><input type="date" name="date_from" value="{{ date_from|date:'Y-m-d' }}"></div>
+                <div><label>إلى يوم</label><input type="date" name="date_to" value="{{ date_to|date:'Y-m-d' }}"></div>
+            </div>
+            {% if sample %}
+            <table class="ai-table" style="margin-top:.8rem;">
+                <thead><tr>{% for i, h in headers %}<th>{{ h }}</th>{% endfor %}</tr></thead>
+                <tbody>{% for r in sample %}<tr>{% for c in r %}<td>{{ c|default_if_none:'' }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+            </table>
+            {% endif %}
+            <div style="margin-top:.8rem; display:flex; flex-wrap:wrap; gap:1rem; align-items:center;">
+                <label><input type="checkbox" name="overwrite_manual" value="1" {% if overwrite %}checked{% endif %}> اكتب على الإدخال اليدوي</label>
+                <label><input type="checkbox" name="mark_absent" value="1" {% if mark_absent %}checked{% endif %}> سجّل غياب للأيام اللي مالهاش بصمة (أيام الشغل بس)</label>
+                <button class="ai-btn primary" name="action" value="preview">معاينة ←</button>
+                <a class="ai-btn" href="{% url 'hr:attendance_import' %}">إلغاء</a>
+            </div>
+        </div>
+
+        {% if step == 'preview' %}
+        <div class="ai-panel">
+            <h2>3) المعاينة</h2>
+            <div class="chips">
+                <span class="chip">🆕 جديد <b>{{ plan.counts.new }}</b></span>
+                <span class="chip">🔄 هيتحدّث <b>{{ plan.counts.update }}</b></span>
+                <span class="chip">⏭ متساب <b>{{ plan.counts.skipped }}</b></span>
+                <span class="chip">🔒 مقفول <b>{{ plan.counts.locked }}</b></span>
+                {% if plan.counts.absent %}<span class="chip">❌ غياب <b>{{ plan.counts.absent }}</b></span>{% endif %}
+                {% if plan.counts.warnings %}<span class="chip">⚠ تنبيهات <b>{{ plan.counts.warnings }}</b></span>{% endif %}
+            </div>
+            {% if errors_count %}<div class="ai-warn" style="margin-top:.6rem;">⚠ {{ errors_count }} سطر مش مفهوم واتساب:{% for e in errors %}<br>{{ e }}{% endfor %}</div>{% endif %}
+
+            {% if plan.unmatched %}
+            <div class="ai-warn" style="margin-top:.6rem;">
+                أرقام في الملف مش مربوطة بموظف (حركاتها مش هتتسجل):
+                <table class="ai-table" style="margin-top:.4rem;">
+                    <thead><tr><th>الرقم</th><th>الحركات</th><th>اربطه بـ</th></tr></thead>
+                    <tbody>
+                    {% for code, n in plan.unmatched.items %}
+                    <tr>
+                        <td><b>{{ code }}</b></td><td>{{ n }}</td>
+                        <td>{% if unlinked_employees %}
+                            <select name="link_to_{{ code }}">
+                                {% for e in unlinked_employees %}<option value="{{ e.id }}">{{ e.user|display_name }}</option>{% endfor %}
+                            </select>
+                            <button class="ai-btn" name="link_code" value="{{ code }}" formnovalidate>ربط</button>
+                        {% else %}<span class="muted">كل الموظفين مربوطين</span>{% endif %}</td>
+                    </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% endif %}
+
+            <table class="ai-table" style="margin-top:.8rem;">
+                <thead><tr><th>الموظف</th><th>اليوم</th><th>الحضور</th><th>الانصراف</th><th>التأخير</th><th>الإضافي</th><th>الحالة</th></tr></thead>
+                <tbody>
+                {% for r in plan.rows %}
+                <tr>
+                    <td>{{ r.employee.user|display_name }}</td>
+                    <td>{{ r.date|date:'Y-m-d' }}</td>
+                    <td>{% if r.absent %}غياب{% else %}{{ r.att.check_in|time:'H:i' }}{% endif %}</td>
+                    <td>{{ r.att.check_out|time:'H:i'|default:'—' }}</td>
+                    <td>{{ r.att.delay_hours }}</td>
+                    <td>{{ r.att.overtime_hours }}</td>
+                    <td><span class="act act-{{ r.action }}">{{ r.action_label }}</span>
+                        {% if r.action == 'skipped' and r.existing %}<span class="muted">({{ r.existing.get_source_display }})</span>{% endif %}
+                        {% for w in r.warnings %}<span class="warn">⚠ {{ w }}</span>{% endfor %}</td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="7" class="muted">مفيش أيام في الفترة دي.</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+            {% if plan.counts.new or plan.counts.update %}
+            <div style="margin-top:.8rem;"><button class="ai-btn primary" name="action" value="save">💾 سجّل {{ plan.counts.new|add:plan.counts.update }} يوم</button></div>
+            {% endif %}
+        </div>
+        {% endif %}
+    </form>
+    {% endif %}
+</div>
+{% endblock %}

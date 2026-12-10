@@ -90,7 +90,7 @@
                     <td>{{ d.out|default:"—" }}</td>
                     <td class="{% if d.att.delay_hours %}neg{% endif %}">{% if d.att.delay_hours %}{{ d.att.delay_hours }} س{% else %}—{% endif %}</td>
                     <td class="{% if d.att.overtime_hours %}pos{% endif %}">{% if d.att.overtime_hours %}{{ d.att.overtime_hours }} س{% else %}—{% endif %}</td>
-                    <td class="src">{% if d.att %}{% if d.att.source == 'GPS' %}📍 بصمة{% else %}✍️ يدوي{% if d.att.entered_by %} ({{ d.att.entered_by|display_name }}){% endif %}{% endif %}{% if d.att.notes %} · {{ d.att.notes }}{% endif %}{% endif %}</td>
+                    <td class="src">{% if d.att %}{% if d.att.source == 'GPS' %}📍 بصمة{% elif d.att.source == 'DEVICE' %}🖐 جهاز{% else %}✍️ يدوي{% if d.att.entered_by %} ({{ d.att.entered_by|display_name }}){% endif %}{% endif %}{% if d.att.notes %} · {{ d.att.notes }}{% endif %}{% endif %}</td>
                     {% if can_edit %}<td class="no-print">{% if d.state != 'future' %}<a class="em-btn" style="padding:.15rem .5rem; font-size:.72rem;" href="{% url 'hr:attendance_manage' %}?date={{ d.date|date:'Y-m-d' }}" title="تعديل حضور اليوم ده">✏️</a>{% endif %}</td>{% endif %}
                 </tr>
                 {% endfor %}

@@ -35,6 +35,9 @@ class Employee(models.Model):
     insurance_wage = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True,
                                          verbose_name=_('الأجر التأميني (فاضي = الأساسي)'))
     tax_exempt = models.BooleanField(default=False, verbose_name=_('معفى من ضريبة كسب العمل'))
+    # the employee's number on the fingerprint device (ZKTeco …): links the device's punch file to him
+    device_code = models.CharField(max_length=30, null=True, blank=True, unique=True,
+                                   verbose_name=_('رقم جهاز البصمة'))
 
     class Meta:
         verbose_name = _('موظف')
@@ -318,6 +321,7 @@ class SystemSetting(models.Model):
     # HR
     show_nav_hr_attendance = models.BooleanField(default=True, verbose_name=_('الحضور والانصراف'))
     show_nav_hr_attendance_manage = models.BooleanField(default=True, verbose_name=_('إدخال الحضور اليدوي'))
+    show_nav_hr_attendance_import = models.BooleanField(default=True, verbose_name=_('استيراد من جهاز البصمة'))
     show_nav_hr_attendance_report = models.BooleanField(default=True, verbose_name=_('تقرير الحضور والرواتب'))
     show_nav_hr_payroll = models.BooleanField(default=True, verbose_name=_('مسير الرواتب'))
     show_nav_hr_employees = models.BooleanField(default=True, verbose_name=_('الموظفين'))

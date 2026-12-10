@@ -215,3 +215,226 @@ def month_summary(employees, year, month, until=None, weekly_off=None, grace_hou
             'deductible_delay': (t.get('deductible') or Decimal('0')).quantize(HOURS, rounding=ROUND_HALF_UP),
         }
     return out
+
+
+# ---------------------------------------------------------------------------
+# The fingerprint device's punch file -> attendance days (hr.attendance_import).
+# import_punches() only plans (the preview); save_import() writes the plan; undo_import() takes it back.
+# ---------------------------------------------------------------------------
+DUPLICATE_PUNCH = datetime.timedelta(minutes=2)     # punches closer than this are one punch
+OVERNIGHT_TAIL = datetime.timedelta(hours=2)        # an overnight shift owns punches up to 2h after its end
+
+NEW, UPDATE, SKIPPED, LOCKED = 'new', 'update', 'skipped', 'locked'
+ACTION_LABELS = {NEW: 'جديد', UPDATE: 'هيتحدّث', SKIPPED: 'متساب', LOCKED: 'مقفول'}
+
+
+def _work_day(employee, moment):
+    """The day a punch belongs to: an overnight shift's punches until 2h after its end count for the day before."""
+    start, end = employee.shift_start_time, employee.shift_end_time
+    if start and end and end <= start:
+        tail = (datetime.datetime.combine(moment.date(), end) + OVERNIGHT_TAIL).time()
+        if moment.time() <= tail and tail > end:
+            return moment.date() - datetime.timedelta(days=1)
+    return moment.date()
+
+
+def _merge_close(punches):
+    """Sorted [(dt, state)] without the repeats closer than 2 minutes (the first of each burst is kept)."""
+    kept, last = [], None
+    for dt, state in sorted(punches, key=lambda p: p[0]):
+        if last is not None and dt - last < DUPLICATE_PUNCH:
+            last = dt
+            continue
+        kept.append((dt, state))
+        last = dt
+    return kept
+
+
+def import_punches(punches, employees, date_from, date_to, overwrite_manual=False, mark_absent=False):
+    """Plan the attendance days of ``punches`` [(device code, naive local datetime, 'in'|'out'|None)].
+
+    ``employees``: the employees the user may touch (his branch scope). Nothing is saved. Returns
+    {'rows': [...], 'unmatched': {code: punches}, 'counts': {...}} where each row is a dict with
+    employee, date, status, check_in, check_out, delay_hours, overtime_hours, action, warnings, existing."""
+    from .views import _weekly_off
+    from .models import LeaveRequest
+
+    today = timezone.localdate()
+    date_to = min(date_to, today)
+    by_code = {e.device_code: e for e in employees if e.device_code}
+    per_emp, unmatched = {}, {}
+    for code, moment, state in punches:
+        emp = by_code.get(code)
+        if emp is None:
+            unmatched[code] = unmatched.get(code, 0) + 1
+            continue
+        per_emp.setdefault(emp.id, (emp, []))[1].append((moment, state))
+
+    planned = {}                                    # (emp_id, day) -> row
+    for emp, raw in per_emp.values():
+        days = {}
+        for moment, state in _merge_close(raw):
+            days.setdefault(_work_day(emp, moment), []).append((moment, state))
+        for day, day_punches in days.items():
+            if not (date_from <= day <= date_to):
+                continue
+            first, last = day_punches[0], day_punches[-1]
+            att = Attendance(employee=emp, date=day, status=PRESENT, source=Attendance.SOURCE_DEVICE,
+                             check_in=timezone.make_aware(first[0], timezone.get_current_timezone()),
+                             check_out=(timezone.make_aware(last[0], timezone.get_current_timezone())
+                                        if len(day_punches) > 1 else None))
+            compute_hours(att)
+            warnings = []
+            if len(day_punches) == 1:
+                warnings.append('بصمة واحدة')
+            states = [s for _, s in day_punches if s]
+            if states and (states[0] == 'out' or (len(day_punches) > 1 and states[-1] == 'in')):
+                warnings.append('تسلسل الدخول / الخروج غريب')
+            planned[(emp.id, day)] = {'employee': emp, 'date': day, 'att': att, 'warnings': warnings}
+
+    if mark_absent:
+        weekly_off = _weekly_off()
+        leaves = {}
+        for emp_id, start, end in LeaveRequest.objects.filter(
+                employee_id__in=[e.id for e, _ in per_emp.values()], status=LeaveRequest.APPROVED,
+                start_date__lte=date_to, end_date__gte=date_from).values_list('employee_id', 'start_date', 'end_date'):
+            leaves.setdefault(emp_id, []).append((start, end))
+        for emp, _ in per_emp.values():
+            joined = timezone.localdate(emp.user.date_joined) if emp.user.date_joined else None
+            d = date_from
+            while d <= date_to:
+                if ((emp.id, d) not in planned and d.weekday() not in weekly_off and not (joined and d < joined)
+                        and not any(s <= d <= e for s, e in leaves.get(emp.id, ()))):
+                    att = Attendance(employee=emp, date=d, status=ABSENT, source=Attendance.SOURCE_DEVICE)
+                    planned[(emp.id, d)] = {'employee': emp, 'date': d, 'att': att, 'warnings': [], 'absent': True}
+                d += datetime.timedelta(days=1)
+
+    emps = [e for e, _ in per_emp.values()]
+    all_days = {day for _, day in planned}
+    existing = {(a.employee_id, a.date): a for a in Attendance.objects.filter(
+        employee__in=emps, date__in=all_days)} if planned else {}
+    locked = locked_months(emps, all_days)
+    rows = []
+    for key in sorted(planned, key=lambda k: (planned[k]['employee'].user.get_full_name()
+                                              or planned[k]['employee'].user.username, k[1])):
+        row = planned[key]
+        old = existing.get(key)
+        row['existing'] = old
+        if (key[0], key[1].year, key[1].month) in locked:
+            row['action'] = LOCKED
+        elif old is None:
+            row['action'] = NEW
+        elif row.get('absent'):
+            row['action'] = SKIPPED                     # «absent» never replaces any recorded day
+        elif old.source == Attendance.SOURCE_DEVICE:
+            row['action'] = UPDATE
+        elif old.leave_request_id:
+            row['action'] = SKIPPED                     # an approved leave stays a leave
+        elif overwrite_manual:
+            row['action'] = UPDATE
+        else:
+            row['action'] = SKIPPED
+        row['action_label'] = ACTION_LABELS[row['action']]
+        rows.append(row)
+    counts = {a: sum(1 for r in rows if r['action'] == a) for a in (NEW, UPDATE, SKIPPED, LOCKED)}
+    counts['absent'] = sum(1 for r in rows if r.get('absent') and r['action'] == NEW)
+    counts['warnings'] = sum(1 for r in rows if r['warnings'])
+    return {'rows': rows, 'unmatched': dict(sorted(unmatched.items())), 'counts': counts,
+            'date_from': date_from, 'date_to': date_to}
+
+
+_KEPT_FIELDS = ('status', 'check_in', 'check_out', 'delay_hours', 'overtime_hours', 'source', 'entered_by_id',
+                'notes', 'device_import_id')
+
+
+def _snapshot(att):
+    out = {}
+    for f in _KEPT_FIELDS:
+        v = getattr(att, f)
+        out[f] = v.isoformat() if isinstance(v, datetime.datetime) else (str(v) if isinstance(v, Decimal) else v)
+    return out
+
+
+def _restore(att, before):
+    from django.utils.dateparse import parse_datetime
+    for f in _KEPT_FIELDS:
+        v = before.get(f)
+        if f in ('check_in', 'check_out') and v:
+            v = parse_datetime(v)
+        elif f in ('delay_hours', 'overtime_hours'):
+            v = Decimal(v or '0')
+        setattr(att, f, v)
+
+
+def save_import(plan, file_name, file_hash, mapping, user=None):
+    """Write the plan's new / update rows (payroll locks re-checked inside the transaction).
+    Returns the AttendanceImport."""
+    from .models import AttendanceImport
+    with transaction.atomic():
+        imp = AttendanceImport.objects.create(
+            file_name=(file_name or '')[:255], file_hash=file_hash, date_from=plan['date_from'],
+            date_to=plan['date_to'], mapping=mapping or {}, created_by=user)
+        rows = [r for r in plan['rows'] if r['action'] in (NEW, UPDATE)]
+        emps = {r['employee'].id: r['employee'] for r in rows}
+        locked = locked_months(emps.values(), {r['date'] for r in rows})
+        current = {(a.employee_id, a.date): a for a in Attendance.objects.select_for_update(of=('self',))
+                   .filter(employee__in=emps.values(), date__in={r['date'] for r in rows})}
+        changes, created, updated, absent = [], 0, 0, 0
+        for r in rows:
+            if (r['employee'].id, r['date'].year, r['date'].month) in locked:
+                continue
+            new = r['att']
+            att = current.get((r['employee'].id, r['date']))
+            if att is None:
+                att = Attendance(employee=r['employee'], date=r['date'])
+                before = None
+            elif r.get('absent'):
+                continue                                  # recorded meanwhile: kept
+            else:
+                before = _snapshot(att)
+            att.status, att.check_in, att.check_out = new.status, new.check_in, new.check_out
+            att.delay_hours, att.overtime_hours = new.delay_hours, new.overtime_hours
+            att.source, att.entered_by, att.device_import = Attendance.SOURCE_DEVICE, user, imp
+            att.notes = 'بصمة واحدة' if 'بصمة واحدة' in r['warnings'] else ''
+            att.save()
+            if before is None:
+                changes.append({'id': att.id, 'created': True})
+                created += 1
+                absent += 1 if r.get('absent') else 0
+            else:
+                changes.append({'id': att.id, 'created': False, 'before': before})
+                updated += 1
+        imp.changes = changes
+        imp.created_count, imp.updated_count = created, updated
+        imp.skipped_count = sum(1 for r in plan['rows'] if r['action'] in (SKIPPED, LOCKED))
+        imp.absent_count = absent
+        imp.save(update_fields=['changes', 'created_count', 'updated_count', 'skipped_count', 'absent_count'])
+    return imp
+
+
+def undo_import(imp, user=None):
+    """Delete the days the import made and put back the ones it changed — refused while any of
+    their months has a paid / posted payroll. Days edited after the import (no longer its own) stay."""
+    from .models import AttendanceImport
+    with transaction.atomic():
+        imp = AttendanceImport.objects.select_for_update().get(pk=imp.pk)
+        if imp.reverted_at:
+            raise AttendanceError('الاستيراد ده اتلغى قبل كده.')
+        ids = [c['id'] for c in imp.changes]
+        days = {a.id: a for a in Attendance.objects.select_for_update(of=('self',)).select_related('employee')
+                .filter(pk__in=ids, device_import=imp, source=Attendance.SOURCE_DEVICE)}
+        locked = locked_months({a.employee for a in days.values()}, {a.date for a in days.values()})
+        if any((a.employee_id, a.date.year, a.date.month) in locked for a in days.values()):
+            raise AttendanceError('فيه أيام في الاستيراد ده شهرها مسيره اتعمد / اتصرف — مينفعش التراجع.')
+        for c in imp.changes:
+            att = days.get(c['id'])
+            if att is None:
+                continue
+            if c['created']:
+                att.delete()
+            else:
+                _restore(att, c['before'])
+                att.save()
+        imp.reverted_at, imp.reverted_by = timezone.now(), user
+        imp.save(update_fields=['reverted_at', 'reverted_by'])
+    return imp

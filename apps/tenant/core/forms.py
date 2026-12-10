@@ -353,6 +353,8 @@ class EmployeeUserCreationForm(UserCreationForm):
     is_insured = forms.BooleanField(required=False, initial=True, label='مؤمَّن عليه (تأمينات اجتماعية)')
     insurance_wage = forms.DecimalField(max_digits=10, decimal_places=2, required=False, label='الأجر التأميني (فاضي = الأساسي)')
     tax_exempt = forms.BooleanField(required=False, label='معفى من ضريبة كسب العمل')
+    device_code = forms.CharField(max_length=30, required=False, label='رقم جهاز البصمة',
+                                  help_text='رقم الموظف في جهاز البصمة — بيربط ملف الحركات بيه.')
 
     class Meta(UserCreationForm.Meta):
         model = User
@@ -365,6 +367,10 @@ class EmployeeUserCreationForm(UserCreationForm):
             self.fields['username'].help_text = 'اسم تسجيل الدخول للنظام (حروف إنجليزية أو أرقام).'
         self.fields['branch'].help_text = NO_BRANCH_HELP
         self.fields['user_permissions'].queryset = catalog_permission_queryset()
+
+    def clean_device_code(self):
+        return clean_device_code(self.cleaned_data.get('device_code'),
+                                 user=self.instance if getattr(self.instance, 'pk', None) else None)
 
     def clean_username(self):
         # Stored as <schema>__<entered> (no prefix in SQLite mode).
@@ -422,11 +428,25 @@ class EmployeeUserCreationForm(UserCreationForm):
                     'is_insured': bool(self.cleaned_data.get('is_insured')),
                     'insurance_wage': self.cleaned_data.get('insurance_wage') or None,
                     'tax_exempt': bool(self.cleaned_data.get('tax_exempt')),
+                    'device_code': self.cleaned_data.get('device_code') or None,
                 }
             )
             save_user_permissions(user, role, self.cleaned_data.get('user_permissions', []))
         return user
 
+
+
+def clean_device_code(value, user=None):
+    """The fingerprint device number: unique in the company (blank = not linked)."""
+    value = (value or '').strip()
+    if not value:
+        return ''
+    taken = Employee.objects.filter(device_code=value)
+    if user is not None:
+        taken = taken.exclude(user=user)
+    if taken.exists():
+        raise forms.ValidationError('رقم جهاز البصمة ده متسجّل لموظف تاني.')
+    return value
 
 
 class EmployeeUserUpdateForm(forms.ModelForm):
@@ -471,6 +491,8 @@ class EmployeeUserUpdateForm(forms.ModelForm):
     is_insured = forms.BooleanField(required=False, initial=True, label='مؤمَّن عليه (تأمينات اجتماعية)')
     insurance_wage = forms.DecimalField(max_digits=10, decimal_places=2, required=False, label='الأجر التأميني (فاضي = الأساسي)')
     tax_exempt = forms.BooleanField(required=False, label='معفى من ضريبة كسب العمل')
+    device_code = forms.CharField(max_length=30, required=False, label='رقم جهاز البصمة',
+                                  help_text='رقم الموظف في جهاز البصمة — بيربط ملف الحركات بيه.')
 
     class Meta:
         model = User
@@ -496,9 +518,14 @@ class EmployeeUserUpdateForm(forms.ModelForm):
                 self.fields['is_insured'].initial = employee.is_insured
                 self.fields['insurance_wage'].initial = employee.insurance_wage
                 self.fields['tax_exempt'].initial = employee.tax_exempt
+                self.fields['device_code'].initial = employee.device_code
             except Employee.DoesNotExist:
                 pass
             self.fields['user_permissions'].initial = list(self.instance.user_permissions.values_list('id', flat=True))
+
+    def clean_device_code(self):
+        return clean_device_code(self.cleaned_data.get('device_code'),
+                                 user=self.instance if getattr(self.instance, 'pk', None) else None)
 
     def clean_username(self):
         entered = (self.cleaned_data.get('username') or '').strip()
@@ -547,6 +574,7 @@ class EmployeeUserUpdateForm(forms.ModelForm):
                     'is_insured': bool(self.cleaned_data.get('is_insured')),
                     'insurance_wage': self.cleaned_data.get('insurance_wage') or None,
                     'tax_exempt': bool(self.cleaned_data.get('tax_exempt')),
+                    'device_code': self.cleaned_data.get('device_code') or None,
                 }
             )
             save_user_permissions(user, role, self.cleaned_data.get('user_permissions', []))

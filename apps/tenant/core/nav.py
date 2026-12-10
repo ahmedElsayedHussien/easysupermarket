@@ -61,6 +61,7 @@ NAV_ITEMS = {
     # HR
     'hr_attendance': ('show_nav_hr_attendance', None),
     'hr_attendance_manage': ('show_nav_hr_attendance_manage', 'hr.change_attendance'),
+    'hr_attendance_import': ('show_nav_hr_attendance_import', 'hr.change_attendance'),
     'hr_attendance_report': ('show_nav_hr_attendance_report', 'hr.view_attendance'),
     'hr_payroll': ('show_nav_hr_payroll', None),
     'hr_employees': ('show_nav_hr_employees', 'hr.view_employeeprofile'),
@@ -111,7 +112,7 @@ NAV_SECTIONS = {
     'maintenance': ('maintenance_tickets',),
     'commissions': ('commission_rules', 'commission_report'),
     'hr': (
-        'hr_attendance', 'hr_attendance_manage', 'hr_attendance_report',
+        'hr_attendance', 'hr_attendance_manage', 'hr_attendance_import', 'hr_attendance_report',
         'hr_payroll', 'hr_employees', 'hr_my_portal', 'hr_leaves', 'hr_loans',
     ),
     'partners': ('partners_dashboard',),

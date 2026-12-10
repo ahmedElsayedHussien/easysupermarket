@@ -1,6 +1,6 @@
 from django.urls import path
 from . import views
-from . import employee_views
+from . import attendance_import_views, employee_views
 
 app_name = 'hr'
 
@@ -8,6 +8,9 @@ urlpatterns = [
     path('attendance/', views.attendance_dashboard, name='attendance_dashboard'),
     path('attendance/api/check/', views.api_attendance_check, name='api_attendance_check'),
     path('attendance/manage/', views.attendance_manage, name='attendance_manage'),
+    path('attendance/import/', attendance_import_views.attendance_import, name='attendance_import'),
+    path('attendance/import/<int:pk>/undo/', attendance_import_views.attendance_import_undo,
+         name='attendance_import_undo'),
     path('attendance/report/', views.attendance_report, name='attendance_report'),
     path('payroll/', views.payroll_list, name='payroll_list'),
     path('payroll/tax-settings/', views.payroll_tax_settings, name='payroll_tax_settings'),

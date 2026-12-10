@@ -117,6 +117,8 @@ SECTIONS = (
     Section('hr', 'شؤون الموظفين', '👥', (
         Item('الحضور والانصراف', 'hr:attendance_dashboard', '⏰', nav='hr_attendance', check='apps.tenant.core.nav._has_employee_profile'),
         Item('إدخال الحضور اليدوي', 'hr:attendance_manage', '📝', nav='hr_attendance_manage', perm='hr.change_attendance'),
+        Item('استيراد من جهاز البصمة', 'hr:attendance_import', '🖐', nav='hr_attendance_import', perm='hr.change_attendance',
+             active=('hr:attendance_import*',)),
         Item('الموظفين', 'hr:employee_list', '👥', nav='hr_employees', perm='hr.view_employeeprofile',
              active=('hr:employee_list', 'hr:employee_file', 'hr:end_of_service')),
         Item('الإجازات', 'hr:leave_list', '🌴', nav='hr_leaves', perm='hr.view_leaverequest'),

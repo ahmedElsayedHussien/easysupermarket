@@ -60,7 +60,7 @@
                 </div>
                 <div style="padding: 1.25rem;">
                     {% for field in form %}
-                        {% if field.name in 'base_salary,hourly_rate,shift_start_time,shift_end_time,deduction_per_hour,overtime_per_hour,is_insured,insurance_wage,tax_exempt' %}
+                        {% if field.name in 'base_salary,hourly_rate,shift_start_time,shift_end_time,deduction_per_hour,overtime_per_hour,is_insured,insurance_wage,tax_exempt,device_code' %}
                         <div class="form-group" style="margin-bottom: 1rem;">
                             <label class="form-label">{{ field.label }}</label>
                             {{ field }}

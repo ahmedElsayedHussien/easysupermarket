@@ -59,6 +59,7 @@
             <div>
                 <h1>📝 {{ title }}</h1>
                 <p class="am-help">سجّل حضور الموظفين بإيدك لما البصمة بالموقع مش متاحة (مثلاً البرنامج شغال لوكال). التأخير والإضافي بيتحسبوا من مواعيد وردية كل موظف — نفس حساب البصمة — والمسير بيقرا الحضور ده عادي.</p>
+                <p class="am-help"><a href="{% url 'hr:attendance_import' %}">🖐 عندك جهاز بصمة؟ استورد ملف حركاته من هنا.</a></p>
             </div>
             <form method="get" class="am-nav">
                 <a href="?date={{ prev_day|date:'Y-m-d' }}" title="اليوم السابق">→</a>
@@ -131,8 +132,8 @@
                     </td>
                     <td>
                         {% if r.att %}
-                        <span class="src {% if r.att.source == 'GPS' %}gps{% else %}manual{% endif %}" title="{% if r.att.entered_by %}أدخله {{ r.att.entered_by|display_name }}{% endif %}">
-                            {% if r.att.source == 'GPS' %}📍 بصمة{% else %}✍️ يدوي{% endif %}
+                        <span class="src {% if r.att.source == 'GPS' or r.att.source == 'DEVICE' %}gps{% else %}manual{% endif %}" title="{% if r.att.entered_by %}أدخله {{ r.att.entered_by|display_name }}{% endif %}">
+                            {% if r.att.source == 'GPS' %}📍 بصمة{% elif r.att.source == 'DEVICE' %}🖐 جهاز{% else %}✍️ يدوي{% endif %}
                         </span>
                         {% else %}—{% endif %}
                     </td>
