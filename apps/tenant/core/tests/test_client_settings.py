@@ -68,6 +68,13 @@ class FirstRunEnvTests(SimpleTestCase):
             self.assertEqual(values[key], 'False')
         self.assertEqual(values['SECURE_HSTS_SECONDS'], '0')
 
+    def test_a_key_of_its_own_and_a_backup_password(self):
+        from cryptography.fernet import Fernet
+        first, second = self.values(), self.values()
+        Fernet(first['FIELD_ENCRYPTION_KEY'].encode())                    # a valid key, not derived from SECRET_KEY
+        self.assertNotEqual(first['FIELD_ENCRYPTION_KEY'], second['FIELD_ENCRYPTION_KEY'])
+        self.assertGreaterEqual(len(first['BACKUP_PASSWORD']), 20)
+
     def test_a_random_secret_key_and_the_machine_in_the_hosts(self):
         first, second = self.values(), self.values()
         self.assertNotEqual(first['SECRET_KEY'], 'change-me')

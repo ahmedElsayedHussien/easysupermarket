@@ -331,3 +331,14 @@ DEFAULT_FROM_EMAIL = 'noreply@easysupermarket.local'
 # Advanced reports: the most seconds one report query may run (PostgreSQL statement_timeout) before the screen says
 # «التقرير تقيل — ضيّق الفترة أو قلّل الاختيارات».
 ADVANCED_REPORTS_STATEMENT_TIMEOUT = 15
+
+# =============================================================================
+# ENCRYPTION (.env — setup_database.bat writes both on a new install; keep a copy of them OUTSIDE this machine)
+# =============================================================================
+from decouple import config as _env  # noqa: E402
+
+# the key of the encrypted fields (a Fernet key: core.crypto). Empty on an install from before it existed: the key
+# is then derived from SECRET_KEY until `manage.py rotate_field_key` moves the data to a key of its own.
+FIELD_ENCRYPTION_KEY = _env('FIELD_ENCRYPTION_KEY', default='').strip()
+# the password every backup file is encrypted with (core.backup_crypto). Empty: backups are NOT encrypted (warned).
+BACKUP_PASSWORD = _env('BACKUP_PASSWORD', default='').strip()

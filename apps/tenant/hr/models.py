@@ -1,10 +1,11 @@
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
-from django.core.validators import MaxValueValidator, MinValueValidator
+from django.core.validators import MaxLengthValidator, MaxValueValidator, MinValueValidator
 from django.db import models
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
+from apps.tenant.core.crypto import EncryptedCharField
 from apps.tenant.core.models import Employee
 from apps.tenant.core.usernames import display_username
 
@@ -382,7 +383,9 @@ class EmployeeProfile(models.Model):
     job_title = models.ForeignKey(JobTitle, on_delete=models.SET_NULL, null=True, blank=True, related_name='members',
                                   verbose_name=_('الوظيفة'))
     hire_date = models.DateField(null=True, blank=True, verbose_name=_('تاريخ التعيين'))
-    national_id = models.CharField(max_length=20, blank=True, default="", verbose_name=_('الرقم القومي'))
+    # encrypted at rest (core.crypto); the column holds the ciphertext, the value itself is at most 20
+    national_id = EncryptedCharField(max_length=255, blank=True, default="", validators=[MaxLengthValidator(20)],
+                                     verbose_name=_('الرقم القومي'))
     phone = models.CharField(max_length=30, blank=True, default="", verbose_name=_('التليفون'))
     address = models.CharField(max_length=255, blank=True, default="", verbose_name=_('العنوان'))
 
@@ -397,7 +400,9 @@ class EmployeeDocument(models.Model):
     employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name='documents', verbose_name=_('الموظف'))
     doc_type = models.CharField(max_length=10, choices=TYPE_CHOICES, default='OTHER', verbose_name=_('النوع'))
     title = models.CharField(max_length=150, blank=True, default="", verbose_name=_('الوصف'))
-    number = models.CharField(max_length=60, blank=True, default="", verbose_name=_('الرقم'))
+    # the document's number (an ID card, an insurance print…): encrypted at rest (core.crypto)
+    number = EncryptedCharField(max_length=255, blank=True, default="", validators=[MaxLengthValidator(60)],
+                                verbose_name=_('الرقم'))
     issue_date = models.DateField(null=True, blank=True, verbose_name=_('تاريخ الإصدار'))
     expiry_date = models.DateField(null=True, blank=True, db_index=True, verbose_name=_('تاريخ الانتهاء'))
     file = models.FileField(upload_to='employee_docs/', null=True, blank=True, verbose_name=_('الملف'))

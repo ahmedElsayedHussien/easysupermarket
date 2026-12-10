@@ -51,7 +51,7 @@ class RestoreSafetyTests(TestCase):
                                side_effect=lambda **kw: calls.append(('backup', kw)) or
                                (True, 'pre_restore_backup_x.sql', 'p')), \
                 mock.patch.object(backup_service, 'restore_backup',
-                                  side_effect=lambda path: calls.append(('restore', path)) or (True, 'تمت')):
+                                  side_effect=lambda path, **kw: calls.append(('restore', path)) or (True, 'تمت')):
             r = self.restore()
         self.assertEqual([c[0] for c in calls], ['backup', 'restore'])            # the safety copy first
         self.assertEqual(calls[0][1], {'prefix': backup_service.PRE_RESTORE_PREFIX})

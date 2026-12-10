@@ -6,8 +6,11 @@ Payment tracks cash/card/bank transactions and links to the journal.
 """
 from django.utils import timezone
 from django.core.exceptions import ValidationError
+from django.core.validators import MaxLengthValidator
 from django.db import models, transaction
 from django.db.models import Sum
+
+from apps.tenant.core.crypto import EncryptedCharField
 from decimal import Decimal
 import datetime
 
@@ -39,7 +42,9 @@ class Partner(models.Model):
     phone = models.CharField(max_length=30, blank=True, verbose_name='الهاتف')
     mobile = models.CharField(max_length=30, blank=True, verbose_name='الموبايل')
     email = models.EmailField(null=True, blank=True, verbose_name='البريد الإلكتروني')
-    national_id = models.CharField(max_length=20, null=True, blank=True, verbose_name='الرقم القومي')
+    # encrypted at rest (core.crypto); the column holds the ciphertext, the value itself is at most 20
+    national_id = EncryptedCharField(max_length=255, null=True, blank=True, validators=[MaxLengthValidator(20)],
+                                     verbose_name='الرقم القومي')
     tax_id = models.CharField(
         max_length=50, blank=True, verbose_name='الرقم الضريبي'
     )

@@ -18,6 +18,9 @@ Security model
   without psqlrc, and SQL files containing psql backslash meta-commands are
   rejected.
 * Errors shown to users are generic; details go to the logger.
+* Every backup file is encrypted with the backup password (BACKUP_PASSWORD in .env — core.backup_crypto:
+  AES-256-GCM, ``<dump>.enc``); the signature covers the encrypted file. A restore asks for the password and
+  checks it before anything changes. Old unencrypted backups still restore (with a warning).
 """
 import os
 import re
@@ -42,7 +45,7 @@ BACKUP_DIR = os.path.join(BASE_DIR, 'backups')
 
 SIG_VERSION = 1
 BACKUP_EXTENSIONS = ('.sql', '.db')
-BACKUP_NAME_RE = re.compile(r'^[A-Za-z0-9_.\-]+\.(sql|db)$')
+BACKUP_NAME_RE = re.compile(r'^[A-Za-z0-9_.\-]+\.(sql|db)(\.enc)?$')
 SCHEMA_NAME_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]{0,62}$')
 # Max size of an uploaded .zip bundle and of the extracted dump.
 MAX_UPLOAD_BYTES = getattr(settings, 'BACKUP_MAX_UPLOAD_BYTES', 512 * 1024 * 1024)
@@ -53,6 +56,45 @@ GENERIC_ERROR = 'تعذر إتمام العملية. راجع سجل الخاد�
 
 class BackupError(Exception):
     """Error with a message that is safe to show to the user."""
+
+
+WRONG_PASSWORD = 'كلمة سر النسخ الاحتياطية غلط — ما اتغيّرش أي حاجة.'
+NO_PASSWORD = 'النسخة دي متشفرة — اكتب كلمة سر النسخ الاحتياطية.'
+BAD_FILE = 'ملف النسخة الاحتياطية ناقص أو اتغيّر — ما اتغيّرش أي حاجة.'
+PLAIN_WARNING = 'تنبيه: النسخة دي قديمة ومش متشفرة.'
+
+
+def plain_name(name):
+    """The dump's own name (without the encryption suffix)."""
+    from .backup_crypto import SUFFIX
+    return name[:-len(SUFFIX)] if name.endswith(SUFFIX) else name
+
+
+def is_encrypted_name(name):
+    from .backup_crypto import SUFFIX
+    return name.endswith(SUFFIX)
+
+
+def _seal(filepath):
+    """Encrypt a fresh dump with the backup password: returns the path to keep (``<dump>.enc``; the plain dump is
+    removed). No password set: the dump stays plain (logged — the backup screen warns)."""
+    from .backup_crypto import SUFFIX, backup_password, encrypt_file
+    password = backup_password()
+    if not password:
+        logger.warning('BACKUP_PASSWORD is not set — the backup %s is NOT encrypted', os.path.basename(filepath))
+        return filepath
+    sealed = filepath + SUFFIX
+    try:
+        encrypt_file(filepath, sealed, password)
+    except Exception:
+        _safe_remove(sealed)
+        raise
+    finally:
+        try:
+            os.remove(filepath)
+        except OSError:
+            logger.warning('Could not remove the plain dump %s', filepath)
+    return sealed
 
 
 # ---------------------------------------------------------------------------
@@ -273,8 +315,13 @@ def create_backup(auto=False, prefix=None):
             logger.error('pg_dump failed for schema %s (rc=%s): %s', schema, res.returncode, res.stderr)
             _safe_remove(filepath)
             return False, GENERIC_ERROR, ''
+        try:
+            filepath = _seal(filepath)
+        except Exception:
+            logger.exception('Encrypting the backup failed for schema %s', schema)
+            return False, GENERIC_ERROR, ''
         write_signature(filepath, schema, 'postgresql')
-        return True, filename, filepath
+        return True, os.path.basename(filepath), filepath
 
     # SQLite (single-instance mode): the whole file is the tenant.
     import sqlite3
@@ -292,8 +339,13 @@ def create_backup(auto=False, prefix=None):
         logger.exception('SQLite backup failed')
         _safe_remove(filepath)
         return False, GENERIC_ERROR, ''
+    try:
+        filepath = _seal(filepath)
+    except Exception:
+        logger.exception('Encrypting the SQLite backup failed')
+        return False, GENERIC_ERROR, ''
     write_signature(filepath, schema, 'sqlite')
-    return True, filename, filepath
+    return True, os.path.basename(filepath), filepath
 
 
 def _safe_remove(path):
@@ -324,7 +376,8 @@ def list_backups():
             'size_display': size_str,
             'created_at': created_at,
             'created_at_display': created_at.strftime('%Y-%m-%d %I:%M %p'),
-            'engine': 'PostgreSQL' if fname.endswith('.sql') else 'SQLite',
+            'engine': 'PostgreSQL' if plain_name(fname).endswith('.sql') else 'SQLite',
+            'encrypted': is_encrypted_name(fname),
             'signed': os.path.isfile(_sig_path(fpath)),
         })
     files.sort(key=lambda x: x['created_at'], reverse=True)
@@ -527,23 +580,41 @@ def copy_to_second_location(filepath):
     return True
 
 
-def restore_with_safety_copy(filepath):
-    """The screen's restore: a backup of the current data first (``pre_restore_...``) — if it fails, nothing is
-    restored. Returns (ok, message, safety filename or '')."""
+def check_backup_password(filepath, password):
+    """'' when the backup opens with ``password`` (or is not encrypted), else the message — nothing is changed."""
+    from .backup_crypto import BadBackup, check_password, is_encrypted
+    if not is_encrypted(filepath):
+        return ''
+    if not password:
+        return NO_PASSWORD
+    try:
+        return '' if check_password(filepath, password) else WRONG_PASSWORD
+    except BadBackup:
+        return BAD_FILE
+
+
+def restore_with_safety_copy(filepath, password=None):
+    """The screen's restore: the backup password checked, then a backup of the current data (``pre_restore_...``)
+    — if either fails, nothing is restored. Returns (ok, message, safety filename or '')."""
+    refused = check_backup_password(filepath, password)
+    if refused:
+        return False, refused, ''
     ok, name, _path = create_backup(prefix=PRE_RESTORE_PREFIX)
     if not ok:
         return False, f'مقدرناش ناخد نسخة أمان من البيانات الحالية قبل الاستعادة ({name}) — الاستعادة اتلغت.', ''
-    ok, msg = restore_backup(filepath)
+    ok, msg = restore_backup(filepath, password=password)
     return ok, msg, name
 
 
-def restore_backup(filepath, trusted_operator=False):
+def restore_backup(filepath, trusted_operator=False, password=None):
     """
     Restores the current tenant from a server-signed backup file.
     ``trusted_operator=True`` is ONLY for the local command-line tool (someone at
     the server's keyboard): it skips the signature check so a backup made on
     another machine (different SECRET_KEY) can be restored. The web UI never
     passes it. Content checks still apply.
+    An encrypted backup (``.enc``) is opened with ``password`` into a temporary plain dump first: a wrong password
+    or a damaged file is refused before anything changes. An old plain backup restores with a warning.
     Returns (success: bool, message: str)
     """
     try:
@@ -557,8 +628,35 @@ def restore_backup(filepath, trusted_operator=False):
         logger.warning('Restore refused: invalid/missing signature for %s (schema %s)', filepath, schema)
         return False, 'توقيع النسخة الاحتياطية غير صالح أو مفقود؛ لا يمكن استعادة إلا النسخ التي أنشأها النظام لهذه المساحة.'
 
+    from .backup_crypto import BadBackup, WrongPassword, decrypt_file, is_encrypted
+    if not is_encrypted(filepath):
+        ok, msg = _restore_plain(filepath, schema, plain_name(os.path.basename(filepath)))
+        return ok, (f'{msg} {PLAIN_WARNING}' if ok else msg)
+    if not password:
+        return False, NO_PASSWORD
+    fd, plain = tempfile.mkstemp(dir=b_dir, suffix='.restore.part')
+    os.close(fd)
+    try:
+        try:
+            decrypt_file(filepath, plain, password)
+        except WrongPassword:
+            return False, WRONG_PASSWORD
+        except BadBackup:
+            logger.warning('Restore refused: %s is damaged or cut short', filepath)
+            return False, BAD_FILE
+        return _restore_plain(plain, schema, plain_name(os.path.basename(filepath)))
+    finally:
+        try:
+            if os.path.exists(plain):
+                os.remove(plain)
+        except OSError:
+            logger.warning('Could not remove the temporary restore file %s', plain)
+
+
+def _restore_plain(filepath, schema, name):
+    """Restore a plain dump (``name``: the backup's own name — its kind)."""
     if is_postgres():
-        if not filepath.endswith('.sql'):
+        if not name.endswith('.sql'):
             return False, 'نوع ملف النسخة الاحتياطية غير مناسب لقاعدة PostgreSQL.'
         if schema == 'public':
             return False, 'لا يمكن استعادة المخطط العام من الواجهة.'
@@ -594,7 +692,7 @@ def restore_backup(filepath, trusted_operator=False):
         return True, 'تمت استعادة بيانات مساحة العمل بنجاح.'
 
     # SQLite
-    if not filepath.endswith('.db'):
+    if not name.endswith('.db'):
         return False, 'نوع ملف النسخة الاحتياطية غير مناسب لقاعدة SQLite.'
     with open(filepath, 'rb') as fh:
         if fh.read(16) != b'SQLite format 3\x00':
@@ -660,6 +758,26 @@ def _cli_ask(prompt):
         return ''
 
 
+def _cli_password(path):
+    """The backup password for an encrypted file: .env's if it opens it, else typed (hidden). None: refused."""
+    from .backup_crypto import backup_password, is_encrypted
+    if not is_encrypted(path):
+        print('\n  [WARNING] This backup is old and NOT encrypted.')
+        return ''
+    password = backup_password()
+    if not password or check_backup_password(path, password):
+        import getpass
+        try:
+            password = getpass.getpass('  Backup password: ')
+        except EOFError:
+            password = ''
+    refused = check_backup_password(path, password)
+    if refused:
+        print(f'  [ERROR] {refused}')
+        return None
+    return password
+
+
 def _cli_menu(tenants, restore):
     print('\n  Choose what to %s:' % ('restore' if restore else 'back up'))
     for idx, t in enumerate(tenants, 1):
@@ -702,6 +820,9 @@ def _cli_full_backup():
         print(f'  [ERROR] pg_dump failed:\n{res.stderr[-2000:]}')
         _safe_remove(path)
         return
+    path = _seal(path)
+    if not path.endswith('.enc'):
+        print('  [WARNING] BACKUP_PASSWORD is not set in .env - this full backup is NOT encrypted.')
     size_mb = os.path.getsize(path) / (1024 * 1024)
     print(f'  [SUCCESS] Full database backup ({size_mb:.1f} MB)\n  Path : {path}')
     print('  To move to a new machine: copy this file + your .env, run setup_venv.bat,')
@@ -714,7 +835,7 @@ def _cli_full_restore():
         print('  [ERROR] pg_restore was not found (install PostgreSQL client tools).')
         return
     full_dir = _full_dir()
-    files = sorted((f for f in os.listdir(full_dir) if f.endswith('.dump')), reverse=True)
+    files = sorted((f for f in os.listdir(full_dir) if f.endswith(('.dump', '.dump.enc'))), reverse=True)
     if not files:
         print(f'  No full backups found. Put the .dump file in:\n  {full_dir}')
         return
@@ -722,16 +843,29 @@ def _cli_full_restore():
     if not name:
         return
     path = os.path.join(full_dir, name)
+    password = _cli_password(path)
+    if password is None:
+        return
     db = get_current_db_info()
     print(f"\n  [WARNING] The WHOLE database '{db['name']}' (all supermarkets and users)")
     print('  will be REPLACED by this file.')
     if _cli_ask('  Type YES to continue: ') != 'YES':
         print('  Restore cancelled.')
         return
+    plain = None
+    if password:
+        from .backup_crypto import decrypt_file
+        fd, plain = tempfile.mkstemp(dir=full_dir, suffix='.restore.part')
+        os.close(fd)
+        decrypt_file(path, plain, password)
     connection.close()
     cmd = [pg_restore_exe, '--clean', '--if-exists', '--no-owner', '--no-privileges', '--single-transaction',
-           '-h', db['host'], '-p', db['port'], '-U', db['user'], '-d', db['name'], path]
-    res = subprocess.run(cmd, env=_pg_env(), capture_output=True, text=True)
+           '-h', db['host'], '-p', db['port'], '-U', db['user'], '-d', db['name'], plain or path]
+    try:
+        res = subprocess.run(cmd, env=_pg_env(), capture_output=True, text=True)
+    finally:
+        if plain and os.path.exists(plain):
+            os.remove(plain)
     if res.returncode != 0:
         print(f'  [ERROR] pg_restore failed (nothing was changed):\n{res.stderr[-2000:]}')
         return
@@ -756,10 +890,13 @@ def _cli_restore_from_list(backups, folder, what):
             print('  Restore cancelled.')
             return
         trusted = True
+    password = _cli_password(target)
+    if password is None:
+        return
     if _cli_ask(f'\n  [WARNING] {what} will be OVERWRITTEN. Type YES to continue: ') != 'YES':
         print('  Restore cancelled.')
         return
-    ok, msg = restore_backup(target, trusted_operator=trusted)
+    ok, msg = restore_backup(target, trusted_operator=trusted, password=password)
     print(f"\n  [{'SUCCESS' if ok else 'ERROR'}] {msg}")
     if not ok:
         print('  Details: logs/easysupermarket.log')

@@ -39,6 +39,7 @@ urlpatterns = [
     path('settings/system/', views.SystemSettingUpdateView.as_view(), name='system_settings'),
     path('settings/reasons/', views.reason_list, name='reason_list'),
     path('settings/backup/', views.database_backup_view, name='database_backup'),
+    path('settings/encryption-key/', views.encryption_key_view, name='encryption_key'),
     path('settings/backup/create/', views.database_backup_create, name='database_backup_create'),
     path('settings/backup/download/<str:filename>/', views.database_backup_download, name='database_backup_download'),
     path('settings/backup/delete/<str:filename>/', views.database_backup_delete, name='database_backup_delete'),

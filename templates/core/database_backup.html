@@ -130,6 +130,9 @@
                         <i class="fas fa-download"></i> أخذ نسخة احتياطية فورية وتنزيلها
                     </button>
                 </form>
+                {% if not backup_encrypted %}
+                <div class="alert alert-warning mt-2 text-start" style="font-size: .85rem;">⚠️ مفيش كلمة سر للنسخ الاحتياطية (BACKUP_PASSWORD في .env) — النسخ الجديدة مش هتتشفر. اكتبها في .env وأعد تشغيل البرنامج.</div>
+                {% endif %}
                 <div style="font-size: 0.8rem; color: #94a3b8; margin-top: 0.5rem;">
                     يتم أيضاً حفظ نسخة دائمة موقّعة داخل مجلد النسخ الخاص بمساحة العمل. يتم التنزيل كحزمة <code>.zip</code> (الملف + التوقيع).
                 </div>
@@ -167,6 +170,7 @@
                         <td style="color: #64748b;">{{ forloop.counter }}</td>
                         <td>
                             <strong style="color: #f8fafc; font-family: monospace;">{{ b.filename }}</strong>
+                            {% if b.encrypted %}<span class="badge" style="background: rgba(34,197,94,.2); color: #4ade80;" title="متشفرة بكلمة سر النسخ الاحتياطية">🔒 متشفرة</span>{% else %}<span class="badge" style="background: rgba(234,179,8,.2); color: #facc15;" title="نسخة قديمة مش متشفرة">⚠️ مش متشفرة</span>{% endif %}
                         </td>
                         <td>
                             {% if b.engine == 'PostgreSQL' %}
@@ -185,7 +189,7 @@
                             <a href="{% url 'core:database_backup_download' b.filename %}" class="btn btn-sm btn-outline-info" title="تنزيل الملف للجهاز">
                                 <i class="fas fa-download"></i> تنزيل
                             </a>
-                            <form action="{% url 'core:database_backup_restore_file' b.filename %}" method="POST" class="d-inline" onsubmit="if(!confirm('⚠️ تحذير أمان هام:\nهل أنت متأكد من استعادة هذه النسخة الاحتياطية؟\nسيتم استبدال البيانات الحالية بالكامل (هيتاخد نسخة أمان من الوضع الحالي الأول).')) return false; var p=prompt('اكتب كلمة السر بتاعتك للتأكيد:'); if(!p) return false; this.password.value=p; return true;"><input type="hidden" name="password">
+                            <form action="{% url 'core:database_backup_restore_file' b.filename %}" method="POST" class="d-inline" onsubmit="if(!confirm('⚠️ تحذير أمان هام:\nهل أنت متأكد من استعادة هذه النسخة الاحتياطية؟\nسيتم استبدال البيانات الحالية بالكامل (هيتاخد نسخة أمان من الوضع الحالي الأول).')) return false; var p=prompt('اكتب كلمة السر بتاعتك للتأكيد:'); if(!p) return false; this.password.value=p;{% if b.encrypted %} var k=prompt('اكتب كلمة سر النسخ الاحتياطية (اللي النسخة اتشفرت بيها):'); if(!k) return false; this.backup_password.value=k;{% endif %} return true;"><input type="hidden" name="password"><input type="hidden" name="backup_password">
                                 {% csrf_token %}
                                 <button type="submit" class="btn btn-sm btn-outline-warning" title="استعادة هذه النسخة">
                                     <i class="fas fa-undo"></i> استعادة
@@ -235,6 +239,7 @@
 
         <form action="{% url 'core:database_backup_restore' %}" method="POST" enctype="multipart/form-data" class="row g-3 align-items-center" onsubmit="return confirm('⚠️ تنبيه أمان هام:\nاستعادة النسخة الاحتياطية ستقوم باستبدال كافة البيانات الحالية بالقاعدة المرفوعة (هيتاخد نسخة أمان من الوضع الحالي الأول).\nهل تود المتابعة؟');">
             <div class="col-md-4"><input type="password" name="password" class="form-control" placeholder="كلمة السر بتاعتك للتأكيد" required autocomplete="current-password"></div>
+            <div class="col-md-4"><input type="password" name="backup_password" class="form-control" placeholder="كلمة سر النسخ الاحتياطية (لو النسخة متشفرة)" autocomplete="off"></div>
             {% csrf_token %}
             <div class="col-md-7">
                 <input type="file" name="backup_file" class="form-control" style="background: #1e293b; border-color: #334155; color: #f8fafc;" accept=".zip" required>

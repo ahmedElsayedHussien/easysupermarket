@@ -1,0 +1,56 @@
+{% extends 'base.html' %}
+
+{% block title %}مفتاح التشفير{% endblock %}
+
+{% block content %}
+<div class="container py-4" style="max-width: 820px;">
+    <h2 class="mb-3">🔑 انسخ مفتاح التشفير واحفظه برّه الجهاز</h2>
+
+    <div class="alert alert-danger" role="alert">
+        <strong>مهم جدًا:</strong> البيانات الحساسة (الأرقام القومية، أرقام المستندات، كلمات سر الفاتورة الإلكترونية)
+        متشفرة بالمفتاح ده، والنسخ الاحتياطية متشفرة بكلمة سر النسخ الاحتياطية.
+        <strong>لو ضاعوا، البيانات المتشفرة والنسخ ضاعت معاهم ومفيش أي طريقة لاسترجاعها.</strong>
+        احفظهم في مكان آمن برّه الجهاز (ورقة في خزنة، أو مدير كلمات سر) — مش على نفس الجهاز ولا على نفس الفلاشة اللي عليها النسخ.
+    </div>
+
+    {% if not has_key %}
+    <div class="alert alert-warning">
+        مفتاح التشفير لسه مش متحدد في <code>.env</code> (المفتاح الحالي متولّد من <code>SECRET_KEY</code>).
+        اعمل مفتاح جديد وحطّه في <code>FIELD_ENCRYPTION_KEY</code>، وبعدين شغّل
+        <code>python manage.py rotate_field_key</code> علشان البيانات تتنقل له.
+    </div>
+    {% endif %}
+    {% if not has_backup_password %}
+    <div class="alert alert-warning">
+        كلمة سر النسخ الاحتياطية (<code>BACKUP_PASSWORD</code>) مش متحددة في <code>.env</code> — النسخ الاحتياطية مش بتتشفر.
+    </div>
+    {% endif %}
+
+    {% if shown %}
+    <div class="card p-4 mb-3" style="background:#0f1929;">
+        {% if key %}
+        <label class="form-label">مفتاح التشفير (FIELD_ENCRYPTION_KEY)</label>
+        <div class="input-group mb-3" dir="ltr">
+            <input type="text" class="form-control" id="field-key" value="{{ key }}" readonly>
+            <button type="button" class="btn btn-outline-info" onclick="navigator.clipboard.writeText(document.getElementById('field-key').value)">نسخ</button>
+        </div>
+        {% endif %}
+        {% if backup_password %}
+        <label class="form-label">كلمة سر النسخ الاحتياطية (BACKUP_PASSWORD)</label>
+        <div class="input-group" dir="ltr">
+            <input type="text" class="form-control" id="backup-password" value="{{ backup_password }}" readonly>
+            <button type="button" class="btn btn-outline-info" onclick="navigator.clipboard.writeText(document.getElementById('backup-password').value)">نسخ</button>
+        </div>
+        {% endif %}
+        <small class="text-muted d-block mt-3">مش هيظهروا تاني غير بكلمة السر من جديد. العرض ده اتسجّل في سجل التعديلات.</small>
+    </div>
+    {% elif has_key or has_backup_password %}
+    <form method="post" class="card p-4" style="background:#0f1929;">
+        {% csrf_token %}
+        <label class="form-label" for="password">اكتب كلمة السر بتاعتك علشان يظهروا مرة واحدة</label>
+        <input type="password" name="password" id="password" class="form-control mb-3" required autocomplete="current-password">
+        <button type="submit" class="btn btn-warning">اعرض المفتاح</button>
+    </form>
+    {% endif %}
+</div>
+{% endblock %}

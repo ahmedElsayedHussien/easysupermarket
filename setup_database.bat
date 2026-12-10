@@ -20,6 +20,8 @@ if exist venv\Scripts\python.exe (
 if not exist ".env" (
     echo [0/3] .env not found - creating it with production settings ^(DEBUG=False, a new SECRET_KEY^)...
     "%PY%" -m config.write_env
+    echo       Write down the encryption key and the backup password above, then press a key.
+    pause >nul
     echo       Done. Edit .env later if you use PostgreSQL ^(or run switch_database.bat^).
     echo.
 )

@@ -700,7 +700,7 @@ def warehouses_by_branch_api(request):
 # tenant ADMIN only. All mutating actions require POST.
 from django.http import FileResponse, Http404
 from django.views.decorators.http import require_POST, require_GET
-from . import backup_service
+from . import backup_crypto, backup_service
 
 
 def _backup_access_denied(request):
@@ -733,6 +733,7 @@ def database_backup_view(request):
         'pg_dump_path': backup_service.find_pg_tool('pg_dump') if request.user.is_superuser else None,
         'backup_dir': db_info.get('schema'),
         'max_upload_mb': backup_service.MAX_UPLOAD_BYTES // (1024 * 1024),
+        'backup_encrypted': bool(backup_crypto.backup_password()),
         'backup_copy_dir': SystemSetting.get_settings().backup_copy_dir if request.user.is_superuser else None,
     }
     return render(request, 'core/database_backup.html', context)
@@ -872,7 +873,8 @@ def database_backup_restore(request, filename=None):
         messages.error(request, f'❌ {backup_service.GENERIC_ERROR}')
         return redirect('core:database_backup')
 
-    ok, msg, safety = backup_service.restore_with_safety_copy(target_path)
+    ok, msg, safety = backup_service.restore_with_safety_copy(target_path,
+                                                             password=request.POST.get('backup_password') or '')
     _audit_restore(request, os.path.basename(target_path), safety, ok)
     if ok:
         messages.success(request, f'✅ {msg} — لو عايز ترجع زي ما كنت قبل الاستعادة، استعيد نسخة الأمان «{safety}».')
@@ -1003,3 +1005,31 @@ def reason_list(request):
         'can_change': request.user.has_perm('core.change_reasoncode'),
         'threshold': reasons.discount_threshold(),
     })
+
+
+# --- «انسخ مفتاح التشفير واحفظه برّه الجهاز» (tenant ADMIN only) ------------------------------------------------------
+@login_required
+def encryption_key_view(request):
+    """Shows FIELD_ENCRYPTION_KEY (and the backup password) ONCE, after the admin's own password — never kept in the
+    page or the session. Each reveal is written to the audit log."""
+    if not is_admin_user(request.user):
+        messages.error(request, 'شاشة مفتاح التشفير لمديري النظام بس.')
+        return redirect('core:main_screen')
+    from .crypto import configured_key
+    key, backup_password = configured_key(), backup_crypto.backup_password()
+    shown = False
+    if request.method == 'POST':
+        if not request.user.check_password(request.POST.get('password') or ''):
+            messages.error(request, 'كلمة السر غلط.')
+        else:
+            shown = True
+            from .audit import _write
+            _write('UPDATE', SystemSetting.get_settings(), changes={'عرض مفتاح التشفير': [
+                f'بواسطة {request.user.get_username()}']}, user=request.user, request=request,
+                repr_text='عرض مفتاح التشفير')
+    response = render(request, 'core/encryption_key.html', {
+        'title': 'مفتاح التشفير', 'has_key': bool(key), 'has_backup_password': bool(backup_password),
+        'shown': shown, 'key': key if shown else '', 'backup_password': backup_password if shown else '',
+    })
+    response['Cache-Control'] = 'no-store'
+    return response
