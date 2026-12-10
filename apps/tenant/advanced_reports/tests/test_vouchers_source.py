@@ -158,3 +158,21 @@ class VouchersSourceTests(TestCase):
         detail = self.engine('voucher', ['amount'], attrs={'voucher': ['number', 'date', 'partner', 'status']})
         self.assertEqual([row['keys'][0][1] for row in detail.rows],
                          [self.receipt.pk, self.split.pk, self.payment.pk])        # by date, then id
+
+    def test_the_expenses_report_and_the_counter_account_type(self):
+        from apps.tenant.accounting.models import Voucher
+        supplier = Voucher.objects.create(voucher_type=Voucher.PAYMENT, amount=D('25'), partner=self.w.supplier,
+                                          account=self.w.supplier.payable_account, payment_method=Voucher.CASH,
+                                          treasury=self.w.treasury, created_by=self.w.admin)
+        supplier.confirm_voucher()
+        types = by_key(self.engine('account_type', ['amount'], filters={'voucher_type': ['PAYMENT']}), 'amount')
+        self.assertEqual(types, {'EXPENSE': D('50'), 'LIABILITY': D('25')})
+        sel = PRESETS['payments_account_month'].selection
+        self.assertEqual(PRESETS['payments_account_month'].title, 'المصروفات المدفوعة بسندات (حساب × شهر)')
+        r = self.client.get(screen_url(sel), follow=True)
+        self.assertEqual({row['keys'][0][1] for row in r.context['result'].rows}, {account('5210').pk})
+        everything = dict(sel.filters)
+        everything.pop('account_type')                                   # the user takes the filter off
+        r = self.client.get(screen_url(sel.replace(filters=everything)), follow=True)
+        self.assertEqual({row['keys'][0][1] for row in r.context['result'].rows},
+                         {account('5210').pk, self.w.supplier.payable_account.pk})

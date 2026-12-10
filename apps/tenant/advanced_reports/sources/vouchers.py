@@ -159,6 +159,8 @@ class Vouchers(Dataset):
                                      'code': Attribute('الكود', 'account__code'),
                                      'type': Attribute('النوع', 'account__account_type', choices=ACCOUNT_TYPES),
                                  }),
+            'account_type': Dimension('نوع الحساب المقابل', 'account__account_type',
+                                      drill_filter='account__account_type', kind='text', choices=ACCOUNT_TYPES),
             'parent_account': Dimension('الحساب الرئيسي', Subquery(top.values('pk')[:1]),
                                         Subquery(top.annotate(t=Concat(F('code'), Value(' - '), F('name'),
                                                                        output_field=CharField())).values('t')[:1]),
