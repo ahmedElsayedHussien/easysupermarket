@@ -2,6 +2,7 @@
 {% block title %}{{ title }}{% endblock %}
 
 {% block content %}
+{% include 'partials/encryption_alert.html' %}
 {% load static %}
 <link rel="stylesheet" href="{% static 'css/panels.css' %}">
 

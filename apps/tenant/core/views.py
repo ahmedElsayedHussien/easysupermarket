@@ -428,6 +428,8 @@ def admin_dashboard(request):
         'active_users': len(users_with_branches),
         'fifo_valuation': fifo_valuation,
         'recent_invoices': recent_invoices,
+        # stored encrypted values the key in .env does not open (core.crypto) — the red card
+        'unreadable_values': __import__('apps.tenant.core.crypto', fromlist=['x']).check_encryption_keys(),
     }
     return render(request, 'dashboard/admin_dashboard.html', context)
 

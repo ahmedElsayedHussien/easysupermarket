@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% load crypto_tags %}
 {% block title %}{{ title }}{% endblock %}
 
 {% block content %}
@@ -85,6 +86,7 @@
                 <div class="col-md-6">
                     <label class="form-label">الرقم القومي (اختياري)</label>
                     <input type="text" name="national_id" class="form-control" value="{{ partner.national_id|default:'' }}" placeholder="14 رقم">
+                    {% if partner.national_id|is_unreadable %}<small class="text-danger d-block mt-1">⚠ الرقم مش مقروء بالمفتاح الحالي — سيب الخانة فاضية علشان يفضل زي ما هو، أو اكتب الرقم من جديد.</small>{% endif %}
                 </div>
                 <div class="col-md-6">
                     <label class="form-label">الرقم الضريبي (اختياري)</label>

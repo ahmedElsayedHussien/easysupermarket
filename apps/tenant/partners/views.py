@@ -76,6 +76,7 @@ def customer_list(request):
     return render(request, 'partners/list.html', context)
 
 from django.contrib import messages
+from apps.tenant.core.crypto import keep_unreadable
 from apps.tenant.pricing.models import CustomerSector
 
 def _identity_fields(request):
@@ -262,6 +263,8 @@ def partner_edit(request, pk):
         except ValidationError as e:
             messages.error(request, ' '.join(e.messages))
             return redirect(request.path)
+        # a national id the current key does not open stays as it is when the field is left blank (core.crypto)
+        identity['national_id'] = keep_unreadable(partner.national_id, identity['national_id'])
         for k, v in identity.items():
             setattr(partner, k, v)
         partner.partner_type = partner_type

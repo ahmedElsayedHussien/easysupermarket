@@ -194,5 +194,7 @@ def accounting_dashboard(request):
                                      .unclassified_with_postings()),
         # a customer's / supplier's account outside the receivables / payables account (the wrong balance-sheet line)
         'misplaced_partner_accounts': __import__('apps.tenant.accounting.partner_accounts', fromlist=['x']).misplaced(),
+        # stored encrypted values the key in .env does not open (core.crypto) — the red card
+        'unreadable_values': __import__('apps.tenant.core.crypto', fromlist=['x']).check_encryption_keys(),
     }
     return render(request, 'accounting/accounting_dashboard.html', context)

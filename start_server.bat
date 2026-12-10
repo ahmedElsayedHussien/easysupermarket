@@ -61,6 +61,9 @@ if %errorlevel% equ 0 (
     "%PY%" manage.py migrate --noinput
 )
 
+echo Checking the encryption key...
+"%PY%" manage.py check_encryption
+
 echo Running automatic backup (if enabled in settings)...
 "%PY%" manage.py auto_backup
 if %errorlevel% neq 0 echo [WARNING] Automatic backup failed - the server will start anyway.

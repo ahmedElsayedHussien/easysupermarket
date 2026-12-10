@@ -12,6 +12,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 
+from apps.tenant.core.crypto import keep_unreadable
 from apps.tenant.core.decorators import custom_permission_required
 from apps.tenant.core.models import Employee
 
@@ -90,7 +91,9 @@ def employee_file(request, pk):
                 profile.department = Department.objects.filter(pk=request.POST.get('department') or 0).first()
                 profile.job_title = JobTitle.objects.filter(pk=request.POST.get('job_title') or 0).first()
                 profile.hire_date = request.POST.get('hire_date') or None
-                profile.national_id = (request.POST.get('national_id') or '').strip()[:20]
+                # blank over a national id the current key does not open: kept as it is (core.crypto)
+                profile.national_id = keep_unreadable(profile.national_id,
+                                                      (request.POST.get('national_id') or '').strip()[:20])
                 profile.phone = (request.POST.get('phone') or '').strip()[:30]
                 profile.address = (request.POST.get('address') or '').strip()[:255]
                 profile.save()

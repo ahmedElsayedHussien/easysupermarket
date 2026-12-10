@@ -272,3 +272,81 @@ class EncryptionKeyScreenTests(TestCase):
         self.assertEqual(r['Cache-Control'], 'no-store')
         self.assertEqual(AuditLog.objects.count(), before + 1)
         self.assertNotContains(self.client.get(url), KEY)                  # not kept anywhere
+
+
+KEY_A, KEY_B = Fernet.generate_key().decode(), Fernet.generate_key().decode()
+
+
+class WrongKeyKeepsTheDataTests(TestCase):
+    """The key in .env changed (A → B): nothing encrypted is wiped — saved back as it was, A brings it back."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.w = build_world()
+        with override_settings(FIELD_ENCRYPTION_KEY=KEY_A):
+            cls.partner = make_partner(national_id='29801011234567', phone='0100')
+        from apps.tenant.partners.models import Partner
+        cls.stored = raw(Partner, 'national_id', cls.partner.pk)
+
+    def setUp(self):
+        login(self.client, self.w.admin)
+
+    def edit(self, **data):
+        return self.client.post(reverse('partners:partner_edit', args=[self.partner.pk]),
+                                {'name': self.partner.name, 'partner_type': 'CUSTOMER', 'phone': '0100',
+                                 'national_id': '', **data}, follow=True)
+
+    def test_saving_with_the_wrong_key_keeps_the_encrypted_number(self):
+        from apps.tenant.core.crypto import UnreadableValue
+        from apps.tenant.partners.models import Partner
+        with override_settings(FIELD_ENCRYPTION_KEY=KEY_B):
+            p = Partner.objects.get(pk=self.partner.pk)
+            self.assertIsInstance(p.national_id, UnreadableValue)
+            self.assertEqual(str(p.national_id), '')                          # shown empty
+            self.assertContains(self.client.get(reverse('partners:partner_edit', args=[p.pk])),
+                                'الرقم مش مقروء بالمفتاح الحالي')
+            self.edit(phone='0111')                                           # the field left blank
+            p.refresh_from_db()
+            self.assertEqual(p.phone, '0111')
+            self.assertEqual(raw(Partner, 'national_id', p.pk), self.stored)  # the ciphertext as it was
+            p.save()                                                          # any other save too
+            self.assertEqual(raw(Partner, 'national_id', p.pk), self.stored)
+        with override_settings(FIELD_ENCRYPTION_KEY=KEY_A):
+            self.assertEqual(Partner.objects.get(pk=p.pk).national_id, '29801011234567')
+
+    def test_the_red_card_shows_the_count(self):
+        with override_settings(FIELD_ENCRYPTION_KEY=KEY_B):
+            from apps.tenant.core.crypto import check_encryption_keys
+            self.assertEqual(check_encryption_keys(), 1)
+            for url in (reverse('core:admin_dashboard'), reverse('accounting:accounting_dashboard')):
+                self.assertContains(self.client.get(url), 'مفتاح التشفير في .env مش بيفتح 1 قيمة', msg_prefix=url)
+            err = io.StringIO()
+            call_command('check_encryption', stdout=io.StringIO(), stderr=err)
+            self.assertIn('مش بيفتح 1 قيمة', err.getvalue())
+        with override_settings(FIELD_ENCRYPTION_KEY=KEY_A):
+            self.assertEqual(check_encryption_keys(), 0)
+            self.assertNotContains(self.client.get(reverse('core:admin_dashboard')), 'مش بيفتح')
+            out = io.StringIO()
+            call_command('check_encryption', stdout=out, stderr=io.StringIO())
+            self.assertIn('سليم', out.getvalue())
+
+    def test_a_new_number_after_the_wrong_key_is_saved_with_the_current_key(self):
+        from apps.tenant.partners.models import Partner
+        with override_settings(FIELD_ENCRYPTION_KEY=KEY_B):
+            self.edit(national_id='29902021234567')
+            stored = raw(Partner, 'national_id', self.partner.pk)
+            self.assertEqual(Fernet(KEY_B.encode()).decrypt(stored[len(PREFIX):].encode()), b'29902021234567')
+            self.assertEqual(Partner.objects.get(pk=self.partner.pk).national_id, '29902021234567')
+
+    def test_an_employee_file_saved_with_the_wrong_key_keeps_the_number(self):
+        from apps.tenant.hr.models import EmployeeProfile
+        employee = make_user(role='CASHIER', branch=self.w.branch).employee_profile
+        with override_settings(FIELD_ENCRYPTION_KEY=KEY_A):
+            profile = EmployeeProfile.objects.create(employee=employee, national_id='29001011234567')
+        stored = raw(EmployeeProfile, 'national_id', profile.pk)
+        with override_settings(FIELD_ENCRYPTION_KEY=KEY_B):
+            r = self.client.post(reverse('hr:employee_file', args=[employee.pk]),
+                                 {'action': 'profile', 'national_id': '', 'phone': '0122'}, follow=True)
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(EmployeeProfile.objects.get(pk=profile.pk).phone, '0122')
+            self.assertEqual(raw(EmployeeProfile, 'national_id', profile.pk), stored)

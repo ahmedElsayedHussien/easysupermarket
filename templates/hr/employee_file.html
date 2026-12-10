@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load i18n user_tags %}
+{% load i18n user_tags  crypto_tags %}
 
 {% block title %}{{ title }}{% endblock %}
 
@@ -60,7 +60,7 @@
             <label>القسم<select name="department" {% if not can_edit %}disabled{% endif %}><option value="">—</option>{% for d in departments %}<option value="{{ d.id }}" {% if profile.department_id == d.id %}selected{% endif %}>{{ d.name }}</option>{% endfor %}</select></label>
             <label>الوظيفة<select name="job_title" {% if not can_edit %}disabled{% endif %}><option value="">—</option>{% for j in job_titles %}<option value="{{ j.id }}" {% if profile.job_title_id == j.id %}selected{% endif %}>{{ j.name }}</option>{% endfor %}</select></label>
             <label>تاريخ التعيين<input type="date" name="hire_date" value="{{ profile.hire_date|date:'Y-m-d' }}" {% if not can_edit %}disabled{% endif %}></label>
-            <label>الرقم القومي<input name="national_id" value="{{ profile.national_id }}" maxlength="20" {% if not can_edit %}disabled{% endif %}></label>
+            <label>الرقم القومي<input name="national_id" value="{{ profile.national_id }}" maxlength="20" {% if not can_edit %}disabled{% endif %}>{% if profile.national_id|is_unreadable %}<small style="color:#ef4444;display:block;">⚠ الرقم مش مقروء بالمفتاح الحالي — سيب الخانة فاضية علشان يفضل زي ما هو، أو اكتب الرقم من جديد.</small>{% endif %}</label>
             <label>التليفون<input name="phone" value="{{ profile.phone }}" maxlength="30" {% if not can_edit %}disabled{% endif %}></label>
             <label>العنوان<input name="address" value="{{ profile.address }}" maxlength="255" {% if not can_edit %}disabled{% endif %}></label>
             {% if can_edit %}<div><button class="ef-btn">💾 حفظ</button></div>{% endif %}
@@ -74,7 +74,7 @@
                 <thead><tr><th>النوع</th><th>الرقم</th><th>ينتهي</th><th></th></tr></thead>
                 <tbody>
                     {% for d in documents %}
-                    <tr><td>{{ d.get_doc_type_display }}{% if d.title %} <span style="color:var(--text-muted);">— {{ d.title }}</span>{% endif %}</td><td>{{ d.number|default:"—" }}</td>
+                    <tr><td>{{ d.get_doc_type_display }}{% if d.title %} <span style="color:var(--text-muted);">— {{ d.title }}</span>{% endif %}</td><td>{% if d.number|is_unreadable %}<span style="color:#ef4444;">⚠ مش مقروء بالمفتاح الحالي</span>{% else %}{{ d.number|default:"—" }}{% endif %}</td>
                         <td class="{% if d.expiry_date and d.expiry_date < today %}exp{% elif d.expiry_date and d.expiry_date <= soon %}soon{% endif %}">{{ d.expiry_date|date:"Y-m-d"|default:"—" }}</td>
                         <td style="white-space:nowrap;">{% if d.file %}<a href="{{ d.file.url }}" target="_blank" style="color:var(--neon-cyan);">📎</a>{% endif %}
                             {% if can_edit %}<form method="post" style="display:inline;">{% csrf_token %}<input type="hidden" name="action" value="delete_document"><input type="hidden" name="doc" value="{{ d.id }}"><button class="ef-btn danger" onclick="return confirm('حذف المستند؟');">✕</button></form>{% endif %}</td></tr>

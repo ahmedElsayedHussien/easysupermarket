@@ -9,17 +9,11 @@ every company.
 Set FIELD_ENCRYPTION_KEY in .env first. Values the new key already opens are left as they are (it can run again);
 values no key opens are counted and left untouched."""
 from cryptography.fernet import Fernet, InvalidToken
-from django.apps import apps
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
 
-from apps.tenant.core.crypto import PREFIX, EncryptedCharField, configured_key, legacy_key
-
-
-def encrypted_fields():
-    """[(model, field)] of every EncryptedCharField."""
-    return [(m, f) for m in apps.get_models() for f in m._meta.local_fields if isinstance(f, EncryptedCharField)]
+from apps.tenant.core.crypto import PREFIX, configured_key, encrypted_fields, legacy_key
 
 
 def _schemas():

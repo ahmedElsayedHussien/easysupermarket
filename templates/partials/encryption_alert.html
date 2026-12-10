@@ -1,0 +1,10 @@
+{% if unreadable_values %}
+<div class="alert alert-danger d-flex align-items-start gap-2 mb-3" role="alert" style="border-width:2px;">
+    <span style="font-size:1.4rem;">🔐</span>
+    <div>
+        <strong>مفتاح التشفير في .env مش بيفتح {{ unreadable_values }} قيمة — رجّع المفتاح الصح قبل ما تعدّل أي بيانات.</strong>
+        <div class="small mt-1">القيم دي (أرقام قومية، أرقام مستندات، كلمات سر الفاتورة الإلكترونية) محفوظة زي ما هي ومش هتتمسح، وهترجع أول ما المفتاح الصح يرجع.
+            <a href="{% url 'core:encryption_key' %}#wrong-key" class="alert-link">إزاي أرجّع المفتاح؟</a></div>
+    </div>
+</div>
+{% endif %}
