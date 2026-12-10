@@ -59,11 +59,14 @@ class PartnersDashboardTests(TestCase):
         r = login(self.client, self.w.cashier).get('/partners/dashboard/')
         self.assertEqual(r.status_code, 302)
 
-    def test_sidebar_single_partners_link(self):
+    def test_sidebar_partners_section(self):
+        """The sidebar by use (core.navigation): «العملاء والموردين» = the customers, the suppliers, the partners'
+        dashboard and the debt ages — each link once."""
         html = self._get().content.decode()
-        self.assertIn('لوحة الشركاء', html)
-        for old in ('/partners/customers/" class="nav-link', '/partners/suppliers/" class="nav-link'):
-            self.assertNotIn(old, html)
+        aside = html[html.find('<aside'):html.find('</aside>')]
+        self.assertIn('لوحة الشركاء', aside)
+        for url in ('/partners/customers/', '/partners/suppliers/', '/partners/dashboard/'):
+            self.assertEqual(aside.count(f'href="{url}"'), 1, url)
 
     def test_receipt_prefilled_with_partner(self):
         r = login(self.client, self.w.admin).get(f'/accounting/receipts/create/?partner={self.dormant.pk}')
