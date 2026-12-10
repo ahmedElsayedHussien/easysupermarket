@@ -168,6 +168,40 @@ class SensitiveFieldsTests(TestCase):
         self.assertTrue(raw(EmployeeDocument, 'number', doc.pk).startswith(PREFIX))
         self.assertEqual(EmployeeDocument.objects.get(pk=doc.pk).number, 'A-123456')
 
+    def test_the_longest_values_fit_their_columns_on_postgresql(self):
+        """The columns were widened for the ciphertext (PostgreSQL enforces the length; SQLite would not)."""
+        from django.core.exceptions import ValidationError
+        from apps.tenant.hr.models import EmployeeDocument, EmployeeProfile
+        from apps.tenant.partners.models import Partner
+        self.assertEqual(connection.vendor, 'postgresql')
+        for model, field, longest in ((Partner, 'national_id', 20), (EmployeeProfile, 'national_id', 20),
+                                      (EmployeeDocument, 'number', 60)):
+            column = model._meta.get_field(field)
+            self.assertEqual(column.max_length, 255, f'{model.__name__}.{field}')
+            stored = column.get_prep_value('9' * longest)
+            self.assertLessEqual(len(stored), column.max_length)
+            with self.assertRaises(ValidationError):          # the value itself is still limited
+                column.run_validators('9' * (longest + 1))
+        employee = make_user(role='CASHIER').employee_profile
+        profile = EmployeeProfile.objects.create(employee=employee, national_id='2' * 14)
+        doc = EmployeeDocument.objects.create(employee=employee, doc_type='ID', number='N' * 60)
+        partner = make_partner(national_id='3' * 20)
+        self.assertEqual(EmployeeProfile.objects.get(pk=profile.pk).national_id, '2' * 14)
+        self.assertEqual(EmployeeDocument.objects.get(pk=doc.pk).number, 'N' * 60)
+        self.assertEqual(Partner.objects.get(pk=partner.pk).national_id, '3' * 20)
+        self.assertNotIn('2' * 14, raw(EmployeeProfile, 'national_id', profile.pk))
+
+    def test_the_identity_check_reads_the_plain_value(self):
+        from django.core.exceptions import ValidationError
+        from apps.tenant.partners.models import Partner
+        self.assertEqual(Partner.clean_identity('', '2980-101 1234567'), ('', '29801011234567'))
+        with self.assertRaises(ValidationError):
+            Partner.clean_identity('', '123')
+        partner = make_partner(national_id='29801011234567')
+        partner = Partner.objects.get(pk=partner.pk)
+        self.assertEqual(Partner.clean_identity(partner.tax_id, partner.national_id)[1], '29801011234567')
+        Partner._meta.get_field('national_id').clean(partner.national_id, partner)   # the field's own checks: plain
+
     def test_the_data_migration_encrypts_what_is_already_there(self):
         from django.db import connection as conn
         from apps.tenant.partners.models import Partner

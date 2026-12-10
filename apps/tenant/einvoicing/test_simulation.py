@@ -6,7 +6,7 @@ from unittest import mock
 
 from django.urls import reverse
 
-from apps.tenant.core.tests.factories import login, make_invoice
+from apps.tenant.core.tests.factories import login, make_invoice, make_partner
 from apps.tenant.einvoicing import simulator
 from apps.tenant.einvoicing.models import EInvoiceLog, TaxIntegrationSettings
 from apps.tenant.einvoicing.tests import ETATestBase
@@ -102,6 +102,19 @@ class SimulationTests(ETATestBase):
         log.refresh_from_db()
         self.assertEqual(log.status, 'INVALID')
         self.assertEqual(self.step(log, simulator.NATIONAL_ID)['status'], 'Invalid')
+
+    def test_a_person_is_sent_with_the_real_national_id_not_the_encrypted_one(self):
+        from django.db import connection
+        person = make_partner('منى سمير', 'CUSTOMER', national_id='29001011234567')
+        with connection.cursor() as cur:                  # encrypted in the database (core.crypto)
+            cur.execute('SELECT national_id FROM partners_partner WHERE id = %s', [person.pk])
+            self.assertNotIn('29001011234567', cur.fetchone()[0])
+        TaxIntegrationSettings.objects.filter(id=1).update(receiver_id_threshold=D('100'))
+        inv = make_invoice(self.w, lines=[(self.w.product, 10, 10, 14)], partner=person)
+        log = self.send(inv)
+        self.assertEqual(log.signed_payload['receiver']['id'], '29001011234567')
+        self.assertEqual(self.step(log, simulator.NATIONAL_ID)['status'], 'Valid')
+        self.assertEqual(log.status, 'VALID', log.eta_response)
 
     def test_cancel_requested_then_cancelled_then_the_invoice_may_be_cancelled(self):
         from apps.tenant.core.tests.factories import cancel_invoice
