@@ -9,7 +9,7 @@ from unittest import mock
 from django.core.management import call_command
 from django.test import TestCase
 
-from apps.tenant.core import backup_service
+from apps.tenant.core import backup_crypto, backup_service
 from apps.tenant.core.tests.factories import build_world, login, system_settings
 
 
@@ -53,7 +53,9 @@ class AutoBackupCommandTests(TestCase):
         if self.pg and not backup_service.find_pg_tool('pg_dump'):
             self.skipTest('pg_dump is not installed')
         self.folder = os.path.join(self.tmp, backup_service.current_schema_name())
-        self.ext = '.sql' if self.pg else '.db'
+        self.ext = ('.sql' if self.pg else '.db')
+        if backup_crypto.backup_password():       # BACKUP_PASSWORD set: every dump is sealed (<dump>.enc)
+            self.ext += backup_crypto.SUFFIX
         self.engine = backup_service.current_schema_name() if self.pg else 'sqlite'
 
     def _run(self, *args):
