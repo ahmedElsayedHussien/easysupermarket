@@ -106,6 +106,22 @@
                     <input type="text" name="eta_building_number" class="form-control" maxlength="50" value="{{ partner.eta_building_number|default:'' }}"></div>
             </div>
 
+            <div class="row g-3 mb-3">
+                <div class="col-md-6">
+                    <label class="form-label">مدة السداد</label>
+                    <select name="payment_terms_days" id="termsDays" class="form-select form-control">
+                        {% for v, label in payment_terms_choices %}<option value="{{ v }}" {% if partner %}{% if partner.payment_terms_days == v %}selected{% endif %}{% elif v == 30 %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                    </select>
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label">الاستحقاق محسوب</label>
+                    <select name="payment_terms_basis" id="termsBasis" class="form-select form-control">
+                        {% for v, label in payment_terms_basis_choices %}<option value="{{ v }}" {% if partner.payment_terms_basis == v %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                    </select>
+                </div>
+                <div class="col-12"><small class="text-muted" id="termsExample" data-today="{{ today_date }}"></small></div>
+            </div>
+
             <div class="row g-3 mb-3" style="border:1px dashed var(--border-bright); border-radius:10px; padding:.6rem .4rem; margin:0 0 1rem;">
                 <div class="col-12"><strong>🧾 ضرايب فواتيره</strong>
                     <small class="text-muted d-block">فواتير المندوب بتتحسب ضرايبها من هنا بس — المندوب مش بيقدر يغيّرها. الصنف المعفي (ضريبته 0%) بيفضل معفي.</small></div>
@@ -173,6 +189,22 @@
 </div>
 
 <script>
+// the live example of the payment terms — the same rule as partners.terms.compute_due_date
+(function () {
+    var d = document.getElementById('termsDays'), b = document.getElementById('termsBasis'),
+        out = document.getElementById('termsExample');
+    if (!d || !b || !out) return;
+    function show() {
+        var p = (out.dataset.today || '').split('-').map(Number);
+        var start = new Date(p[0], p[1] - 1, p[2]);
+        if (b.value === 'MONTH_END') start = new Date(p[0], p[1], 0);
+        start.setDate(start.getDate() + (parseInt(d.value, 10) || 0));
+        var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+        out.textContent = 'فاتورة النهارده هتستحق يوم ' + pad(start.getDate()) + '/' + pad(start.getMonth() + 1) + '/' + start.getFullYear();
+    }
+    d.addEventListener('change', show); b.addEventListener('change', show); show();
+})();
+
     document.addEventListener("DOMContentLoaded", function() {
         const partnerType = document.getElementById("partnerTypeSelect");
         const openingType = document.getElementById("openingTypeSelect");

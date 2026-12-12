@@ -10,6 +10,8 @@ from django.db import models, transaction
 from django.db.models import Sum
 
 from apps.tenant.core.crypto import EncryptedCharField
+from apps.tenant.partners.terms import (PAYMENT_TERMS_CHOICES, PAYMENT_TERMS_BASIS_CHOICES, BASIS_INVOICE_DATE,
+                                        clean_payment_terms)
 from decimal import Decimal
 import datetime
 
@@ -110,7 +112,11 @@ class Partner(models.Model):
         verbose_name='حد الائتمان'
     )
     payment_terms_days = models.IntegerField(
-        default=30, verbose_name='مدة السداد (أيام)'
+        default=30, choices=PAYMENT_TERMS_CHOICES, verbose_name='مدة السداد (أيام)'
+    )
+    payment_terms_basis = models.CharField(
+        max_length=20, choices=PAYMENT_TERMS_BASIS_CHOICES, default=BASIS_INVOICE_DATE,
+        verbose_name='الاستحقاق محسوب'
     )
     is_active = models.BooleanField(default=True, verbose_name='نشط')
     notes = models.TextField(blank=True, verbose_name='ملاحظات')
@@ -255,6 +261,9 @@ class Partner(models.Model):
         if self.is_cash_customer or self.is_rep_shortage:
             self.is_taxable = False                      # the walk-in / the shortage customer is never «خاضع»
         self._guard_card()
+        # the term only from the list (PAYMENT_TERMS_CHOICES), whatever the path: card, API, import, code
+        self.payment_terms_days, self.payment_terms_basis = clean_payment_terms(self.payment_terms_days,
+                                                                                self.payment_terms_basis)
         if self.sales_rep_id and self.rep_assignment_error():
             raise ValidationError(self.rep_assignment_error())
         if not created and not self.is_rep_shortage and \

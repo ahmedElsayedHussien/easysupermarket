@@ -125,6 +125,24 @@ def _assign_rep_from_form(request, partner):
         messages.error(request, 'اتحفظ الشريك، بس المندوب المسؤول ما اتغيرش: ' + ' '.join(e.messages))
 
 
+def _terms_context():
+    from apps.tenant.partners.terms import PAYMENT_TERMS_CHOICES, PAYMENT_TERMS_BASIS_CHOICES
+    return {'payment_terms_choices': PAYMENT_TERMS_CHOICES, 'payment_terms_basis_choices': PAYMENT_TERMS_BASIS_CHOICES}
+
+
+def _terms_fields(request, partner=None):
+    """the card's «مدة السداد» + «الاستحقاق محسوب» -> (days, basis); a field not posted keeps the partner's value.
+    Only from the fixed list (partners.terms) — anything else is a ValidationError shown on the card."""
+    from apps.tenant.partners.terms import clean_payment_terms, BASIS_INVOICE_DATE
+    days = request.POST.get('payment_terms_days')
+    basis = request.POST.get('payment_terms_basis')
+    if days is None:
+        days = partner.payment_terms_days if partner else 30
+    if basis is None:
+        basis = partner.payment_terms_basis if partner else BASIS_INVOICE_DATE
+    return clean_payment_terms(days, basis)
+
+
 @login_required
 @custom_permission_required('partners.add_partner', redirect_url='core:main_screen')
 def partner_create(request):
@@ -147,6 +165,11 @@ def partner_create(request):
             messages.error(request, ' '.join(e.messages))
             return redirect(request.path)
         partner_type = request.POST.get('partner_type')
+        try:
+            terms_days, terms_basis = _terms_fields(request)
+        except ValidationError as e:
+            messages.error(request, ' '.join(e.messages))
+            return redirect(request.path)
         sector_id = request.POST.get('sector')
         opening_balance = request.POST.get('opening_balance', '0').strip()
         opening_balance_type = request.POST.get('opening_balance_type', 'DEBIT')
@@ -200,6 +223,8 @@ def partner_create(request):
                 opening_balance=op_balance,
                 opening_balance_type=opening_balance_type,
                 opening_balance_date=op_date,
+                payment_terms_days=terms_days,
+                payment_terms_basis=terms_basis,
                 **taxes,
             )
         except (ValidationError, ValueError) as e:
@@ -217,6 +242,7 @@ def partner_create(request):
         'deduct_taxes': active_types('DEDUCT'),
         'title': 'إضافة شريك جديد',
         'today_date': today_date,
+        **_terms_context(),
         'sectors': sectors,
         **_rep_field_context(request),
     })
@@ -267,6 +293,11 @@ def partner_edit(request, pk):
         identity['national_id'] = keep_unreadable(partner.national_id, identity['national_id'])
         for k, v in identity.items():
             setattr(partner, k, v)
+        try:
+            partner.payment_terms_days, partner.payment_terms_basis = _terms_fields(request, partner)
+        except ValidationError as e:
+            messages.error(request, ' '.join(e.messages))
+            return redirect(request.path)
         partner.partner_type = partner_type
         was_active = partner.is_active
         partner.is_active = request.POST.get('is_active') == 'on' if 'is_active_shown' in request.POST else was_active
@@ -309,6 +340,7 @@ def partner_edit(request, pk):
         'partner': partner,
         'title': 'تعديل الشريك',
         'today_date': today_date,
+        **_terms_context(),
         'can_adjust_opening': request.user.has_perm('partners.change_opening_balance'),
         'sectors': sectors,
         **_rep_field_context(request),
