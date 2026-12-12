@@ -9,8 +9,11 @@ from urllib.parse import urlencode
 from . import periods
 
 VIEWS = [('table', 'جدول'), ('pivot', 'محوري'), ('bar', 'رسم أعمدة'), ('line', 'رسم خطي'), ('pie', 'رسم دايرة'),
-         ('heatmap', 'خريطة حرارية')]
-TWO_DIM_VIEWS = ('pivot', 'heatmap')            # exactly two dimensions: the second is the columns
+         ('heatmap', 'خريطة حرارية'), ('fixed', 'محوري بأعمدة ثابتة')]
+TWO_DIM_VIEWS = ('pivot', 'heatmap', 'fixed')   # exactly two dimensions: the second is the columns
+# «محوري بأعمدة ثابتة»: the first dimension's rows with their extra columns, the second dimension's fixed values
+# (Dimension.fixed — e.g. «سنوات سابقة», the months of a year, «بعد السنة») as columns of one figure, then the
+# other figures of each row; a total under every column
 MAX_TOP = 5000
 MAX_DIMS = 4
 
@@ -68,6 +71,7 @@ class Selection:
     # «ترتيب الأعمدة»: the table's columns in the user's order — 'd:<dim>', 'a:<dim>.<attr>', 'm:<measure>'; display
     # only (the grouping and the subtotals follow the dimensions' order). Empty: the default (column_order)
     columns: list = field(default_factory=list)
+    year: int = 0                         # the year of a fixed-column view (0 = the year of the report's date)
 
     @property
     def dims(self):
@@ -106,6 +110,8 @@ class Selection:
             out.append(('drill', ','.join(self.drill)))
         if self.q:
             out.append(('q', self.q))
+        if self.year:
+            out.append(('year', str(self.year)))
         return out
 
     def query(self, **changes):
@@ -212,6 +218,15 @@ class Selection:
         sel.view = one('view', sel.view)
         if sel.view not in dict(VIEWS) or (sel.view in TWO_DIM_VIEWS and len(sel.dims) != 2):
             sel.view = 'table'                     # a pivot / heatmap: exactly two dimensions, chosen in «العرض»
+        if sel.view == 'fixed' and not ds.dimensions[sel.d2].fixed:
+            warnings.append(f'«محوري بأعمدة ثابتة» محتاج بُعد تاني ليه أعمدة ثابتة — {ds.dimensions[sel.d2].label} '
+                            f'مالوش، فاتعرض جدول.')
+            sel.view = 'table'
+        try:
+            year = int(one('year', sel.year) or 0)
+        except (TypeError, ValueError):
+            year = 0
+        sel.year = year if 1900 <= year <= 2200 else 0
         sel.pivot_measure = one('pm', sel.pivot_measure)
         if sel.pivot_measure not in sel.measures:
             sel.pivot_measure = ''

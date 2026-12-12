@@ -8,6 +8,8 @@ from .sources.cheques import OPEN, Cheques
 from .sources.ledger import AccountBalances, CashMovements, JournalLines
 from .sources.stock import StockBalance, StockMovements
 from .sources.vouchers import Vouchers
+from .sources.open_invoices import OpenInvoices
+from .sources.settlements import Settlements
 
 # the section's page shows them in this order: المبيعات / المشتريات / المخزون / الحسابات / الخزن والشيكات
 register_dataset(SalesLines())
@@ -241,5 +243,57 @@ for p in (
     Preset('voucher_detail', 'كشف السندات التفصيلي',
            V('voucher', ['amount', *LEGS], attrs={'voucher': VOUCHER_COLUMNS}), MONEY,
            'كل سند برقمه وتاريخه وبيانه وطرفه وحسابه وحالته، مرتب بالتاريخ'),
+):
+    register_preset(p)
+
+
+# --- the debts: open invoices (a picture on a date) and the settlements ----------------------------------------
+register_dataset(OpenInvoices())
+register_dataset(Settlements())
+
+DEBTS = 'الديون والتسويات'
+SCHEDULE = ['outstanding', 'on_account', 'balance', 'overdue', 'not_due']
+
+
+def O(d1, measures, **kw):
+    return Selection('open_invoices', d1=d1, measures=list(measures), period='today', **kw)
+
+
+def schedule(side):
+    """«جدول الاستحقاقات»: each partner with his code, term and credit limit; what is left on his invoices due in
+    the years before, in each month of the year, after it; «تحت الحساب» (−); the total, the due and the not due —
+    the biggest debt first."""
+    return O('partner', SCHEDULE, d2='due_bucket', view='fixed', pivot_measure='outstanding', sort='balance',
+             filters={'side': [side]}, attrs={'partner': ['code', 'terms', 'credit_limit']})
+
+
+def ST(d1, measures, **kw):
+    return Selection('settlements', d1=d1, measures=list(measures), period='this_month', **kw)
+
+
+SETTLED = ['amount', 'allocated', 'unallocated', 'count']
+for p in (
+    Preset('due_schedule_customers', 'جدول الاستحقاقات — العملاء', schedule('SALE'), DEBTS,
+           'كل عميل: سنين سابقة، شهور السنة، بعد السنة، تحت الحساب، إجمالي المديونية والمستحق — دوس على رقم الشهر '
+           'تشوف فواتيره'),
+    Preset('due_schedule_suppliers', 'جدول الاستحقاقات — الموردين', schedule('PURCHASE'), DEBTS,
+           'نفس الجدول للموردين: اللي علينا ومواعيد استحقاقه'),
+    Preset('open_invoices_by_partner', 'الفواتير المفتوحة حسب العميل / المورد',
+           O('partner', ['outstanding', 'overdue', 'not_due', 'invoices', 'on_account', 'balance'], sort='balance',
+             drill=['invoice']), DEBTS, 'المتبقي والمستحق وغير المستحق وتحت الحساب لكل طرف، وانزل لفواتيره'),
+    Preset('open_invoices_by_age', 'الفواتير المفتوحة حسب عمر الدين',
+           O('age_bucket', ['outstanding', 'invoices'], drill=['partner', 'invoice']), DEBTS,
+           'لسه ما استحقتش / 1-30 / 31-60 / 61-90 / أكتر من 90 يوم من الاستحقاق'),
+    Preset('settlements_by_partner', 'التسويات حسب العميل',
+           ST('partner', SETTLED, sort='amount', filters={'side': ['SALE']}, drill=['invoice', 'movement_row']),
+           DEBTS, 'اللي اتسوّى على فواتير كل عميل في الفترة — التسويات والفك وصافيهم'),
+    Preset('settlements_by_user', 'التسويات حسب المستخدم',
+           ST('user', SETTLED, sort='count', drill=['movement_row']), DEBTS, 'مين سوّى ومين فك'),
+    Preset('settlement_undos', 'فك التسويات',
+           ST('user', ['unallocated', 'count'], sort='unallocated', filters={'movement': ['UNDO']},
+              drill=['movement_row']), DEBTS, 'كل فك تسوية بسببه ومين عمله'),
+    Preset('settlements_detail', 'كشف التسويات التفصيلي',
+           ST('movement_row', ['amount'], attrs={'movement_row': ['when', 'source', 'invoice', 'reason', 'user']}),
+           DEBTS, 'كل حركة تسوية / فك بوقتها ومستندها وفاتورتها وسببها ومين عملها'),
 ):
     register_preset(p)

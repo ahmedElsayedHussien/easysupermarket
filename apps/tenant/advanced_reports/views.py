@@ -207,6 +207,55 @@ def _pivot(result, measure):
             'total': fmt(result.totals.get(measure.key), measure.format)}
 
 
+def _fixed(result, measure):
+    """«محوري بأعمدة ثابتة»: each row of the first dimension (sorted like the rows) with its extra columns, one cell
+    per fixed value of the second (its ``choices``, in order — an empty one too), then the row's other figures; a
+    total under every column (the engine's, over the whole result). A cell leads down to the source's document
+    (``drill_end``) of that row and column; a side figure wherever the source says (Dataset.side_link)."""
+    ds, sel = result.dataset, result.selection
+    d1, d2 = result.dims
+    dim1, dim2 = ds.dimensions[d1], ds.dimensions[d2]
+    heads = list(dim2.choices.items())
+    attr_keys = result.attrs.get(d1, [])
+    attributes = [dim1.attributes[a] for a in attr_keys]
+    side = [c for c in result.columns if c.key != measure.key]
+    cells = {(r['keys'][0][1], r['keys'][1][1]): r['values'].get(measure.key) for r in result.rows}
+    col_totals = {r['keys'][0][1]: r['values'].get(measure.key) for r in result.col_totals}
+
+    def down(v1, v2):
+        if not ds.drill_end:
+            return ''
+        return screen_url(sel.replace(
+            d1=ds.drill_end, d2='', d3='', d4='', columns=[], drill=[], top=0, view='table', pivot_measure='',
+            attrs={ds.drill_end: list(ds.drill_attrs)} if ds.drill_attrs else {},
+            filters={**sel.filters, d1: [dim1.url_value(v1)], d2: [dim2.url_value(v2)]}))
+
+    lines = []
+    for r in result.row_totals:
+        v1 = r['keys'][0][1]
+        raw_attrs = r.get('attrs', {}).get(d1, [])
+        line = {'label': r['keys'][0][2], 'link': dim1.link(v1) if dim1.link else '', 'value': v1,
+                'attrs': [_attr_text(a, v) for a, v in zip(attributes, raw_attrs)], 'raw_attrs': raw_attrs,
+                'cells': [], 'side': []}
+        for v2, _ in heads:
+            v = cells.get((v1, v2))
+            line['cells'].append({'value': v, 'text': fmt(v, measure.format) if v else '',
+                                  'link': down(v1, v2) if v else ''})
+        for c in side:
+            v = r['values'].get(c.key)
+            line['side'].append({'value': v, 'text': fmt(v, c.format),
+                                 'link': ds.side_link(c.key, d1, v1, sel) if v else ''})
+        lines.append(line)
+    return {'measure': measure, 'dim_label': dim1.label, 'attributes': attributes,
+            'attr_heads': [a.label for a in attributes], 'heads': [lbl for _, lbl in heads], 'side': side,
+            'side_heads': [c.label for c in side], 'lines': lines,
+            'col_totals': [{'value': col_totals.get(v2), 'text': fmt(col_totals.get(v2), measure.format)}
+                           for v2, _ in heads],
+            'side_totals': [{'value': result.totals.get(c.key), 'text': fmt(result.totals.get(c.key), c.format)}
+                            for c in side],
+            'year': sel.year or result.date_to.year, 'col_label': dim2.label}
+
+
 def _chart(result, measure, kind):
     """One series of the first dimension (more dimensions: its groups' totals — the database's)."""
     if kind not in ('bar', 'line', 'pie') or measure is None:
@@ -293,15 +342,20 @@ def source(request, dataset):
     try:
         if request.GET.get('export') == 'excel':
             exported = run(sel, request, limit=EXPORT_MAX_ROWS)
+            if sel.view == 'fixed' and sel.is_pivot:
+                return _excel_fixed(request, exported, top_title(exported) or title)
             return _excel(request, exported, top_title(exported) or title, title if exported.selection.top else '')
         result = run(sel, request)
     except ReportTooHeavy:
         messages.error(request, TOO_HEAVY)
         result = None
 
+    has_fixed = any(d.fixed for d in ds.dimensions.values())
     ctx = {'title': title, 'ds': ds, 'sel': sel, 'result': result, 'saved_report': saved,
            'periods': periods.periods_for(ds), 'compares': periods.compares_for(ds),
-           'views': [(k, lbl) for k, lbl in VIEWS if len(sel.dims) == 2 or k not in TWO_DIM_VIEWS],
+           'views': [(k, lbl) for k, lbl in VIEWS if (len(sel.dims) == 2 or k not in TWO_DIM_VIEWS)
+                     and (k != 'fixed' or has_fixed)],
+           'has_fixed': has_fixed,
            'dimensions': [(k, d.label) for k, d in ds.dimensions.items()],
            'measures': [(k, (ds.measures.get(k) or ds.ratios.get(k)).label, k in sel.measures)
                         for k in ds.visible(request.user, [*ds.measures, *ds.ratios])],
@@ -387,7 +441,8 @@ def source(request, dataset):
         'column_panel': [{'key': c['key'], 'label': c['label'] + (f' ({ds.dimensions[c["dim"]].label})'
                                                                   if c['kind'] == 'attr' else '')}
                          for c in table_cols],
-        'pivot': _pivot(result, measure) if sel.is_pivot and measure else None,
+        'pivot': _pivot(result, measure) if sel.is_pivot and measure and sel.view != 'fixed' else None,
+        'fixed': _fixed(result, measure) if sel.is_pivot and measure and sel.view == 'fixed' else None,
         'chart': _chart(result, measure, sel.view),
         'next_label': ds.dimensions[result.next_dim].label if result.next_dim else '',
         'pivot_measure': measure,
@@ -484,6 +539,38 @@ def saved_delete(request, pk):
 
 
 # --- Excel --------------------------------------------------------------------------------------------------------
+
+def _excel_fixed(request, result, title):
+    """«محوري بأعمدة ثابتة» in Excel: the same columns in the same order as the screen, every row."""
+    from apps.tenant.core.excel import build_workbook, excel_response
+    cols = result.columns
+    measure = next((c for c in cols if c.key == result.selection.pivot_measure), cols[0] if cols else None)
+    fixed = _fixed(result, measure)
+    formats = {'money': 'money', 'qty': 'qty', 'pct': 'pct', 'count': 'int'}
+
+    def number(v):
+        return float(v) if v is not None else None
+
+    def attr_value(attribute, v):
+        if v is not None and not attribute.choices and attribute.format in ('money', 'qty', 'count'):
+            return number(v)
+        text = attribute.text(v)
+        return None if text == '—' else text
+
+    head = [(fixed['dim_label'], None)]
+    head += [(a.label, None, formats.get(a.format, 'text') if not a.choices else 'text') for a in fixed['attributes']]
+    head += [(h, None, formats.get(measure.format, 'money')) for h in fixed['heads']]
+    head += [(c.label, None, formats.get(c.format, 'money')) for c in fixed['side']]
+    lines = []
+    for line in fixed['lines']:
+        lines.append([line['label'], *[attr_value(a, v) for a, v in zip(fixed['attributes'], line['raw_attrs'])],
+                      *[number(c['value']) for c in line['cells']], *[number(c['value']) for c in line['side']]])
+    totals = (['الإجمالي'] + [''] * len(fixed['attributes']) + [number(c['value']) for c in fixed['col_totals']]
+              + [number(c['value']) for c in fixed['side_totals']])
+    wb = build_workbook(title, head, lines, period=f'الرصيد في {result.date_to} — أعمدة سنة {fixed["year"]}',
+                        totals=totals, sheet_name='تقرير', request=request)
+    return excel_response(wb, f'{result.dataset.key}.xlsx')
+
 
 def _excel(request, result, title, report_name=''):
     """The same result as the screen (the same visible columns — no cost for whom may not see it), every row up to

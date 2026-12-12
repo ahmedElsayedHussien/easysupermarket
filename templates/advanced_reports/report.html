@@ -72,6 +72,12 @@
             </select>
         </div>
         {% endif %}
+        {% if has_fixed %}
+        <div class="form-group" style="width: 120px;">
+            <label class="form-label">سنة الأعمدة</label>
+            <input type="number" min="1900" max="2200" name="year" class="form-control" value="{% if sel.year %}{{ sel.year }}{% endif %}" placeholder="سنة التاريخ">
+        </div>
+        {% endif %}
         <div class="form-group" style="flex: 1; min-width: 160px;">
             <label class="form-label">بحث</label>
             <input type="text" name="q" class="form-control" value="{{ sel.q }}" placeholder="صنف، باركود، فاتورة، عميل...">
@@ -167,7 +173,20 @@ document.addEventListener('DOMContentLoaded', function () {
 <div class="card">
 {% if result.compare_to %}<div class="adv-compare-line">مقارنة بـ {% if ds.date_mode == 'as_of' %}الرصيد في {{ result.compare_to|date:"Y-m-d" }}{% else %}{{ result.compare_from|date:"Y-m-d" }} – {{ result.compare_to|date:"Y-m-d" }}{% endif %}</div>{% endif %}
 <div class="table-container">
-{% if pivot %}
+{% if fixed %}
+<div class="adv-compare-line">{{ fixed.col_label }} — سنة {{ fixed.year }} ({{ fixed.measure.label }}). دوس على رقم تشوف الفواتير اللي وراه.</div>
+<table class="data-table" id="fixed-table">
+    <thead><tr><th>{{ fixed.dim_label }}</th>{% for h in fixed.attr_heads %}<th>{{ h }}</th>{% endfor %}{% for h in fixed.heads %}<th style="text-align: left;">{{ h }}</th>{% endfor %}{% for h in fixed.side_heads %}<th style="text-align: left;">{{ h }}</th>{% endfor %}</tr></thead>
+    <tbody>
+    {% for line in fixed.lines %}
+    <tr><td>{% if line.link %}<a href="{{ line.link }}">{{ line.label }}</a>{% else %}{{ line.label }}{% endif %}</td>{% for a in line.attrs %}<td>{{ a }}</td>{% endfor %}{% for c in line.cells %}<td class="en" style="text-align: left;">{% if c.link %}<a href="{{ c.link }}">{{ c.text }}</a>{% else %}{{ c.text }}{% endif %}</td>{% endfor %}{% for c in line.side %}<td class="en" style="text-align: left; font-weight: bold;">{% if c.link %}<a href="{{ c.link }}">{{ c.text }}</a>{% else %}{{ c.text }}{% endif %}</td>{% endfor %}</tr>
+    {% empty %}
+    <tr><td colspan="{{ fixed.heads|length|add:3 }}" style="text-align: center; padding: 2rem;">مفيش بيانات في التاريخ ده</td></tr>
+    {% endfor %}
+    </tbody>
+    <tfoot><tr style="font-weight: bold;"><td>الإجمالي (كل النتيجة)</td>{% for a in fixed.attr_heads %}<td></td>{% endfor %}{% for t in fixed.col_totals %}<td class="en" style="text-align: left;">{{ t.text }}</td>{% endfor %}{% for t in fixed.side_totals %}<td class="en" style="text-align: left;">{{ t.text }}</td>{% endfor %}</tr></tfoot>
+</table>
+{% elif pivot %}
 <table class="data-table" id="pivot-table">
     <thead><tr><th>{{ dim_labels.0 }} \ {{ dim_labels.1 }} ({{ pivot.measure.label }})</th>{% for h in pivot.heads %}<th class="en" style="text-align: left;">{{ h }}</th>{% endfor %}<th style="text-align: left;">الإجمالي</th></tr></thead>
     <tbody>
@@ -203,7 +222,7 @@ document.addEventListener('DOMContentLoaded', function () {
 </table>
 {% endif %}
 </div>
-{% if not pivot and page_obj.has_other_pages %}
+{% if not pivot and not fixed and page_obj.has_other_pages %}
 <div class="pagination" style="margin-top: 1rem; display: flex; gap: 0.5rem; justify-content: center;">
     {% if page_obj.has_previous %}<a href="?{{ query }}&page={{ page_obj.previous_page_number }}" class="btn btn-sm btn-secondary">السابق</a>{% endif %}
     <span class="btn btn-sm">صفحة {{ page_obj.number }} من {{ page_obj.paginator.num_pages }}</span>

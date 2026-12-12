@@ -151,6 +151,8 @@ def _query(ds, qs, dims, needed, ratio_keys, sort='', desc=True, top=0, limit=SC
            attrs=None):
     """The grouped rows, at most ``limit`` + 1 (the extra one tells the result was cut). ``attrs``: {dimension:
     [attribute keys]} read with the group (one value per dimension value: the rows stay the same)."""
+    if isinstance(qs, list):
+        return _py_query(ds, qs, dims, needed, ratio_keys, sort, desc, top, limit, measures, attrs)
     measures = measures or ds.measures
     plain, nonzero = _split(measures, needed)
     attrs = attrs or {}
@@ -192,7 +194,73 @@ def _query(ds, qs, dims, needed, ratio_keys, sort='', desc=True, top=0, limit=SC
     return rows
 
 
+def _py_order(row, dim):
+    value = row.get('o', {}).get(dim, row['g'].get(dim))
+    return (value is None, value if value is not None else 0)
+
+
+def _py_query(ds, rows, dims, needed, ratio_keys, sort='', desc=True, top=0, limit=SCREEN_MAX_ROWS, measures=None,
+              attrs=None):
+    """_query of a Python-row source: the rows grouped by the dimensions' values, each measure summed ('sum') or
+    its distinct values counted ('distinct'), over every row (never a page)."""
+    measures = measures or ds.measures
+    attrs = attrs or {}
+    groups = {}
+    for r in rows:
+        key = tuple(r['g'].get(d) for d in dims)
+        g = groups.get(key)
+        if g is None:
+            g = groups[key] = {'first': r, 'sum': {k: Decimal('0') for k in needed}, 'seen': {k: set() for k in needed}}
+        for k in needed:
+            v = r['m'].get(k)
+            if v is None:
+                continue
+            if measures[k].py == 'distinct':
+                g['seen'][k].add(v)
+            else:
+                g['sum'][k] += v
+    out = []
+    for key, g in groups.items():
+        first = g['first']
+        values = {k: len(g['seen'][k]) if measures[k].py == 'distinct' else g['sum'][k] for k in needed}
+        _ratios(ds, ratio_keys, values, dims)
+        out.append({'keys': [(d, first['g'].get(d), ds.dimensions[d].label_of(first['g'].get(d),
+                                                                               first.get('l', {}).get(d)))
+                             for d in dims],
+                    'values': values, 'compare': {},
+                    'attrs': {d: [first.get('a', {}).get(d, {}).get(a) for a in attrs.get(d, [])]
+                              for d in dims if attrs.get(d)},
+                    '_order': tuple(_py_order(first, d) for d in dims)})
+    out.sort(key=lambda x: x['_order'])
+    if sort:
+        none_last = Decimal('-1e30') if desc else Decimal('1e30')
+        out.sort(key=lambda x: x['values'].get(sort) if x['values'].get(sort) is not None else none_last,
+                 reverse=desc)
+    for r in out:
+        del r['_order']
+    if top:
+        out = out[:top]
+    return out[:limit + 1]
+
+
+def _py_scope(rows, filters, hidden, text):
+    """A Python-row source's rows within the filters, the source's options and the search."""
+    for key, values in filters.items():
+        real = {v for v in values if v != '__none__'}
+        empty = '__none__' in values
+        rows = [r for r in rows if r['g'].get(key) in real or (empty and r['g'].get(key) is None)]
+    for hides in hidden:
+        rows = [r for r in rows if not hides(r)]
+    text = (text or '').strip().lower()
+    if text:
+        rows = [r for r in rows if text in (r.get('s') or '').lower()]
+    return rows
+
+
 def _totals(ds, qs, needed, ratio_keys, measures=None):
+    if isinstance(qs, list):
+        rows = _py_query(ds, qs, [], needed, ratio_keys, measures=measures)
+        return rows[0]['values'] if rows else _ratios(ds, ratio_keys, {k: Decimal('0') for k in needed})
     measures = measures or ds.measures
     plain, nonzero = _split(measures, needed)
     agg = qs.aggregate(**{f'm_{k}': measures[k].expr() for k in plain}) if plain else {}
@@ -306,6 +374,8 @@ def _run(selection, request, limit):
     hidden = [opt.hides() for k, opt in ds.options.items() if k not in selection.options]
 
     def scoped(start, end):
+        if ds.python_rows:
+            return [(_py_scope(ds.rows(request, end, selection), filters, hidden, selection.q), ds.measures)]
         out = []
         for qs, measures in ds.sources(request, start, end):
             for q in hidden:
@@ -322,7 +392,9 @@ def _run(selection, request, limit):
                     descending=desc, attrs=attrs)
     if len(dims) > 1:
         # the first dimension alone — ONE grouped query, so a distinct count (invoices) is right, never a sum
-        result.group_totals = _query_parts(ds, parts, [dims[0]], needed, ratio_keys, sort, desc, 0, limit)[:limit]
+        first = {dims[0]: attrs[dims[0]]} if dims[0] in attrs else None          # its extra columns (a pivot's rows)
+        result.group_totals = _query_parts(ds, parts, [dims[0]], needed, ratio_keys, sort, desc, 0, limit,
+                                           attrs=first)[:limit]
         if selection.is_pivot:
             result.row_totals = result.group_totals
             result.col_totals = _query_parts(ds, parts, [dims[1]], needed, ratio_keys, '', desc, 0, limit)[:limit]

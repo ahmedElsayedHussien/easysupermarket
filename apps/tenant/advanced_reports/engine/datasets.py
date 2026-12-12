@@ -96,6 +96,8 @@ class Dimension:
     lookup: Lookup = None                 # the multi-select filter's options (None + no choices: no filter box)
     attributes: dict = field(default_factory=dict)     # {key: Attribute} — columns beside it, never a grouping
     order: tuple = ()                     # the paths its rows are ordered by (an invoice: its date) — else the group
+    # its ``choices`` are the fixed columns of «محوري بأعمدة ثابتة» (every one shown, in order, even an empty one)
+    fixed: bool = False
 
     @property
     def filter_ui(self):
@@ -169,6 +171,8 @@ class Measure:
     nonzero_of: str = ''
     nonzero_by: str = ''
     better: str = 'neutral'               # a change for the better: 'up' (more is better) / 'down' / 'neutral'
+    # a Python-row source (Dataset.python_rows): 'sum' adds the rows' value, 'distinct' counts their distinct values
+    py: str = 'sum'
 
 
 @dataclass(frozen=True)
@@ -216,6 +220,19 @@ class Dataset:
     measures = {}
     ratios = {}
     options = {}                          # {key: Option}
+    # True: the rows come from Python (``rows``), not a queryset — read by the same report screen, grouped and
+    # totalled by the engine over the whole result (a figure computed by one service, never a second rule)
+    python_rows = False
+    drill_attrs = ()                      # the attributes of ``drill_end`` shown when a cell leads down to it
+
+    def rows(self, request, as_of, selection):
+        """A Python-row source: [{'g': {dim: value}, 'l': {dim: label}, 'o': {dim: order key},
+        'a': {dim: {attribute: value}}, 'm': {measure: value}, 's': search text}] on the date ``as_of``."""
+        raise NotImplementedError
+
+    def side_link(self, key, dim, value, selection):
+        """A figure of a row of ``dim`` = ``value`` that leads somewhere else (a URL) — '' = nowhere."""
+        return ''
 
     def allowed(self, user):
         return not self.permission or user.has_perm(self.permission)
