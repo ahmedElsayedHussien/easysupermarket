@@ -5,11 +5,6 @@ from django.db.models.functions import Coalesce
 from decimal import Decimal
 from apps.tenant.core.mixins import CustomPermissionRequiredMixin
 from apps.tenant.invoicing.models import POSSession
-import io
-import openpyxl
-from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-from openpyxl.utils import get_column_letter
-from django.http import HttpResponse
 from django.contrib import messages
 from apps.tenant.core.access import filter_by_branch, get_branch_scope, is_branch_unassigned
 from apps.tenant.core.usernames import display_username
@@ -215,142 +210,47 @@ class ShiftReportView(CustomPermissionRequiredMixin, TemplateView):
             context = self.get_context_data(**kwargs)
             sessions_data = context.get('sessions_data', [])
 
-            wb = openpyxl.Workbook()
-            ws = wb.active
-            ws.title = "يومية الورديات"
-            ws.views.sheetView[0].rightToLeft = True
-
-            # Styles
-            title_font = Font(name='Calibri', size=14, bold=True, color='1F4E79')
-            header_font = Font(name='Calibri', size=11, bold=True, color='FFFFFF')
-            header_fill = PatternFill(start_color='1F4E79', end_color='1F4E79', fill_type='solid')
-            summary_fill = PatternFill(start_color='F2F4F8', end_color='F2F4F8', fill_type='solid')
-            summary_font = Font(name='Calibri', size=11, bold=True)
-            data_font = Font(name='Calibri', size=10)
-            align_center = Alignment(horizontal='center', vertical='center')
-            align_right = Alignment(horizontal='right', vertical='center')
-            thin_border = Border(
-                left=Side(style='thin', color='D9D9D9'),
-                right=Side(style='thin', color='D9D9D9'),
-                top=Side(style='thin', color='D9D9D9'),
-                bottom=Side(style='thin', color='D9D9D9')
-            )
-
-            # Title
-            ws.merge_cells('A1:M1')
-            ws['A1'] = f"تقرير يومية الكاشير (الورديات) — الفترة من {context['date_from']} إلى {context['date_to']}"
-            ws['A1'].font = title_font
-            ws['A1'].alignment = align_center
+            from apps.tenant.core.excel import Sheet, build_workbook, excel_response
 
             def to_dec(val):
-                if val is None:
-                    return Decimal('0.00')
-                return money(Decimal(str(val)))
+                return money(Decimal(str(val))) if val is not None else Decimal('0.00')
 
-            # KPI Summary
-            ws.append([])
-            ws.append([
-                "إجمالي النقدية المتوقعة بالدرج", to_dec(context.get('total_expected')),
-                "إجمالي النقدية الفعلية (المسلمة)", to_dec(context.get('total_actual')),
-                "إجمالي العجز / الزيادة", to_dec(context.get('total_diff'))
-            ])
-            for col in range(1, 7):
-                cell = ws.cell(row=3, column=col)
-                cell.font = summary_font
-                cell.fill = summary_fill
-                cell.border = thin_border
-                cell.alignment = align_center
-
-            ws.append([])
-
-            # Headers
-            headers = [
-                'رقم الوردية', 'تاريخ الفتح', 'تاريخ الإغلاق', 'الكاشير', 'الخزنة',
-                'صافي المبيعات', 'مبيعات كاش', 'إلكتروني/شبكة', 'عهدة افتتاحية',
-                'متوقع بالدرج', 'فعلي مسلّم', 'العجز / الزيادة', 'الحالة',
-                'تسوية تصحيحات: كاش', 'تسوية تصحيحات: إلكتروني', 'كاش بعد التصحيح', 'إلكتروني بعد التصحيح',
-                'العجز / الزيادة بعد التصحيح',
-            ]
-            ws.append(headers)
-            header_row_idx = ws.max_row
-            for col_idx, h in enumerate(headers, 1):
-                cell = ws.cell(row=header_row_idx, column=col_idx)
-                cell.font = header_font
-                cell.fill = header_fill
-                cell.alignment = align_center
-                cell.border = thin_border
-
-            # Data rows
+            rows = []
             for item in sessions_data:
                 s = item['session']
-                status_str = 'مفتوحة' if s.status == 'OPEN' else 'مغلقة'
-                start_str = s.start_time.strftime('%Y-%m-%d %H:%M') if s.start_time else ''
-                end_str = s.end_time.strftime('%Y-%m-%d %H:%M') if s.end_time else '—'
-                digital_sales = to_dec(item.get('total_card_sales')) + to_dec(item.get('total_ewallet_sales')) + to_dec(item.get('total_bank_sales'))
-                row = [
-                    f"#{s.id}",
-                    start_str,
-                    end_str,
-                    s.user.get_full_name() or display_username(s.user),
-                    s.treasury.name if s.treasury else '',
-                    to_dec(item.get('net_sales_amount')),
-                    to_dec(item.get('total_cash_sales')),
-                    digital_sales,
-                    to_dec(s.opening_balance),
-                    to_dec(item.get('expected_balance')),
-                    to_dec(item.get('actual_balance')),
-                    to_dec(item.get('difference')),
-                    status_str,
-                ]
+                digital_sales = (to_dec(item.get('total_card_sales')) + to_dec(item.get('total_ewallet_sales'))
+                                 + to_dec(item.get('total_bank_sales')))
                 corr = item.get('correction') or {}
                 adj_cash, adj_digital = to_dec(corr.get('cash')), to_dec(corr.get('digital'))
-                row += [adj_cash, adj_digital, to_dec(item.get('total_cash_sales')) + adj_cash,
-                        digital_sales + adj_digital, to_dec(item.get('difference')) - adj_cash]
-                ws.append(row)
-                r_idx = ws.max_row
-                for col_idx in range(1, len(row) + 1):
-                    cell = ws.cell(row=r_idx, column=col_idx)
-                    cell.font = data_font
-                    cell.border = thin_border
-                    if col_idx in [6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18]:
-                        cell.number_format = '#,##0.00'
-                        cell.alignment = align_right
-                    else:
-                        cell.alignment = align_center
-
-            # period totals per payment method — corrections counted by the date of their entry
-            ws.append([])
-            ws.append(['إجمالي الفترة حسب طريقة الدفع', 'كما اتسجّل في الورديات', 'تصحيحات بعد القفل',
-                       'الإجمالي (زي الدفاتر)'])
-            for col_idx in range(1, 5):
-                cell = ws.cell(row=ws.max_row, column=col_idx)
-                cell.font = header_font
-                cell.fill = header_fill
-                cell.alignment = align_center
-            for label, recorded, adj, total in context.get('period_methods', []):
-                ws.append([label, to_dec(recorded), to_dec(adj), to_dec(total)])
-                for col_idx in range(2, 5):
-                    ws.cell(row=ws.max_row, column=col_idx).number_format = '#,##0.00'
-            ws.append(['التصحيحات محسوبة بتاريخ قيد التصحيح، مش بتاريخ ورديتها.'])
-
-            for col in ws.columns:
-                max_len = 0
-                col_letter = get_column_letter(col[0].column)
-                for cell in col:
-                    val_str = str(cell.value or '')
-                    if len(val_str) > max_len:
-                        max_len = len(val_str)
-                ws.column_dimensions[col_letter].width = max(max_len + 4, 13)
-
-            output = io.BytesIO()
-            wb.save(output)
-            output.seek(0)
-            resp = HttpResponse(
-                output.getvalue(),
-                content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-            )
-            resp['Content-Disposition'] = f'attachment; filename="cashier_shifts_{context["date_from"]}_{context["date_to"]}.xlsx"'
-            return resp
+                rows.append([f"#{s.id}", s.start_time, s.end_time or '—',
+                             s.user.get_full_name() or display_username(s.user), s.treasury.name if s.treasury else '',
+                             to_dec(item.get('net_sales_amount')), to_dec(item.get('total_cash_sales')), digital_sales,
+                             to_dec(s.opening_balance), to_dec(item.get('expected_balance')),
+                             to_dec(item.get('actual_balance')), to_dec(item.get('difference')),
+                             'مفتوحة' if s.status == 'OPEN' else 'مغلقة', adj_cash, adj_digital,
+                             to_dec(item.get('total_cash_sales')) + adj_cash, digital_sales + adj_digital,
+                             to_dec(item.get('difference')) - adj_cash])
+            m = 'money'
+            columns = [('رقم الوردية', None), ('تاريخ الفتح', None, 'datetime'), ('تاريخ الإغلاق', None, 'datetime'),
+                       ('الكاشير', None), ('الخزنة', None), ('صافي المبيعات', None, m), ('مبيعات كاش', None, m),
+                       ('إلكتروني/شبكة', None, m), ('عهدة افتتاحية', None, m), ('متوقع بالدرج', None, m),
+                       ('فعلي مسلّم', None, m), ('العجز / الزيادة', None, m), ('الحالة', None),
+                       ('تسوية تصحيحات: كاش', None, m), ('تسوية تصحيحات: إلكتروني', None, m),
+                       ('كاش بعد التصحيح', None, m), ('إلكتروني بعد التصحيح', None, m),
+                       ('العجز / الزيادة بعد التصحيح', None, m)]
+            notes = [f"إجمالي النقدية المتوقعة بالدرج: {to_dec(context.get('total_expected')):,.2f} — "
+                     f"إجمالي النقدية الفعلية (المسلمة): {to_dec(context.get('total_actual')):,.2f} — "
+                     f"إجمالي العجز / الزيادة: {to_dec(context.get('total_diff')):,.2f}"]
+            methods = Sheet('حسب طريقة الدفع', [('طريقة الدفع', None), ('كما اتسجّل في الورديات', None, m),
+                                                ('تصحيحات بعد القفل', None, m), ('الإجمالي (زي الدفاتر)', None, m)],
+                            [[label, to_dec(recorded), to_dec(adj), to_dec(total)]
+                             for label, recorded, adj, total in context.get('period_methods', [])],
+                            title='إجمالي الفترة حسب طريقة الدفع',
+                            footer=['التصحيحات محسوبة بتاريخ قيد التصحيح، مش بتاريخ ورديتها.'])
+            wb = build_workbook('تقرير يومية الكاشير (الورديات)', columns, rows,
+                                period=f"من {context['date_from']} إلى {context['date_to']}", notes=notes,
+                                sheet_name='يومية الورديات', sheets=[methods], request=request)
+            return excel_response(wb, f'cashier_shifts_{context["date_from"]}_{context["date_to"]}.xlsx')
 
         return super().get(request, *args, **kwargs)
 

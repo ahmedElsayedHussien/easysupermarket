@@ -639,7 +639,7 @@ def attendance_report(request):
         totals['missing_payrolls'] = sum(1 for r in rows if not r['payroll'] and r['employee'].base_salary > 0)
 
     if request.GET.get('export') == 'excel':
-        return _attendance_report_excel(rows, totals, month_name, show_pay)
+        return _attendance_report_excel(request, rows, totals, month_name, show_pay)
 
     context = {
         'title': 'تقرير الحضور والغياب والرواتب',
@@ -692,50 +692,28 @@ def _attendance_employee_month(request, emp, year, month, month_name, cfg, show_
     return render(request, 'hr/attendance_employee_month.html', context)
 
 
-def _attendance_report_excel(rows, totals, month_name, show_pay):
-    import openpyxl
-    from openpyxl.styles import Alignment, Font, PatternFill
-    from django.http import HttpResponse
+def _attendance_report_excel(request, rows, totals, month_name, show_pay):
+    from apps.tenant.core.excel import build_workbook, excel_response
 
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = 'الحضور والرواتب'
-    ws.sheet_view.rightToLeft = True
-    ws.append([f'تقرير الحضور والغياب والرواتب — {month_name}'])
-    ws['A1'].font = Font(bold=True, size=14)
-    head = ['الموظف', 'الفرع', 'أيام العمل', 'حضور', 'إجازة', 'غياب', 'ساعات التأخير', 'تأخير بعد السماحية',
-            'ساعات الإضافي']
+    def pay(key):
+        return lambda r: getattr(r['payroll'], key) if r['payroll'] else None
+
+    columns = [('الموظف', 'name'),
+               ('الفرع', lambda r: r['employee'].branch.name if r['employee'].branch else ''),
+               ('أيام العمل', 'working_days', 'qty'), ('حضور', 'present_days', 'qty'), ('إجازة', 'leave_days', 'qty'),
+               ('غياب', 'absent_days', 'qty'), ('ساعات التأخير', 'delay_hours', 'hours'),
+               ('تأخير بعد السماحية', 'deductible_delay', 'hours'), ('ساعات الإضافي', 'overtime_hours', 'hours')]
     if show_pay:
-        head += ['خصم الغياب', 'خصم التأخير', 'الإضافي', 'صافي الراتب', 'حالة المسير']
-    ws.append(head)
-    for c in ws[2]:
-        c.font = Font(bold=True, color='FFFFFF')
-        c.fill = PatternFill('solid', fgColor='1F2937')
-        c.alignment = Alignment(horizontal='center')
-    for r in rows:
-        line = [r['name'], r['employee'].branch.name if r['employee'].branch else '',
-                r['working_days'], r['present_days'], r['leave_days'], r['absent_days'],
-                r['delay_hours'], r['deductible_delay'], r['overtime_hours']]
-        if show_pay:
-            p = r['payroll']
-            line += ([p.absence_deduction, p.delay_deduction, p.overtime_pay, p.net_salary,
-                      'معتمد' if p.is_paid else 'معلق'] if p else ['', '', '', '', 'لم يصدر'])
-        ws.append(line)
-    foot = ['الإجمالي', '', totals['working_days'], totals['present_days'], totals['leave_days'],
-            totals['absent_days'], totals['delay_hours'], totals['deductible_delay'], totals['overtime_hours']]
+        columns += [('خصم الغياب', pay('absence_deduction'), 'money'), ('خصم التأخير', pay('delay_deduction'), 'money'),
+                    ('الإضافي', pay('overtime_pay'), 'money'), ('صافي الراتب', pay('net_salary'), 'money'),
+                    ('حالة المسير', lambda r: ('معتمد' if r['payroll'].is_paid else 'معلق') if r['payroll'] else 'لم يصدر')]
+    foot = ['الإجمالي', '', *(totals[k] for k in ('working_days', 'present_days', 'leave_days', 'absent_days',
+                                                   'delay_hours', 'deductible_delay', 'overtime_hours'))]
     if show_pay:
-        foot += [totals['absence_deduction'], totals['delay_deduction'], totals['overtime_pay'],
-                 totals['net_salary'], '']
-    ws.append(foot)
-    for c in ws[ws.max_row]:
-        c.font = Font(bold=True)
-    for col in ws.iter_cols(min_row=2, max_row=2):
-        ws.column_dimensions[col[0].column_letter].width = 16
-    ws.column_dimensions['A'].width = 26
-    response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-    response['Content-Disposition'] = "attachment; filename*=UTF-8''attendance_payroll.xlsx"
-    wb.save(response)
-    return response
+        foot += [totals['absence_deduction'], totals['delay_deduction'], totals['overtime_pay'], totals['net_salary']]
+    wb = build_workbook('تقرير الحضور والغياب والرواتب', columns, rows, period=month_name, totals=foot,
+                        sheet_name='الحضور والرواتب', request=request)
+    return excel_response(wb, 'attendance_payroll.xlsx')
 
 
 # ---------------------------------------------------------------------------

@@ -18,9 +18,12 @@ TODAY = timezone.localdate()
 
 
 def excel_rows(response):
+    """[the title line] + the table (header first), as lists."""
     import openpyxl
+    from apps.tenant.core.excel import read_table
     ws = openpyxl.load_workbook(io.BytesIO(response.content)).active
-    return [[c.value for c in row] for row in ws.iter_rows()]
+    above = [row[0] for row in ws.iter_rows(max_row=int(ws.freeze_panes[1:]) - 2, values_only=True) if row[0]]
+    return [[above]] + [list(row) for row in read_table(response.content)]
 
 
 class TopRowsTests(TestCase):
@@ -67,7 +70,7 @@ class TopRowsTests(TestCase):
 
     def test_the_excel_carries_the_same_title(self):
         rows = excel_rows(self.client.get(self.url(top=3) + '&export=excel'))
-        self.assertEqual(rows[0][0], 'أعلى 3 عملاء في صافي المبيعات')
+        self.assertIn('أعلى 3 عملاء في صافي المبيعات', rows[0][0])
         self.assertEqual([row[1] for row in rows[2:5]], [90, 70, 50])
         assertInventoryMatchesLedger(self)
 

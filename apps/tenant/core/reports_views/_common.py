@@ -1,10 +1,5 @@
 """What several report modules share: the date parameter, the branch guard, the CSV / Excel export."""
 from django.shortcuts import redirect
-import io
-import openpyxl
-from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-from openpyxl.utils import get_column_letter
-from django.http import HttpResponse
 from django.contrib import messages
 from apps.tenant.core.access import is_branch_restricted
 
@@ -93,75 +88,18 @@ class CsvExportMixin:
             except TypeError:
                 object_list = list(object_list)[:EXPORT_MAX_ROWS]
             
-            # Create Workbook using openpyxl
-            wb = openpyxl.Workbook()
-            ws = wb.active
-            ws.title = "تقرير"
-            
-            # Set Right-To-Left view for Arabic text in Excel
-            ws.views.sheetView[0].rightToLeft = True
-            
-            # Formatting styles
-            header_font = Font(name='Calibri', size=12, bold=True, color='FFFFFF')
-            header_fill = PatternFill(start_color='1F4E79', end_color='1F4E79', fill_type='solid')
-            data_font = Font(name='Calibri', size=11)
-            alignment_right = Alignment(horizontal='right', vertical='center')
-            alignment_center = Alignment(horizontal='center', vertical='center')
-            thin_border = Border(
-                left=Side(style='thin', color='D9D9D9'),
-                right=Side(style='thin', color='D9D9D9'),
-                top=Side(style='thin', color='D9D9D9'),
-                bottom=Side(style='thin', color='D9D9D9')
-            )
-            
-            # Write Header Row
-            headers = self.get_csv_headers()
-            if headers:
-                ws.append(headers)
-                for col_num, header in enumerate(headers, 1):
-                    cell = ws.cell(row=1, column=col_num)
-                    cell.font = header_font
-                    cell.fill = header_fill
-                    cell.alignment = alignment_center
-                    cell.border = thin_border
-            
-            # Write Data Rows
-            for row_idx, obj in enumerate(object_list, start=2):
-                row_data = self.get_csv_row(obj)
-                ws.append(row_data)
-                for col_num, val in enumerate(row_data, 1):
-                    cell = ws.cell(row=row_idx, column=col_num)
-                    cell.font = data_font
-                    cell.alignment = alignment_right
-                    cell.border = thin_border
-            
-            # Auto-fit Column Widths
-            for col in ws.columns:
-                max_len = 0
-                col_letter = get_column_letter(col[0].column)
-                for cell in col:
-                    val_str = str(cell.value or '')
-                    if len(val_str) > max_len:
-                        max_len = len(val_str)
-                ws.column_dimensions[col_letter].width = max(max_len + 5, 14)
-                
-            # Build filename with .xlsx extension
+            from apps.tenant.core.excel import build_workbook, excel_response
+            headers = self.get_csv_headers() or []
+            date_from, date_to = context.get('date_from'), context.get('date_to')
+            period = f'من {date_from} إلى {date_to}' if date_from and date_to else ''
+            wb = build_workbook(context.get('title') or 'تقرير', [(h, None, 'auto') for h in headers],
+                                [list(self.get_csv_row(obj)) for obj in object_list], period=period,
+                                sheet_name='تقرير', request=request)
             filename = self.csv_filename
             if filename.endswith('.csv'):
                 filename = filename[:-4] + '.xlsx'
             elif not filename.endswith('.xlsx'):
                 filename += '.xlsx'
-                
-            # Save Workbook to memory stream
-            output = io.BytesIO()
-            wb.save(output)
-            output.seek(0)
-            
-            excel_resp = HttpResponse(
-                output.getvalue(),
-                content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-            )
-            excel_resp['Content-Disposition'] = f'attachment; filename="{filename}"'
-            return excel_resp
+            return excel_response(wb, filename)
             
         return super().get(request, *args, **kwargs)

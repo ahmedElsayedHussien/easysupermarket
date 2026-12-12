@@ -2,7 +2,6 @@
 source: the user builds it from the source's own choices — «اعرض حسب» (one dimension, a second for a pivot), the
 figures, a multi-select filter per dimension, the period, the comparison, the sort and top N, the view (table /
 pivot / chart / heatmap). Every choice is in the URL. Drilling down, Excel, print and «احفظ كتقرير مفضل»."""
-import io
 from functools import wraps
 from decimal import Decimal
 from urllib.parse import parse_qs, urlencode
@@ -10,7 +9,7 @@ from urllib.parse import parse_qs, urlencode
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
-from django.http import Http404, HttpResponse, JsonResponse
+from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils.datastructures import MultiValueDict
@@ -294,7 +293,7 @@ def source(request, dataset):
     try:
         if request.GET.get('export') == 'excel':
             exported = run(sel, request, limit=EXPORT_MAX_ROWS)
-            return _excel(exported, top_title(exported) or title, title if exported.selection.top else '')
+            return _excel(request, exported, top_title(exported) or title, title if exported.selection.top else '')
         result = run(sel, request)
     except ReportTooHeavy:
         messages.error(request, TOO_HEAVY)
@@ -486,28 +485,28 @@ def saved_delete(request, pk):
 
 # --- Excel --------------------------------------------------------------------------------------------------------
 
-def _excel(result, title, report_name=''):
+def _excel(request, result, title, report_name=''):
     """The same result as the screen (the same visible columns — no cost for whom may not see it), every row up to
     EXPORT_MAX_ROWS."""
-    import openpyxl
-    from openpyxl.styles import Font
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = 'تقرير'
-    ws.sheet_view.rightToLeft = True
+    from apps.tenant.core.excel import Row, build_workbook, excel_response
     ds = result.dataset
     compare = result.compare_mode != 'none'
     table_cols = _table_columns(result)
     slot = _label_slot(table_cols)
+    formats = {'money': 'money', 'qty': 'qty', 'pct': 'pct', 'count': 'int'}
     head = []
     for col in table_cols:
-        head.append(col['label'])
-        if col['kind'] == 'num' and compare:
-            head += [f'{col["label"]} — الفترة السابقة', f'{col["label"]} — التغيير %']
-    ws.append([title, f'{result.date_from} → {result.date_to}'] + ([report_name] if report_name else []))
-    ws.append(head)
-    for cell in ws[2]:
-        cell.font = Font(bold=True)
+        if col['kind'] == 'num':
+            fmt = formats.get(col['column'].format, 'qty')
+            head.append((col['label'], None, fmt))
+            if compare:
+                head += [(f'{col["label"]} — الفترة السابقة', None, fmt), (f'{col["label"]} — التغيير %', None, 'pct')]
+        elif col['kind'] == 'attr':
+            attribute = ds.dimensions[col['dim']].attributes[col['attr']]
+            head.append((col['label'], None, formats.get(attribute.format, 'text') if not attribute.choices else 'text'))
+        else:
+            head.append((col['label'], None))
+    lines = []
 
     def number(v):
         return float(v) if v is not None else None
@@ -541,9 +540,7 @@ def _excel(result, title, report_name=''):
 
     for kind, r, first in _display_rows(result):
         if kind == 'sub':
-            ws.append(summary(f'إجمالي {r["keys"][0][2]}', r['values'], r['compare']))
-            for cell in ws[ws.max_row]:
-                cell.font = Font(bold=True)
+            lines.append(Row(summary(f'إجمالي {r["keys"][0][2]}', r['values'], r['compare']), bold=True))
             continue
         keys = {k: label for k, _, label in r['keys']}
         line = []
@@ -555,11 +552,9 @@ def _excel(result, title, report_name=''):
             else:
                 attribute = ds.dimensions[col['dim']].attributes[col['attr']]
                 line.append(attr_value(attribute, r.get('attrs', {}).get(col['dim'], [])[col['index']]))
-        ws.append(line)
-    ws.append(summary('الإجمالي', result.totals, result.compare_totals))
-    out = io.BytesIO()
-    wb.save(out)
-    response = HttpResponse(out.getvalue(),
-                            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-    response['Content-Disposition'] = f'attachment; filename="{ds.key}.xlsx"'
-    return response
+        lines.append(line)
+    wb = build_workbook(title, head, lines, period=f'{result.date_from} → {result.date_to}',
+                        notes=[report_name] if report_name else (),
+                        totals=summary('الإجمالي', result.totals, result.compare_totals), sheet_name='تقرير',
+                        request=request)
+    return excel_response(wb, f'{ds.key}.xlsx')

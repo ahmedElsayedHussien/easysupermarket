@@ -2,12 +2,12 @@
 الأصناف القديم، الإجماليات على كل النتيجة، المقارنة، النزول لأسفل، المحوري ومجاميعه، الاختيارات في الـ URL،
 التقارير المحفوظة، صلاحية التكلفة، نطاق الفرع، الحماية، وعدد استعلامات ثابت."""
 import datetime
-import io
 from decimal import Decimal as D
 from unittest import mock
 
 from django.contrib.messages import get_messages
 from django.db import OperationalError, connection
+from apps.tenant.core.excel import read_table
 from django.test import RequestFactory, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -182,11 +182,9 @@ class ParityAndTotalsTests(AdvancedBase):
         self.assertEqual(counts[0], counts[1])
 
     def test_excel_has_every_row_and_the_totals(self):
-        import openpyxl
         r = self.client.get(preset('sales_by_product', **self.custom(self.yesterday, TODAY)) + '&export=excel')
-        ws = openpyxl.load_workbook(io.BytesIO(r.content)).active
-        rows = list(ws.iter_rows(values_only=True))
-        self.assertEqual(len(rows), 2 + 120 + 1)                          # title, head, rows, totals
+        rows = read_table(r.content)
+        self.assertEqual(len(rows), 1 + 120 + 1)                          # head, rows, totals
         self.assertEqual(rows[-1][0], 'الإجمالي')
 
     def test_a_heavy_report_shows_a_message_not_an_error(self):
@@ -391,7 +389,6 @@ class PermissionAndBranchTests(AdvancedBase):
         return make_user(name, role='CASHIER', branch=self.w.branch, perms=('core.view_sales_reports', *perms))
 
     def test_without_the_cost_permission_no_cost_on_screen_or_in_excel(self):
-        import openpyxl
         user = self.branch_user('viewer')
         self.assertFalse(user.has_perm('core.view_cost_figures'))
         login(self.client, user)
@@ -403,7 +400,7 @@ class PermissionAndBranchTests(AdvancedBase):
             self.assertNotContains(r, f'name="m" value="{key}"')            # not even offered as a choice
         self.assertContains(r, 'data-measure="net_sales"')
         r = self.client.get(preset('sales_by_product') + '&m=cost&export=excel')
-        head = list(openpyxl.load_workbook(io.BytesIO(r.content)).active.iter_rows(values_only=True))[1]
+        head = read_table(r.content)[0]
         self.assertNotIn('التكلفة', head)
         self.assertNotIn('الربح', head)
 

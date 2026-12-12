@@ -173,8 +173,10 @@ class FinancialStatementsTests(TestCase):
             r = self.client.get(reverse('advanced_reports:statements') + f'?kind={kind}{extra}')
             self.assertEqual(r.status_code, 200, kind)
             x = self.client.get(reverse('advanced_reports:statements') + f'?kind={kind}{extra}&export=excel')
-            sheet = list(openpyxl.load_workbook(io.BytesIO(x.content)).active.iter_rows(values_only=True))
-            self.assertEqual(sheet[3][0], 'المبالغ بالجنيه المصري', kind)
+            ws = openpyxl.load_workbook(io.BytesIO(x.content)).active
+            above = [row[0] for row in ws.iter_rows(max_row=5, values_only=True)]
+            self.assertIn('المبالغ بالجنيه المصري', above, kind)
+            self.assertTrue(ws.sheet_view.rightToLeft, kind)
         tb = st.trial_balance_levels(YEAR_START, TODAY, level=1)
         self.assertEqual(tb['total_debit'], st.trial_balance(YEAR_START, TODAY)['total_debit'])
         self.assertTrue(all(Account.objects.get(pk=a['id']).level == 0 for a in tb['accounts']))

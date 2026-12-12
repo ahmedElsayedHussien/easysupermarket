@@ -3,12 +3,11 @@ only): قايمة الدخل، الميزانية، ميزان المراجعة�
 the vertical analysis, the zero lines, the branch; a link from an account's figure to its journal lines; Excel and
 print in the statement's own form; saved like any report of the section."""
 import datetime
-import io
 from decimal import Decimal
 from urllib.parse import urlencode
 
 from django.contrib import messages
-from django.http import Http404, HttpResponse
+from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
@@ -167,7 +166,7 @@ def _display(c, data):
         for i, (col, value) in enumerate(zip(cols, line['values'])):
             pct = (value * 100 / base[i]) if c['vertical'] and i < len(base) and base[i] else None
             cells.append({'value': value, 'text': fmt(value, 'money'), 'link': _link(c, line, col),
-                          'pct': f'{pct:,.1f}%' if pct is not None else ''})
+                          'pct': f'{pct:,.1f}%' if pct is not None else '', 'pct_value': pct})
         row = {'kind': line['kind'], 'label': line['label'], 'level': line['level'], 'key': _line_key(line),
                'parent': line.get('parent', ''), 'has_children': line.get('has_children', False), 'cells': cells,
                'hidden': bool(shown_level and line['kind'] == 'account' and line['level'] > shown_level)}
@@ -176,7 +175,9 @@ def _display(c, data):
             now = line['values'][0]
             diff = now - prev
             row['compare'] = {'prev': fmt(prev, 'money'), 'diff': fmt(diff, 'money'),
-                              'pct': f'{diff * 100 / abs(prev):,.1f}%' if prev else ('جديد' if diff else '')}
+                              'pct': f'{diff * 100 / abs(prev):,.1f}%' if prev else ('جديد' if diff else ''),
+                              'prev_value': prev, 'diff_value': diff,
+                              'pct_value': diff * 100 / abs(prev) if prev else ('جديد' if diff else None)}
         rows.append(row)
     return rows
 
@@ -248,69 +249,50 @@ def saved_url(report):
 
 # --- Excel: the statement's own form ----------------------------------------------------------------------------
 def _excel(request, c, data):
-    import openpyxl
-    from openpyxl.styles import Alignment, Font
-    from apps.tenant.core.company import company_profile
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = dict(KINDS)[c['kind']][:30]
-    ws.sheet_view.rightToLeft = True
-    company = company_profile(request).get('name') or ''
+    from apps.tenant.core.excel import Row, build_workbook, excel_response
     when = (f'في {c["date_to"].isoformat()}' if c['as_of']
             else f'عن الفترة من {c["date_from"].isoformat()} إلى {c["date_to"].isoformat()}')
-    for text in (company, dict(KINDS)[c['kind']], when, 'المبالغ بالجنيه المصري'):
-        ws.append([text])
-        ws[ws.max_row][0].font = Font(bold=True)
-    ws.append([])
+    totals = None
     if c['kind'] in ('income', 'balance'):
         cols = data['columns']
-        head = ['البيان'] + [col['label'] for col in cols]
+        columns = [('البيان', 0)] + [(col['label'], None, 'money') for col in cols]
         if c['vertical']:
-            head += ['% ' + col['label'] for col in cols]
+            columns += [('% ' + col['label'], None, 'pct') for col in cols]
         if data.get('compare'):
-            head += ['الفترة المقابلة', 'الفرق', 'الفرق %']
-        ws.append(head)
-        for cell in ws[ws.max_row]:
-            cell.font = Font(bold=True)
+            columns += [('الفترة المقابلة', None, 'money'), ('الفرق', None, 'money'), ('الفرق %', None, 'pct')]
+        rows = []
         for row in _display(c, data):
             if row['hidden']:
                 continue
-            line = [('    ' * max(row['level'] - 1, 0)) + row['label']]
-            line += [float(cell['value']) for cell in row['cells']]
+            line = [row['label']] + [cell['value'] for cell in row['cells']]
             if c['vertical']:
-                line += [cell['pct'] for cell in row['cells']]
+                line += [cell['pct_value'] for cell in row['cells']]
             if row.get('compare'):
-                line += [row['compare']['prev'], row['compare']['diff'], row['compare']['pct']]
-            ws.append(line)
-            ws[ws.max_row][0].alignment = Alignment(indent=max(row['level'] - 1, 0))
-            if row['kind'] != 'account':
-                for cell in ws[ws.max_row]:
-                    cell.font = Font(bold=True)
+                cmp = row['compare']
+                line += [cmp['prev_value'], cmp['diff_value'], cmp['pct_value']]
+            rows.append(Row(line, bold=row['kind'] != 'account', indent=max(row['level'] - 1, 0)))
     elif c['kind'] == 'trial':
-        ws.append(['الكود', 'الحساب', 'النوع', 'أول المدة مدين', 'أول المدة دائن', 'حركة مدين', 'حركة دائن',
-                   'آخر المدة مدين', 'آخر المدة دائن'])
-        for a in data['accounts']:
-            ws.append([a['code'], a['name'], a['type']] + [float(a[k]) for k in (
-                'opening_debit', 'opening_credit', 'debit', 'credit', 'net_debit', 'net_credit')])
-        ws.append(['', 'الإجمالي', ''] + [float(data[f'total_{k}']) for k in (
-            'opening_debit', 'opening_credit', 'debit', 'credit', 'net_debit', 'net_credit')])
+        keys = ('opening_debit', 'opening_credit', 'debit', 'credit', 'net_debit', 'net_credit')
+        columns = [('الكود', 'code'), ('الحساب', 'name'), ('النوع', 'type')] + [
+            (label, key, 'money') for label, key in zip(
+                ('أول المدة مدين', 'أول المدة دائن', 'حركة مدين', 'حركة دائن', 'آخر المدة مدين', 'آخر المدة دائن'), keys)]
+        rows = data['accounts']
+        totals = ['', 'الإجمالي', ''] + [data[f'total_{k}'] for k in keys]
     else:
+        columns = [('البيان', 0), ('المبلغ', 1, 'money')]
+        rows = []
         for col, flow in data['columns_cash']:
-            ws.append([col['label']])
-            ws.append(['رصيد أول المدة', float(flow['opening'])])
+            rows.append(Row([col['label'], None], bold=True, fill='E5E7EB'))
+            rows.append(['رصيد أول المدة', flow['opening']])
             for sec in flow['sections']:
-                ws.append([sec['label'], float(sec['net'])])
+                rows.append(Row([sec['label'], sec['net']], bold=True))
                 for g in sec['groups']:
-                    ws.append(['    ' + g['label'], float(g['net'])])
-            ws.append(['صافي التغير', float(flow['change'])])
-            ws.append(['رصيد آخر المدة', float(flow['closing'])])
-            ws.append([])
-    out = io.BytesIO()
-    wb.save(out)
-    response = HttpResponse(out.getvalue(),
-                            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-    response['Content-Disposition'] = f'attachment; filename="{c["kind"]}_statement.xlsx"'
-    return response
+                    rows.append(Row([g['label'], g['net']], indent=1))
+            rows.append(Row(['صافي التغير', flow['change']], bold=True))
+            rows.append(Row(['رصيد آخر المدة', flow['closing']], bold=True))
+    wb = build_workbook(dict(KINDS)[c['kind']], columns, rows, period=when, notes=['المبالغ بالجنيه المصري'],
+                        totals=totals, request=request)
+    return excel_response(wb, f'{c["kind"]}_statement.xlsx')
 
 
 @reports_user

@@ -1,9 +1,9 @@
 """التقارير المتقدمة — ترتيب الأعمدة: الأرقام والأعمدة الإضافية بترتيب ما اتعلّمت؛ ترتيب مخصوص (رقم قبل بُعد) في
 الجدول وExcel بنفس الترتيب والإجماليات الفرعية صح (اسمها في أول عمود غير رقمي وأرقامها تحت أعمدتها)؛ بيتحفظ في
 الرابط والتقرير المحفوظ؛ العمود اللي اتشال من الاختيارات بيختفي من غير خطأ، والجديد بيتضاف في الآخر."""
-import io
 from decimal import Decimal as D
 
+from apps.tenant.core.excel import read_table
 from django.test import TestCase
 from django.urls import reverse
 from django.utils.datastructures import MultiValueDict
@@ -49,7 +49,6 @@ class ColumnOrderTests(TestCase):
         self.assertEqual((sel.measures, sel.attrs), (['net_sales', 'qty'], {'invoice': ['date', 'customer']}))
 
     def test_a_figure_before_a_dimension_on_the_screen_and_in_excel_with_right_subtotals(self):
-        import openpyxl
         order = ['m:net_sales', 'd:product', 'd:invoice', 'm:qty']
         sel = self.sel(columns=order)
         ctx = self.table(sel)
@@ -72,7 +71,7 @@ class ColumnOrderTests(TestCase):
         self.assertEqual(ctx['totals'][0]['text'], f'{self.first.total_amount + self.second.total_amount:,.2f}')
 
         r = self.client.get(screen_url(sel, export='excel'))
-        sheet = list(openpyxl.load_workbook(io.BytesIO(r.content)).active.iter_rows(values_only=True))
+        sheet = [None] + read_table(r.content)                              # [1] = the header
         dims = DATASETS['sales_lines'].dimensions
         self.assertEqual(sheet[1][:4], ('صافي المبيعات', dims['product'].label, dims['invoice'].label, 'الكمية'))
         subs = [row for row in sheet[2:] if isinstance(row[1], str) and row[1].startswith('إجمالي ')]
@@ -85,9 +84,8 @@ class ColumnOrderTests(TestCase):
         sel = self.sel(columns=['m:net_sales', 'd:invoice', 'd:product', 'm:qty'], compare='previous')
         ctx = self.table(sel)
         self.assertTrue(ctx['table_cols'][0]['kind'] == 'num')
-        import openpyxl
         r = self.client.get(screen_url(sel, export='excel'))
-        head = list(openpyxl.load_workbook(io.BytesIO(r.content)).active.iter_rows(values_only=True))[1]
+        head = read_table(r.content)[0]
         self.assertEqual(head[:4], ('صافي المبيعات', 'صافي المبيعات — الفترة السابقة', 'صافي المبيعات — التغيير %',
                                     DATASETS['sales_lines'].dimensions['invoice'].label))
 

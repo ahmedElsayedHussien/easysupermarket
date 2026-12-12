@@ -75,27 +75,16 @@ def shortage_report(request):
     rows = rs.report(date_from, date_to, reps)
     totals = {k: sum((r[k] for r in rows), 0) for k in ('van_n', 'van_total', 'damaged_n', 'damaged_total', 'n', 'total')}
     if request.GET.get('export') == 'excel':
-        import io
-        import openpyxl
-        from django.http import HttpResponse
-        wb = openpyxl.Workbook()
-        ws = wb.active
-        ws.title = 'فواتير عجز المناديب'
-        ws.sheet_view.rightToLeft = True
-        ws.append([f'فواتير عجز المناديب من {date_from} إلى {date_to}'])
-        ws.append(['المندوب', 'عجز العربية — عدد', 'عجز العربية — إجمالي', 'عجز التوالف — عدد', 'عجز التوالف — إجمالي',
-                   'عدد الفواتير', 'الإجمالي'])
-        for r in rows:
-            ws.append([str(r['rep']), r['van_n'], float(r['van_total']), r['damaged_n'], float(r['damaged_total']),
-                       r['n'], float(r['total'])])
-        ws.append(['الإجمالي', totals['van_n'], float(totals['van_total']), totals['damaged_n'],
-                   float(totals['damaged_total']), totals['n'], float(totals['total'])])
-        out = io.BytesIO()
-        wb.save(out)
-        resp = HttpResponse(out.getvalue(),
-                            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-        resp['Content-Disposition'] = f'attachment; filename="rep_shortages_{date_from}_{date_to}.xlsx"'
-        return resp
+        from apps.tenant.core.excel import build_workbook, excel_response
+        columns = [('المندوب', lambda r: str(r['rep'])), ('عجز العربية — عدد', 'van_n', 'int'),
+                   ('عجز العربية — إجمالي', 'van_total', 'money'), ('عجز التوالف — عدد', 'damaged_n', 'int'),
+                   ('عجز التوالف — إجمالي', 'damaged_total', 'money'), ('عدد الفواتير', 'n', 'int'),
+                   ('الإجمالي', 'total', 'money')]
+        foot = ['الإجمالي', totals['van_n'], totals['van_total'], totals['damaged_n'], totals['damaged_total'],
+                totals['n'], totals['total']]
+        wb = build_workbook('فواتير عجز المناديب', columns, rows, period=f'من {date_from} إلى {date_to}',
+                            totals=foot, request=request)
+        return excel_response(wb, f'rep_shortages_{date_from}_{date_to}.xlsx')
     return render(request, 'invoicing/rep_shortage_report.html', {
         'title': 'فواتير عجز المناديب', 'rows': rows, 'totals': totals, 'date_from': date_from, 'date_to': date_to,
     })
@@ -289,34 +278,18 @@ def rep_credit_limits(request):
 
 
 # ---------------------------------------------------------------------------- أعمار ديون المناديب
-def _rep_aging_excel(data, labels):
-    import openpyxl
-    from django.http import HttpResponse
-    from openpyxl.styles import Font
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = 'ملخص المناديب'
-    ws.sheet_view.rightToLeft = True
-    ws.append(['المندوب', *labels, 'الإجمالي'])
-    for r in data:
-        ws.append([str(r['rep']), *[float(x) for x in r['buckets']], float(r['total'])])
-    ws.append(['الإجمالي', *[float(sum((r['buckets'][i] for r in data), Decimal('0'))) for i in range(len(labels))],
-               float(sum((r['total'] for r in data), Decimal('0')))])
-    for cell in list(ws[1]) + list(ws[ws.max_row]):
-        cell.font = Font(bold=True)
-    detail = wb.create_sheet('تفاصيل العملاء')
-    detail.sheet_view.rightToLeft = True
-    detail.append(['المندوب', 'العميل', *labels, 'الإجمالي', 'أقدم تأخير (يوم)'])
-    for cell in detail[1]:
-        cell.font = Font(bold=True)
-    for r in data:
-        for c in r['customers']:
-            detail.append([str(r['rep']), c['partner'].name, *[float(x) for x in c['buckets']], float(c['total']),
-                           c['oldest']])
-    resp = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-    resp['Content-Disposition'] = 'attachment; filename="rep_aging.xlsx"'
-    wb.save(resp)
-    return resp
+def _rep_aging_excel(request, data, labels):
+    from apps.tenant.core.excel import Sheet, build_workbook, excel_response
+    buckets = [(label, (lambda i: lambda r: r['buckets'][i])(i), 'money') for i, label in enumerate(labels)]
+    summary = Sheet('ملخص المناديب', [('المندوب', lambda r: str(r['rep'])), *buckets, ('الإجمالي', 'total', 'money')],
+                    data, totals=['الإجمالي', *[sum((r['buckets'][i] for r in data), Decimal('0'))
+                                                for i in range(len(labels))],
+                                  sum((r['total'] for r in data), Decimal('0'))])
+    detail = Sheet('تفاصيل العملاء', [('المندوب', 'rep'), ('العميل', 'partner'), *buckets, ('الإجمالي', 'total', 'money'),
+                                      ('أقدم تأخير (يوم)', 'oldest', 'int')],
+                   [{**c, 'rep': str(r['rep']), 'partner': c['partner'].name} for r in data for c in r['customers']])
+    wb = build_workbook('أعمار ديون المناديب', sheets=[summary, detail], request=request)
+    return excel_response(wb, 'rep_aging.xlsx')
 
 
 @login_required
@@ -328,7 +301,7 @@ def rep_aging(request):
     labels = [label for _, _, label in AGE_BUCKETS]
     data = svc.rep_aging(_reps(request).order_by('pk'))
     if request.GET.get('export') == 'xlsx':
-        return _rep_aging_excel(data, labels)
+        return _rep_aging_excel(request, data, labels)
     totals = [sum((r['buckets'][i] for r in data), Decimal('0')) for i in range(len(labels))]
     return render(request, 'invoicing/rep_aging.html', {
         'title': 'أعمار ديون المناديب', 'rows': data, 'labels': labels, 'totals': totals,

@@ -1,6 +1,5 @@
 from django.utils import timezone
 from django.shortcuts import render, redirect, get_object_or_404
-from django.http import HttpResponse
 from django.urls import reverse_lazy
 from django.contrib import messages
 from django.views.generic import ListView, CreateView, UpdateView, View, DetailView
@@ -366,9 +365,6 @@ class DetailedRentalsReportView(CustomPermissionRequiredMixin, View):
 @custom_permission_required('rentals.view_rental')
 def export_detailed_rentals_excel(request):
     import datetime
-    import openpyxl
-    from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
-    from openpyxl.utils import get_column_letter
 
     today = timezone.localdate()
     start_date_str = request.GET.get('start_date', '').strip()
@@ -410,141 +406,32 @@ def export_detailed_rentals_excel(request):
     if payment_method in ['CASH', 'CREDIT']:
         qs = qs.filter(payment_method=payment_method)
 
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = "تقرير المعدات المؤجرة"
-    ws.views.sheetView[0].rightToLeft = True
-
-    title_font = Font(name='Segoe UI', size=16, bold=True, color='1F2937')
-    header_font = Font(name='Segoe UI', size=11, bold=True, color='FFFFFF')
-    header_fill = PatternFill(start_color='1E293B', end_color='1E293B', fill_type='solid')
-    sub_font = Font(name='Segoe UI', size=10, italic=True, color='475569')
-    data_font = Font(name='Segoe UI', size=10)
-    bold_font = Font(name='Segoe UI', size=10, bold=True)
-    border_thin = Border(
-        left=Side(style='thin', color='CBD5E1'),
-        right=Side(style='thin', color='CBD5E1'),
-        top=Side(style='thin', color='CBD5E1'),
-        bottom=Side(style='thin', color='CBD5E1')
-    )
-
-    from apps.tenant.core.company import company_profile
-    _org = company_profile(request)['name']
-    ws.append([(f"🚜 {_org} — " if _org else "🚜 ") + "تقرير المعدات المؤجرة التفصيلي"])
-    ws.cell(row=1, column=1).font = title_font
-    ws.row_dimensions[1].height = 30
-
-    date_label = f"تاريخ الاستخراج: {datetime.datetime.now().strftime('%Y-%m-%d %H:%M')}"
-    ws.append([date_label])
-    ws.cell(row=2, column=1).font = sub_font
-    ws.append([])
-
-    headers = [
-        "رقم العقد", "اسم المعدة", "كود المعدة", "اسم العميل",
-        "تاريخ البدء", "تاريخ العودة المتوقع", "عدد الأيام", "السعر اليومي",
-        "إجمالي المبلغ", "المرتجع/المسترد", "الغرامات/التلفيات", "صافي المكسب/الإيراد",
-        "طريقة الدفع", "حالة العقد"
-    ]
-    ws.append(headers)
-    header_row_num = 4
-    ws.row_dimensions[header_row_num].height = 25
-    for col_num in range(1, len(headers) + 1):
-        cell = ws.cell(row=header_row_num, column=col_num)
-        cell.font = header_font
-        cell.fill = header_fill
-        cell.alignment = Alignment(horizontal='center', vertical='center')
-
-    current_row = 5
-    tot_days = 0
-    tot_gross = Decimal('0')
-    tot_refunds = Decimal('0')
-    tot_penalties = Decimal('0')
-    tot_net = Decimal('0')
-
+    from apps.tenant.core.excel import build_workbook, excel_response
+    rows = []
+    tot = {'days': 0, 'gross': Decimal('0'), 'refund': Decimal('0'), 'penalty': Decimal('0'), 'net': Decimal('0')}
     for r in qs.order_by('-start_date', '-id'):
         gross = r.total_amount or Decimal('0')
         refund = r.refund_amount or Decimal('0')
         penalty = r.penalty_amount or Decimal('0')
-        net = gross - refund + penalty
-        days = r.days_rented or 1
-
-        if r.status == Rental.STATUS_ACTIVE:
-            if r.end_date and r.end_date < today:
-                st_display = "متأخر (تجاوز الموعد)"
-            else:
-                st_display = "نشط (مؤجرة)"
-        else:
-            st_display = "تم الإرجاع"
-
-        pm_display = "كاش" if r.payment_method == Rental.PAYMENT_CASH else "آجل"
-
-        row_data = [
-            f"#{r.id}",
-            r.equipment.name,
-            r.equipment.code,
-            r.customer.name,
-            r.start_date.strftime('%Y-%m-%d') if r.start_date else '',
-            r.end_date.strftime('%Y-%m-%d') if r.end_date else '',
-            days,
-            float(r.daily_rate or 0),
-            float(gross),
-            float(refund),
-            float(penalty),
-            float(net),
-            pm_display,
-            st_display
-        ]
-        ws.append(row_data)
-
-        tot_days += days
-        tot_gross += gross
-        tot_refunds += refund
-        tot_penalties += penalty
-        tot_net += net
-
-        ws.row_dimensions[current_row].height = 20
-        for col_num in range(1, len(headers) + 1):
-            cell = ws.cell(row=current_row, column=col_num)
-            cell.font = data_font
-            cell.border = border_thin
-            if col_num in [8, 9, 10, 11, 12]:
-                cell.number_format = '#,##0.00'
-                cell.alignment = Alignment(horizontal='right', vertical='center')
-            elif col_num in [1, 5, 6, 7, 13, 14]:
-                cell.alignment = Alignment(horizontal='center', vertical='center')
-            else:
-                cell.alignment = Alignment(horizontal='right', vertical='center')
-        current_row += 1
-
-    tot_row = [
-        "الإجمالي الكلي", "", "", f"عدد العقود: {qs.count()}",
-        "", "", tot_days, "",
-        float(tot_gross), float(tot_refunds), float(tot_penalties), float(tot_net),
-        "", ""
-    ]
-    ws.append(tot_row)
-    ws.row_dimensions[current_row].height = 25
-    for col_num in range(1, len(headers) + 1):
-        cell = ws.cell(row=current_row, column=col_num)
-        cell.font = bold_font
-        cell.fill = PatternFill(start_color='F1F5F9', end_color='F1F5F9', fill_type='solid')
-        cell.border = border_thin
-        if col_num in [9, 10, 11, 12]:
-            cell.number_format = '#,##0.00'
-            cell.alignment = Alignment(horizontal='right', vertical='center')
-        else:
-            cell.alignment = Alignment(horizontal='center', vertical='center')
-
-    for col in ws.columns:
-        max_len = 0
-        col_letter = get_column_letter(col[0].column)
-        for cell in col:
-            val_str = str(cell.value or '')
-            if len(val_str) > max_len:
-                max_len = len(val_str)
-        ws.column_dimensions[col_letter].width = max(max_len + 3, 12)
-
-    response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-    response['Content-Disposition'] = f'attachment; filename="Detailed_Rentals_Report_{today.strftime("%Y%m%d")}.xlsx"'
-    wb.save(response)
-    return response
+        line = {'id': f"#{r.id}", 'equipment': r.equipment.name, 'code': r.equipment.code, 'customer': r.customer.name,
+                'start': r.start_date, 'end': r.end_date, 'days': r.days_rented or 1, 'rate': r.daily_rate or 0,
+                'gross': gross, 'refund': refund, 'penalty': penalty, 'net': gross - refund + penalty,
+                'payment': "كاش" if r.payment_method == Rental.PAYMENT_CASH else "آجل",
+                'status': ("متأخر (تجاوز الموعد)" if r.end_date and r.end_date < today else "نشط (مؤجرة)")
+                          if r.status == Rental.STATUS_ACTIVE else "تم الإرجاع"}
+        rows.append(line)
+        for k in tot:
+            tot[k] += line[k]
+    columns = [("رقم العقد", 'id'), ("اسم المعدة", 'equipment'), ("كود المعدة", 'code'), ("اسم العميل", 'customer'),
+               ("تاريخ البدء", 'start', 'date'), ("تاريخ العودة المتوقع", 'end', 'date'), ("عدد الأيام", 'days', 'int'),
+               ("السعر اليومي", 'rate', 'money'), ("إجمالي المبلغ", 'gross', 'money'),
+               ("المرتجع/المسترد", 'refund', 'money'), ("الغرامات/التلفيات", 'penalty', 'money'),
+               ("صافي المكسب/الإيراد", 'net', 'money'), ("طريقة الدفع", 'payment'), ("حالة العقد", 'status')]
+    period = ' — '.join(x for x in (f'من {start_date_str}' if start_date_str else '',
+                                    f'إلى {end_date_str}' if end_date_str else '') if x)
+    wb = build_workbook('تقرير المعدات المؤجرة التفصيلي', columns, rows, period=period,
+                        notes=[f"تاريخ الاستخراج: {timezone.localtime().strftime('%Y-%m-%d %H:%M')}"],
+                        totals=["الإجمالي الكلي", "", "", f"عدد العقود: {len(rows)}", None, None, tot['days'], None,
+                                tot['gross'], tot['refund'], tot['penalty'], tot['net']],
+                        sheet_name='تقرير المعدات المؤجرة', request=request)
+    return excel_response(wb, f'Detailed_Rentals_Report_{today.strftime("%Y%m%d")}.xlsx')

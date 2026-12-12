@@ -117,35 +117,21 @@ def promotion_report_view(request):
     date_from = parse_date(request.GET.get('from') or '') or date_to.replace(day=1)
     data = promotion_report(date_from, date_to, scope=lambda qs, field: filter_by_branch(qs, request, field))
     if request.GET.get('export') == 'xlsx':
-        return _promotion_report_excel(data, date_from, date_to)
+        return _promotion_report_excel(request, data, date_from, date_to)
     return render(request, 'pricing/promotion_report.html', {
         'title': 'تقرير العروض', 'rows': data, 'date_from': date_from, 'date_to': date_to,
         'total_cost': sum((r['cost'] for r in data), Decimal('0'))})
 
 
-def _promotion_report_excel(data, date_from, date_to):
-    import openpyxl
-    from django.http import HttpResponse
-    from openpyxl.styles import Font
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = 'العروض'
-    ws.sheet_view.rightToLeft = True
-    ws.append(['العرض', 'صنف الشرط', 'كمية صنف الشرط', 'كمية البونص', 'تكلفة البونص'])
-    for e in data:
-        ws.append([e['promotion'].name, e['promotion'].buy_product.name, float(e['buy_qty']), float(e['bonus_qty']),
-                   float(e['cost'])])
-    detail = wb.create_sheet('التفاصيل')
-    detail.sheet_view.rightToLeft = True
-    detail.append(['العرض', 'المندوب', 'العميل', 'كمية صنف الشرط', 'كمية البونص', 'تكلفة البونص'])
-    for e in data:
-        for r in e['rows']:
-            detail.append([e['promotion'].name, str(r['rep'] or '—'), str(r['partner'] or '—'), float(r['buy_qty']),
-                           float(r['bonus_qty']), float(r['cost'])])
-    for sheet in (ws, detail):
-        for cell in sheet[1]:
-            cell.font = Font(bold=True)
-    resp = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-    resp['Content-Disposition'] = f'attachment; filename="promotions_{date_from}_{date_to}.xlsx"'
-    wb.save(resp)
-    return resp
+def _promotion_report_excel(request, data, date_from, date_to):
+    from apps.tenant.core.excel import Sheet, build_workbook, excel_response
+    qty = ('كمية صنف الشرط', 'buy_qty', 'qty'), ('كمية البونص', 'bonus_qty', 'qty'), ('تكلفة البونص', 'cost', 'money')
+    summary = Sheet('العروض', [('العرض', lambda e: e['promotion'].name),
+                               ('صنف الشرط', lambda e: e['promotion'].buy_product.name), *qty], data,
+                    totals=['الإجمالي', '', None, None, sum((e['cost'] for e in data), Decimal('0'))])
+    detail = Sheet('التفاصيل', [('العرض', 'promotion'), ('المندوب', 'rep'), ('العميل', 'partner'), *qty],
+                   [{**r, 'promotion': e['promotion'].name, 'rep': str(r['rep'] or '—'), 'partner': str(r['partner'] or '—')}
+                    for e in data for r in e['rows']])
+    wb = build_workbook('تقرير العروض', period=f'من {date_from} إلى {date_to}', sheets=[summary, detail],
+                        request=request)
+    return excel_response(wb, f'promotions_{date_from}_{date_to}.xlsx')

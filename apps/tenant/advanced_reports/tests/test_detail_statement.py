@@ -2,10 +2,10 @@
 تحت كل مجموعة من البُعد الأول من قاعدة البيانات نفسها، أعمدة البُعد (خصائص ثابتة ما بتغيّرش التجميع)، وتقرير «كشف
 الفواتير التفصيلي»."""
 import datetime
-import io
 from decimal import Decimal as D
 
 from django.db import connection
+from apps.tenant.core.excel import read_table
 from django.test import RequestFactory, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -128,15 +128,14 @@ class DetailStatementTests(TestCase):
                          (['customer', 'invoice', 'product'], sel.attrs, False))
 
     def test_excel_has_the_attributes_and_the_subtotals(self):
-        import openpyxl
         sel = self.engine(attrs={'invoice': ['payment_type', 'total']}).selection
         r = self.client.get(screen_url(sel, export='excel'))
-        rows = list(openpyxl.load_workbook(io.BytesIO(r.content)).active.iter_rows(values_only=True))
+        rows = [None] + read_table(r.content)                               # [1] = the header
         dims = self.engine().dataset.dimensions
         self.assertEqual(rows[1][:4], (dims['invoice'].label, dims['invoice'].attributes['payment_type'].label,
                                        dims['invoice'].attributes['total'].label, dims['product'].label))
         self.assertEqual(len(rows), 2 + 6 + 2 + 1)                          # title, head, rows, subtotals, total
-        subtotals = [x for x in rows if isinstance(x[0], str) and x[0].startswith('إجمالي ')]
+        subtotals = [x for x in rows[1:] if isinstance(x[0], str) and x[0].startswith('إجمالي ')]
         self.assertEqual(len(subtotals), 2)
         net = 4 + 1                                                        # dims + attrs, qty, then net
         self.assertEqual(sorted(D(str(x[net])) for x in subtotals),

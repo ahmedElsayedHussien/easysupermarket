@@ -3,6 +3,7 @@ the rep's «مستحق التحصيل» page and the reps' debt aging."""
 import datetime
 from decimal import Decimal as D
 
+from apps.tenant.core.excel import read_table
 from django.test import TestCase
 
 from apps.tenant.accounting.allocation_services import open_invoices
@@ -348,9 +349,9 @@ class RepAgingTests(VanBase):
         self.assertEqual(r['Content-Type'], 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
         wb = openpyxl.load_workbook(io.BytesIO(r.content))
         self.assertEqual(wb.sheetnames, ['ملخص المناديب', 'تفاصيل العملاء'])
-        summary = {row[0]: row for row in wb['ملخص المناديب'].iter_rows(min_row=2, values_only=True)}
+        summary = {row[0]: row for row in read_table(r.content, 'ملخص المناديب')[1:]}
         self.assertEqual(summary[str(self.rep)][1:], (0, 200, 0, 0, 200))
-        details = list(wb['تفاصيل العملاء'].iter_rows(min_row=2, values_only=True))
+        details = read_table(r.content, 'تفاصيل العملاء')[1:]
         self.assertEqual(details, [(str(self.rep), 'عميل الإكسل', 0, 200, 0, 0, 200, 40)])
         assertInventoryMatchesLedger(self)
 

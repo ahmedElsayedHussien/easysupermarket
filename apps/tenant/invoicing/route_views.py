@@ -127,36 +127,20 @@ def rep_route(request, pk):
         'off_route': svc.customers_off_route(rep), 'weekdays': RouteStop.WEEKDAY_CHOICES})
 
 
-def _visits_excel(data, date_from, date_to):
-    import openpyxl
-    from django.http import HttpResponse
-    from openpyxl.styles import Font
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = 'الالتزام'
-    ws.sheet_view.rightToLeft = True
-    ws.append(['المندوب', 'المخطط', 'اتزار', 'اتباع', 'اتحصّل', 'بسبب', 'ما اتزارش', 'خارج الخط', 'الالتزام %'])
-    for r in data:
-        ws.append([str(r['rep']), r['planned'], r['visited'], r['sold'], r['collected'], r['reason'],
-                   r['not_visited'], r['outside'], r['compliance']])
-    missed = wb.create_sheet('ما اتزارش')
-    missed.sheet_view.rightToLeft = True
-    missed.append(['المندوب', 'اليوم', 'العميل'])
-    reasons = wb.create_sheet('أسباب مفيش بيع')
-    reasons.sheet_view.rightToLeft = True
-    reasons.append(['المندوب', 'السبب', 'العدد'])
-    for r in data:
-        for m in r['missed']:
-            missed.append([str(r['rep']), m['date'].isoformat(), m['partner'].name])
-        for label, n in r['reasons']:
-            reasons.append([str(r['rep']), label, n])
-    for sheet in (ws, missed, reasons):
-        for cell in sheet[1]:
-            cell.font = Font(bold=True)
-    resp = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-    resp['Content-Disposition'] = f'attachment; filename="rep_visits_{date_from}_{date_to}.xlsx"'
-    wb.save(resp)
-    return resp
+def _visits_excel(request, data, date_from, date_to):
+    from apps.tenant.core.excel import Sheet, build_workbook, excel_response
+    rep = ('المندوب', lambda r: str(r['rep']))
+    compliance = Sheet('الالتزام', [rep, ('المخطط', 'planned', 'int'), ('اتزار', 'visited', 'int'),
+                                    ('اتباع', 'sold', 'int'), ('اتحصّل', 'collected', 'int'), ('بسبب', 'reason', 'int'),
+                                    ('ما اتزارش', 'not_visited', 'int'), ('خارج الخط', 'outside', 'int'),
+                                    ('الالتزام %', 'compliance', 'pct')], data)
+    missed = Sheet('ما اتزارش', [('المندوب', 0), ('اليوم', 1, 'date'), ('العميل', 2)],
+                   [(str(r['rep']), m['date'], m['partner'].name) for r in data for m in r['missed']])
+    reasons = Sheet('أسباب مفيش بيع', [('المندوب', 0), ('السبب', 1), ('العدد', 2, 'int')],
+                    [(str(r['rep']), label, n) for r in data for label, n in r['reasons']])
+    wb = build_workbook('التزام زيارات المناديب', period=f'من {date_from} إلى {date_to}',
+                        sheets=[compliance, missed, reasons], request=request)
+    return excel_response(wb, f'rep_visits_{date_from}_{date_to}.xlsx')
 
 
 @login_required
@@ -183,7 +167,7 @@ def rep_visits_report(request):
         _err(request, e)
         data = []
     if request.GET.get('export') == 'xlsx':
-        return _visits_excel(data, date_from, date_to)
+        return _visits_excel(request, data, date_from, date_to)
     return render(request, 'invoicing/rep_visits_report.html', {
         'title': 'التزام زيارات المناديب', 'rows': data, 'date_from': date_from, 'date_to': date_to,
         'rep_filter': rep_filter, 'reps': _reps(request).filter(is_active=True),
