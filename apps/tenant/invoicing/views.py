@@ -27,7 +27,9 @@ from django.views.decorators.cache import never_cache
 from django.utils.dateparse import parse_date
 from apps.tenant.core.settings_helpers import get_pos_defaults, round_cash, setting as setting_value
 
-from apps.tenant.core.money import money, unit  # noqa: E402
+from apps.tenant.core.money import money  # noqa: E402
+from .sale_rules import (DISCOUNT_CAP_TOLERANCE, discount_cap_error, is_generic_cash_customer,  # noqa: E402
+                         max_discount_pct_for, unit_price_for)
 
 logger = logging.getLogger(__name__)
 
@@ -41,25 +43,6 @@ def _scope_by_allowed_branches(qs, request, field='branch_id'):
         return qs.filter(**{f'{field}__in': get_allowed_branch_ids(request)})
     return qs
 
-
-# Tolerance for browser float rounding when comparing discounts with the cap.
-DISCOUNT_CAP_TOLERANCE = Decimal('0.01')
-
-
-def _max_discount_pct_for(user, setting=None):
-    """
-    SystemSetting.max_pos_discount_percentage for non-admins (None = no cap:
-    admins, or a cap of 100%).
-    """
-    if is_admin_user(user):
-        return None
-    if setting is None:
-        setting = SystemSetting.get_settings()
-    try:
-        cap = Decimal(str(getattr(setting, 'max_pos_discount_percentage', 100)))
-    except Exception:
-        cap = Decimal('100')
-    return None if cap >= Decimal('100') else cap
 
 @never_cache
 @login_required
@@ -628,7 +611,7 @@ def purchase_invoice_view(request):
                     raise ValueError('ده مخزن عربية مندوب — مينفعش الشراء عليه أو منه.')
                 
                 if payment_type == 'CREDIT':
-                    if _is_generic_cash_customer(supplier):
+                    if is_generic_cash_customer(supplier):
                         raise ValueError('لا يمكن إنشاء فاتورة مشتريات (آجلة) لمورد نقدي. يرجى اختيار مورد آخر مخصص للآجل.')
 
                 if is_admin:
@@ -1376,37 +1359,6 @@ def _to_decimal(value, field_label, default='0'):
     return d
 
 
-def _pos_unit_price(product, puom, partner, branch, quantity):
-    """
-    Server-side price for one unit of `puom` (or of the base unit when puom is None),
-    using the same PricingEngineService call as the barcode API.
-    Returns (unit_price, min_unit_price).
-    """
-    from apps.tenant.pricing.services import PricingEngineService
-    factor = Decimal(str(puom.conversion_factor or 1)) if puom else Decimal('1')
-    # The engine resolves customer -> sector -> default tiers (highest min_quantity <= qty
-    # for this uom) and returns the price of ONE requested uom in `unit_price`.
-    info = PricingEngineService.get_effective_price(
-        product=product, partner=partner, branch=branch, uom=puom, quantity=quantity,
-        price_per_uom=True,
-    )
-    price = Decimal(str(info.get('unit_price', info['price']) or 0))
-
-    min_price = product.min_sale_price or Decimal('0')
-    if branch:
-        pb = product.branch_prices.filter(branch=branch).first()
-        if pb and pb.min_sale_price is not None:
-            min_price = pb.min_sale_price
-    min_price = Decimal(str(min_price or 0)) * factor
-    return unit(price), unit(min_price)
-
-
-def _is_generic_cash_customer(partner):
-    """True when there is no real customer: no partner, or the walk-in «عميل نقدي» (Partner.is_cash_customer)."""
-    from apps.tenant.partners.models import is_generic_cash_partner
-    return is_generic_cash_partner(partner)
-
-
 def _sale_json_response(confirmed_invoice, deduplicated=False):
     return JsonResponse({
         'success': True,
@@ -1493,7 +1445,7 @@ def complete_sale(request):
         # Discount cap for non-admins (admins are exempt). Applies to the
         # header discount and to each line's total effective discount (the POS
         # sends line discount combined with the invoice discount).
-        max_discount_pct = _max_discount_pct_for(request.user, setting)
+        max_discount_pct = max_discount_pct_for(request.user, setting)
         # Float rounding from the browser (values sent with 4 decimals).
         discount_tolerance = DISCOUNT_CAP_TOLERANCE
 
@@ -1565,7 +1517,7 @@ def complete_sale(request):
                 if has_credit:
                     if not partner_id:
                         raise _SaleAbort('يجب اختيار عميل لتسجيل بيع آجل.')
-                    if _is_generic_cash_customer(partner):
+                    if is_generic_cash_customer(partner):
                         raise _SaleAbort('لا يمكن تسجيل بيع آجل لـ (عميل نقدي). يرجى اختيار أو إضافة حساب العميل أولاً.')
 
                 visa_bank_account_id = payments.get('visa_bank_id') if payment_type == 'SPLIT' else None
@@ -1675,7 +1627,7 @@ def complete_sale(request):
                             puom = None
 
                     # --- Server-side pricing ---
-                    server_price, min_price = _pos_unit_price(product, puom, partner, branch, quantity)
+                    server_price, min_price = unit_price_for(product, puom, partner, branch, quantity)
                     unit_price = server_price
                     client_price_raw = item.get('unit_price')
                     can_edit_price = (
@@ -1778,7 +1730,7 @@ def complete_sale(request):
                 apply_invoice_taxes(invoice, pos_choice=lambda line: vat_switch.get(line.pk, False))
                 total = invoice.total_amount             # money: the sum of 2-place lines, nothing to round
 
-                if large_amount_threshold > 0 and total >= large_amount_threshold and _is_generic_cash_customer(partner):
+                if large_amount_threshold > 0 and total >= large_amount_threshold and is_generic_cash_customer(partner):
                     raise _SaleAbort(
                         f'إجمالي الفاتورة ({total:.2f}) يساوي أو يتجاوز {large_amount_threshold:.2f}: '
                         'يجب اختيار عميل مسجل (غير العميل النقدي) لإتمام هذه العملية.'
@@ -2212,7 +2164,7 @@ def process_invoice_return(request, invoice_id):
             total_amount = return_invoice.total_amount
 
             # Set Paid Breakdown
-            is_cash_partner = _is_generic_cash_customer(original_invoice.partner)
+            is_cash_partner = is_generic_cash_customer(original_invoice.partner)
             if payment_type == Invoice.SPLIT:
                 paid_cash = money(split_data.get('cash', 0) or 0)
                 paid_card = money(split_data.get('card', 0) or 0)
@@ -2596,32 +2548,7 @@ def _quotation_discount_cap_error(user, form, formset):
         if not cd or cd.get('DELETE') or not cd.get('product'):
             continue
         lines.append((cd['product'].name, cd.get('discount_pct')))
-    return _discount_cap_error(user, form.cleaned_data.get('discount_percentage'), lines)
-
-
-def _discount_cap_error(user, header_pct, lines):
-    """
-    Core discount-cap rule (same tolerance/messages as complete_sale).
-    ``lines`` is an iterable of (product_name, discount_pct). Returns an Arabic
-    error message or None. Admins / a 100% cap are never limited.
-    """
-    max_discount_pct = _max_discount_pct_for(user)
-    if max_discount_pct is None:
-        return None
-    header_pct = Decimal(str(header_pct or 0))
-    if header_pct > max_discount_pct + DISCOUNT_CAP_TOLERANCE:
-        return (
-            f'نسبة خصم الفاتورة ({header_pct:.2f}%) تتجاوز الحد الأقصى المسموح ({max_discount_pct:.2f}%). '
-            'يتطلب ذلك صلاحية مدير.'
-        )
-    for product_name, line_pct in lines:
-        line_pct = Decimal(str(line_pct or 0))
-        if line_pct > max_discount_pct + DISCOUNT_CAP_TOLERANCE:
-            return (
-                f'الخصم على الصنف "{product_name}" ({line_pct:.2f}%) يتجاوز الحد الأقصى المسموح ({max_discount_pct:.2f}%). '
-                'يتطلب ذلك صلاحية مدير.'
-            )
-    return None
+    return discount_cap_error(user, form.cleaned_data.get('discount_percentage'), lines)
 
 
 def _scoped_quotations(request):

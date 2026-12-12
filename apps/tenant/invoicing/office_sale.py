@@ -142,7 +142,7 @@ def _warehouse(user, warehouse_id):
 
 def _partner(partner_id, payment):
     from apps.tenant.partners.models import Partner
-    from .views import _is_generic_cash_customer
+    from .sale_rules import is_generic_cash_customer
     if not partner_id:
         if payment != Invoice.CASH:
             raise ValidationError('البيع الآجل لازم يكون لعميل مسجّل.')
@@ -155,7 +155,7 @@ def _partner(partner_id, payment):
         raise ValidationError(f'العميل "{partner.name}" موقوف.')
     if partner.is_rep_shortage:
         raise ValidationError('«عجز مبيعات» مش عميل تبيع له — فواتير العجز بيعملها المحاسب من شاشتها.')
-    if payment != Invoice.CASH and _is_generic_cash_customer(partner):
+    if payment != Invoice.CASH and is_generic_cash_customer(partner):
         raise ValidationError('البيع الآجل لازم يكون لعميل مسجّل.')
     return partner
 
@@ -173,7 +173,7 @@ def _lines(user, rows, partner, warehouse, header_pct, quoted=None, quoted_reaso
     """The priced lines (dicts ready for InvoiceLine), one per serial for a serialized product. Every price is
     checked against the engine, every discount against the user's cap, every net price against the minimum."""
     from apps.tenant.inventory.models import Product, ProductUoM, SerialItem
-    from .views import _discount_cap_error, _pos_unit_price
+    from .sale_rules import discount_cap_error, unit_price_for
     rows = [r for r in (rows or []) if r and r.get('product_id')]
     if not rows:
         raise ValidationError('ضيف صنف واحد على الأقل.')
@@ -201,7 +201,7 @@ def _lines(user, rows, partner, warehouse, header_pct, quoted=None, quoted_reaso
         qty = _dec(r.get('qty'), f'كمية "{p.name}"')
         if qty <= 0:
             raise ValidationError(f'"{p.name}": الكمية لازم تكون أكبر من صفر.')
-        engine, min_price = _pos_unit_price(p, puom, partner, branch, qty)
+        engine, min_price = unit_price_for(p, puom, partner, branch, qty)
         asked = _dec(r.get('price'), f'سعر "{p.name}"', default=engine)
         if asked < 0:
             raise ValidationError(f'"{p.name}": السعر مينفعش يكون بالسالب.')
@@ -264,7 +264,7 @@ def _lines(user, rows, partner, warehouse, header_pct, quoted=None, quoted_reaso
                         'discount_reason': discount_reason, 'discount_pct': own_pct,
                         'discount_fixed': disc, 'tax_rate': tax_rate, 'wht_rate': wht_rate, 'serial_item': serial,
                         'row': row_no, 'amounts': a})
-    error = _discount_cap_error(user, header_pct, caps)
+    error = discount_cap_error(user, header_pct, caps)
     if error:
         raise ValidationError(error)
     return out
@@ -285,7 +285,7 @@ def _office_bonus(lines, warehouse, partner, date, asked=None, kept=None):
     from apps.tenant.core.models import SystemSetting
     from apps.tenant.pricing.promotions import OFFICE, compute_bonus
     from apps.tenant.services.invoice_service import _stock_map
-    from .views import _pos_unit_price
+    from .sale_rules import unit_price_for
     sold, paid_price = {}, {}
     for l in lines:
         pid = l['product'].pk
@@ -333,7 +333,7 @@ def _office_bonus(lines, warehouse, partner, date, asked=None, kept=None):
         used[product.pk] = used.get(product.pk, ZERO) + qty
         price = paid_price.get(product.pk)
         if price is None:
-            price = _pos_unit_price(product, None, partner, warehouse.branch, Decimal('1'))[0]
+            price = unit_price_for(product, None, partner, warehouse.branch, Decimal('1'))[0]
         out.append({'promotion': promo, 'product': product, 'qty': qty, 'max': top, 'earned': e['free_qty'],
                     'price': unit(price), 'stock': stock.get(product.pk) or ZERO})
     return out, notes

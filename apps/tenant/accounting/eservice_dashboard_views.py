@@ -8,63 +8,27 @@ volume by operation type, recent operations and every e-service action.
 Branch rule (core.access): operations follow their treasury's branch, machines
 their own branch (admins: header branch / "all branches"; users: own branch).
 
-Also home of ``eservice_cash_effect_expression()`` - the SQL twin of
-``EServiceTransaction.cash_effect`` used by shift reconciliation.
+The drawer-cash rules (``eservice_cash_effect_expression`` / ``eservice_cash_for_session``) live in
+accounting.eservice_cash (used by the shift reconciliation too).
 """
 from django.utils import timezone
 import datetime
 from decimal import Decimal
 
 from django.contrib.auth.decorators import login_required
-from django.db.models import Case, Count, DecimalField, F, Q, Sum, Value, When
+from django.db.models import Count, DecimalField, Q, Sum, Value
 from django.db.models.functions import Coalesce
 from django.shortcuts import redirect, render
 from django.urls import NoReverseMatch, reverse
 
 from apps.tenant.core.access import filter_by_branch, get_branch_scope
 
+from .eservice_cash import eservice_cash_effect_expression, eservice_cash_for_session  # noqa: F401 (re-exported)
 from .models import EServiceTransaction, JournalEntry, JournalItem, POSMachine
 
 ZERO = Decimal('0.00')
 CHART_DAYS = 30
 _DEC = DecimalField(max_digits=18, decimal_places=4)
-
-
-# ---------------------------------------------------------------------------
-# Drawer cash effect in SQL (mirror of EServiceTransaction.cash_effect)
-# ---------------------------------------------------------------------------
-
-def eservice_cash_effect_expression():
-    """
-    Signed cash effect on the treasury / drawer, per row, in SQL. Must stay
-    identical to the ``EServiceTransaction.cash_effect`` property:
-      CASH_OUT                      -> -(principal - commission_revenue)
-      CASH_IN                       -> +(principal + commission_revenue)
-      MERCHANT_RECHARGE (paid now)  -> -(principal + commission_expense)
-      MERCHANT_RECHARGE (on credit) -> 0
-      anything not POSTED           -> 0
-    """
-    T = EServiceTransaction
-    posted = Q(status=T.POSTED)
-    return Case(
-        When(posted & Q(transaction_type=T.CASH_OUT),
-             then=F('commission_revenue') - F('principal_amount')),
-        When(posted & Q(transaction_type=T.CASH_IN),
-             then=F('principal_amount') + F('commission_revenue')),
-        When(posted & Q(transaction_type=T.MERCHANT_RECHARGE, paid_on_credit=False),
-             then=Value(Decimal('0')) - F('principal_amount') - F('commission_expense')),
-        default=Value(Decimal('0')),
-        output_field=_DEC,
-    )
-
-
-def eservice_cash_for_session(session):
-    """Net drawer cash of the POSTED e-service operations recorded on a POS shift."""
-    if session is None or not getattr(session, 'pk', None):
-        return ZERO
-    agg = EServiceTransaction.objects.filter(pos_session=session, status=EServiceTransaction.POSTED).aggregate(
-        s=Coalesce(Sum(eservice_cash_effect_expression()), Value(Decimal('0')), output_field=_DEC))
-    return agg['s'] or ZERO
 
 
 # ---------------------------------------------------------------------------

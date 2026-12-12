@@ -40,14 +40,14 @@ def check_ticket_credit(ticket, user):
     overdue past the setting — the same rules and overrides as an office sale (invoicing.override_overdue_block,
     logged on the ticket)."""
     from apps.tenant.invoicing.credit_control import check_credit_limit, worst_overdue
-    from apps.tenant.invoicing.views import _is_generic_cash_customer
+    from apps.tenant.invoicing.sale_rules import is_generic_cash_customer
     credit = ticket.remaining_amount if ticket.payment_method == ticket.PAYMENT_SPLIT else (
         ticket.total_revenue + (ticket.vat_amount or Decimal('0'))
         if ticket.payment_method == ticket.PAYMENT_CREDIT else Decimal('0'))
     credit = Decimal(str(credit or 0))
     if credit <= 0:
         return
-    if _is_generic_cash_customer(ticket.customer):
+    if is_generic_cash_customer(ticket.customer):
         raise ValidationError('الآجل لازم يكون لعميل مسجّل — مش «عميل نقدي».')
     check_credit_limit(ticket.customer, credit, user=user, invoice=ticket)
     from apps.tenant.core.models import SystemSetting

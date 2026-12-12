@@ -108,7 +108,7 @@ def shift_cash_summary(session):
     from django.db import models as m
     from django.db.models import Case, Count, F, Q, Sum, When
     from django.db.models.functions import Coalesce
-    from apps.tenant.accounting.eservice_dashboard_views import eservice_cash_for_session
+    from apps.tenant.accounting.eservice_cash import eservice_cash_for_session
     from apps.tenant.accounting.models import InternalTransfer, Voucher
     from apps.tenant.invoicing.models import Invoice
     from apps.tenant.rentals.models import Rental

@@ -23,8 +23,8 @@ ZERO = Decimal('0')
 
 def leave_days(start, end):
     """Working days (not weekly off) from start to end inclusive."""
-    from .views import _weekly_off
-    off = _weekly_off()
+    from .calendar import weekly_off_days
+    off = weekly_off_days()
     days, d = [], start
     while d <= end:
         if d.weekday() not in off:

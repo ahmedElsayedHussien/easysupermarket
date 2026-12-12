@@ -123,12 +123,12 @@ def fill_period_present(employees, date_from, date_to, user=None):
     that has NO attendance record yet (weekly off days and existing records are kept).
     For running without location check-in; exceptions are then edited day by day.
     Returns (records created, employees skipped for lack of shift times)."""
-    from .views import _weekly_off
+    from .calendar import weekly_off_days
     today = timezone.localdate()
     date_to = min(date_to, today)
     if date_from > date_to:
         return 0, []
-    weekly_off = _weekly_off()
+    weekly_off = weekly_off_days()
     days = []
     d = date_from
     while d <= date_to:
@@ -174,11 +174,11 @@ def month_summary(employees, year, month, until=None, weekly_off=None, grace_hou
     """
     from django.db.models import Case, DecimalField, F, Sum, Value, When
     from django.db.models.functions import Coalesce
-    from .views import _weekly_off, _working_days
+    from .calendar import weekly_off_days, working_days
 
     employees = list(employees)
     if weekly_off is None:
-        weekly_off = _weekly_off()
+        weekly_off = weekly_off_days()
     hours = DecimalField(max_digits=8, decimal_places=2)
     grace = Value(grace_hours, output_field=hours)
     rows = Attendance.objects.filter(employee__in=employees, date__year=year, date__month=month).order_by()
@@ -199,7 +199,7 @@ def month_summary(employees, year, month, until=None, weekly_off=None, grace_hou
     out = {}
     for emp in employees:
         joined = timezone.localdate(emp.user.date_joined) if emp.user.date_joined else None
-        working = _working_days(year, month, until=until, since=joined, weekly_off=weekly_off)
+        working = working_days(year, month, until=until, since=joined, weekly_off=weekly_off)
         p, l = present.get(emp.id, set()), leave.get(emp.id, set())
         t = totals.get(emp.id, {})
         absent = sum(1 for d in working if d not in p and d not in l)
@@ -256,7 +256,7 @@ def import_punches(punches, employees, date_from, date_to, overwrite_manual=Fals
     ``employees``: the employees the user may touch (his branch scope). Nothing is saved. Returns
     {'rows': [...], 'unmatched': {code: punches}, 'counts': {...}} where each row is a dict with
     employee, date, status, check_in, check_out, delay_hours, overtime_hours, action, warnings, existing."""
-    from .views import _weekly_off
+    from .calendar import weekly_off_days
     from .models import LeaveRequest
 
     today = timezone.localdate()
@@ -293,7 +293,7 @@ def import_punches(punches, employees, date_from, date_to, overwrite_manual=Fals
             planned[(emp.id, day)] = {'employee': emp, 'date': day, 'att': att, 'warnings': warnings}
 
     if mark_absent:
-        weekly_off = _weekly_off()
+        weekly_off = weekly_off_days()
         leaves = {}
         for emp_id, start, end in LeaveRequest.objects.filter(
                 employee_id__in=[e.id for e, _ in per_emp.values()], status=LeaveRequest.APPROVED,

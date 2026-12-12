@@ -43,13 +43,13 @@ def stock_rows(rep, source):
     from apps.tenant.inventory.models import Product
     from apps.tenant.partners.models import rep_shortage_partner
     from .van_services import van_stock
-    from .views import _pos_unit_price
+    from .sale_rules import unit_price_for
     warehouse = source_warehouse(rep, source)
     stock = van_stock(warehouse)
     partner = rep_shortage_partner()
     rows = []
     for p in Product.objects.filter(pk__in=list(stock)).order_by('name'):
-        price, _min = _pos_unit_price(p, None, partner, warehouse.branch, Decimal('1'))
+        price, _min = unit_price_for(p, None, partner, warehouse.branch, Decimal('1'))
         rows.append({'product': p, 'qty': stock[p.id], 'price': money(price),
                      'cost': unit(p.get_average_cost(warehouse) or ZERO)})
     return rows
@@ -62,7 +62,7 @@ def create_shortage_invoice(rep, source, rows, user=None, unloading_line_ids=())
     from apps.tenant.services.invoice_service import confirm_invoice
     from .models import Invoice, InvoiceLine, SalesRep, UnloadingOrderLine
     from .van_services import _dec, rep_name, van_stock
-    from .views import _pos_unit_price
+    from .sale_rules import unit_price_for
     warehouse = source_warehouse(rep, source)
     if not rep.treasury_id:
         raise ValidationError('المندوب مالوش خزنة.')
@@ -83,7 +83,7 @@ def create_shortage_invoice(rep, source, rows, user=None, unloading_line_ids=())
             if qty > (stock.get(product.id) or ZERO):
                 raise ValidationError(f'"{product.name}": الكمية ({qty.normalize():f}) أكبر من رصيد '
                                       f'{warehouse.name} ({(stock.get(product.id) or ZERO).normalize():f}).')
-            normal, _min = _pos_unit_price(product, None, partner, warehouse.branch, qty)
+            normal, _min = unit_price_for(product, None, partner, warehouse.branch, qty)
             price = money(_dec(r.get('price'), product.name)) if r.get('price') not in (None, '') else money(normal)
             cost = unit(product.get_average_cost(warehouse) or ZERO)
             if price < cost:

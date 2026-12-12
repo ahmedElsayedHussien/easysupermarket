@@ -596,13 +596,13 @@ def price_cart(rep, user, rows, partner=None, invoice_disc=ZERO, invoice_disc_ty
     over the lines by their value (the last line takes the rounding rest, so the sum is exact). VAT per line
     from the product; withholding tax (خصم وإضافة) when the customer is subject to it."""
     from apps.tenant.core.models import SystemSetting
-    from .views import _max_discount_pct_for, _pos_unit_price
+    from .sale_rules import max_discount_pct_for, unit_price_for
     Q4, HUNDRED = Decimal('0.0001'), Decimal('100')
     invoice_disc = _dec(invoice_disc, 'خصم الفاتورة')
     if invoice_disc_type == 'pct' and invoice_disc > HUNDRED:
         raise ValidationError('خصم الفاتورة لازم يكون بين 0 و 100%.')
     setting = SystemSetting.get_settings()
-    cap = _max_discount_pct_for(user, setting)
+    cap = max_discount_pct_for(user, setting)
     can_edit_price = bool(getattr(setting, 'rep_allow_price_edit', False))
     margin = Decimal(str(getattr(setting, 'rep_price_margin_percent', 0) or 0))
     items = list((_product_rows(rows, allow_service=True) if rows else {}).values())
@@ -614,7 +614,7 @@ def price_cart(rep, user, rows, partner=None, invoice_disc=ZERO, invoice_disc_ty
     # 1) price & the line's own discount
     for i in items:
         p = i['product']
-        i['price'], i['min_price'] = _pos_unit_price(p, i['uom'], customer, branch, i['qty'])
+        i['price'], i['min_price'] = unit_price_for(p, i['uom'], customer, branch, i['qty'])
         i['list_price'] = i['price']
         asked = i.get('asked_price')
         if asked is not None and can_edit_price and asked != i['price']:      # the rep typed his own price
@@ -685,7 +685,7 @@ def _cart_bonus(rep, items, customer, branch, asked=None):
     or remove a bonus (0), never raise it — the server refuses. Prices: the paid line's (per base unit) else the
     customer's sale price. Free in any case (discount 100%)."""
     from apps.tenant.pricing.promotions import REP_APP, compute_bonus
-    from .views import _pos_unit_price
+    from .sale_rules import unit_price_for
     if not rep.van_warehouse_id or not items:
         return [], []
     earned = compute_bonus([{'product_id': i['product'].pk, 'base_qty': i['base_qty']} for i in items],
@@ -717,7 +717,7 @@ def _cart_bonus(rep, items, customer, branch, asked=None):
         if paid is not None:
             price = paid['price'] / (paid['base_qty'] / paid['qty']) if paid['qty'] else paid['price']
         else:
-            price = _pos_unit_price(product, None, customer, branch, Decimal('1'))[0]
+            price = unit_price_for(product, None, customer, branch, Decimal('1'))[0]
         lines.append({'promotion': promo, 'product': product, 'qty': qty, 'max': top, 'earned': e['free_qty'],
                       'price': unit(price)})
     return lines, notes
@@ -817,7 +817,7 @@ def rep_sale(rep, user, rows, partner=None, payment='CASH', paid_amount=None, di
     """Sell from the van. payment: CASH | CREDIT | PARTIAL (paid_amount cash, the rest on credit).
     Prices come from the pricing engine (never from the phone); stock must be in the van."""
     from apps.tenant.core.idempotency import find_by_idempotency_key, parse_idempotency_key, run_idempotent
-    from .views import _is_generic_cash_customer
+    from .sale_rules import is_generic_cash_customer
     parsed_key = parse_idempotency_key(idempotency_key)
     existing = find_by_idempotency_key(Invoice, parsed_key)
     if existing is not None:
@@ -828,7 +828,7 @@ def rep_sale(rep, user, rows, partner=None, payment='CASH', paid_amount=None, di
         raise ValidationError('طريقة دفع غير معروفة.')
     if partner is not None and partner.is_rep_shortage:
         raise ValidationError('«عجز مبيعات» مش عميل تبيع له — فواتير العجز بيعملها المحاسب.')
-    real_customer = partner is not None and not _is_generic_cash_customer(partner)
+    real_customer = partner is not None and not is_generic_cash_customer(partner)
     if payment != 'CASH' and not real_customer:
         raise ValidationError('البيع الآجل لازم يكون لعميل مسجّل.')
     if real_customer:
@@ -891,14 +891,14 @@ def rep_return(rep, user, rows, partner, refund='CREDIT', discount_pct=ZERO, not
     never more than he bought (net of earlier returns), at today's server price; refund in cash from the
     rep's cash box (if it holds enough) or off the customer's balance."""
     from apps.tenant.core.idempotency import find_by_idempotency_key, parse_idempotency_key, run_idempotent
-    from .views import _is_generic_cash_customer
+    from .sale_rules import is_generic_cash_customer
     parsed_key = parse_idempotency_key(idempotency_key)
     existing = find_by_idempotency_key(Invoice, parsed_key)
     if existing is not None:
         return existing
     if not rep.van_warehouse_id or not rep.treasury_id:
         raise ValidationError('المندوب لازم يكون ليه مخزن عربية وخزنة — كلّم الإدارة.')
-    if partner is None or _is_generic_cash_customer(partner):
+    if partner is None or is_generic_cash_customer(partner):
         raise ValidationError('المرتجع لازم يكون لعميل مسجّل.')
     if refund not in ('CASH', 'CREDIT'):
         raise ValidationError('طريقة الرد غير معروفة.')

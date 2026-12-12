@@ -18,6 +18,7 @@ from apps.tenant.core.models import Employee
 from apps.tenant.core.decorators import any_permission_required, custom_permission_required, is_admin_user
 from .services import post_payroll
 from .attendance_services import compute_hours
+from .calendar import weekly_off_days, working_days
 from apps.tenant.core.usernames import display_username
 from apps.tenant.core.money import money
 
@@ -33,11 +34,6 @@ OPEN_ATTENDANCE_WINDOW_HOURS = 24
 PAYROLL_DAYS_PER_MONTH = 30
 
 
-def _weekly_off():
-    from apps.tenant.core.settings_helpers import weekly_off_weekdays
-    return weekly_off_weekdays()
-
-
 def _payroll_settings():
     from apps.tenant.core.settings_helpers import setting
     try:
@@ -45,7 +41,7 @@ def _payroll_settings():
     except (TypeError, ValueError):
         grace = 0
     return {
-        'weekly_off': _weekly_off(),
+        'weekly_off': weekly_off_days(),
         'day_basis': setting('payroll_day_basis', 'CALENDAR_30') or 'CALENDAR_30',
         'grace_hours': Decimal(grace) / Decimal(60),
     }
@@ -53,7 +49,7 @@ def _payroll_settings():
 
 def _daily_rate(base_salary, year, month, day_basis, weekly_off):
     if day_basis == 'WORKING_DAYS':
-        days = len(_working_days(year, month, weekly_off=weekly_off))
+        days = len(working_days(year, month, weekly_off=weekly_off))
         if days > 0:
             return base_salary / Decimal(days)
     return base_salary / Decimal(PAYROLL_DAYS_PER_MONTH)
@@ -199,25 +195,6 @@ def api_attendance_check(request):
         return JsonResponse({'status': 'success', 'message': 'تم تسجيل الانصراف بنجاح.'})
 
     return JsonResponse({'error': 'عملية غير معروفة.'}, status=400)
-
-
-def _working_days(year, month, until=None, since=None, weekly_off=None):
-    """Dates of the month that are working days (not weekly off), bounded by [since, until]."""
-    if weekly_off is None:
-        weekly_off = _weekly_off()
-    first = date(year, month, 1)
-    last = date(year, month, calendar.monthrange(year, month)[1])
-    if until and until < last:
-        last = until
-    if since and since > first:
-        first = since
-    days = []
-    d = first
-    while d <= last:
-        if d.weekday() not in weekly_off:
-            days.append(d)
-        d += timedelta(days=1)
-    return days
 
 
 def _period(request, default=None):
@@ -601,7 +578,7 @@ def attendance_manage(request):
             'shift_out': emp.shift_end_time.strftime('%H:%M') if emp.shift_end_time else '',
             'locked': (emp.id, day.year, day.month) in locked,
         })
-    is_off_day = day.weekday() in _weekly_off()
+    is_off_day = day.weekday() in weekly_off_days()
     context = {
         'title': 'إدخال الحضور اليدوي',
         'day': day,

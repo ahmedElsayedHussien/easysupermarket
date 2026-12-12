@@ -35,8 +35,8 @@ def bonus_price(invoice, product):
     if paid is not None:
         factor = Decimal(str(paid.factor or 1))
         return (paid.unit_price / factor) if factor else paid.unit_price
-    from .views import _pos_unit_price
-    return _pos_unit_price(product, None, invoice.partner, invoice.branch, Decimal('1'))[0]
+    from .sale_rules import unit_price_for
+    return unit_price_for(product, None, invoice.partner, invoice.branch, Decimal('1'))[0]
 
 
 def make_bonus_line(invoice, promotion, qty):
