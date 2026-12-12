@@ -276,6 +276,7 @@ class SystemSetting(models.Model):
     show_nav_vouchers = models.BooleanField(default=True, verbose_name=_('السندات'))
     show_nav_treasuries = models.BooleanField(default=True, verbose_name=_('الخزن والبنوك والمحافظ'))
     show_nav_cheques = models.BooleanField(default=True, verbose_name=_('الشيكات'))
+    show_nav_pending_settlements = models.BooleanField(default=True, verbose_name=_('تسويات معلّقة'))
     show_nav_products = models.BooleanField(default=True, verbose_name=_('الأصناف'))
     show_nav_stock_transfers = models.BooleanField(default=True, verbose_name=_('التحويلات'))
     show_nav_stocktake = models.BooleanField(default=True, verbose_name=_('الجرد'))

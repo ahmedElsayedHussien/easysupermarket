@@ -14,6 +14,7 @@ NAV_ITEMS = {
     'vouchers': ('show_nav_vouchers', None),
     'treasuries': ('show_nav_treasuries', None),
     'cheques': ('show_nav_cheques', None),
+    'pending_settlements': ('show_nav_pending_settlements', None),
     'products': ('show_nav_products', None),
     'stock_transfers': ('show_nav_stock_transfers', None),
     'stocktake': ('show_nav_stocktake', None),
