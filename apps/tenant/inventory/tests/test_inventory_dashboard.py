@@ -64,11 +64,13 @@ class InventoryDashboardTests(TestCase):
         self.assertEqual(r.status_code, 302)
 
     def test_sidebar_single_inventory_link(self):
+        """The sidebar by use (core.navigation): the dashboard and the inventory screens, each link once (the
+        dashboard no longer replaces them)."""
         html = self._get('all').content.decode()
-        self.assertIn('لوحة المخزون', html)
-        for old in ('/inventory/stocktake/" class="nav-link', '/inventory/uom/" class="nav-link',
-                    '/inventory/opening-stock/" class="nav-link'):
-            self.assertNotIn(old, html)
+        aside = html[html.find('<aside'):html.find('</aside>')]
+        self.assertIn('لوحة المخزون', aside)
+        for url in ('/inventory/dashboard/', '/inventory/stocktake/'):
+            self.assertEqual(aside.count(f'href="{url}"'), 1, url)
 
 
 class InventoryDashboardSettingsTests(TestCase):
