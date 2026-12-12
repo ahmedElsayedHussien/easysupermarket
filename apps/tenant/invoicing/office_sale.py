@@ -2,7 +2,7 @@
 post_office_sale. Prices come from the pricing engine at the customer's price list (no POS margin); a hand-typed
 price needs invoicing.change_office_sale_price. Discounts within the same cap as the POS and the quotation.
 Payment: CASH (a treasury of the user), CREDIT, or SPLIT (cash + credit = the total exactly). Posting goes through
-confirm_invoice (stock, rep credit limit, overdue block, bonus) plus the customer's credit limit (credit_control).
+confirm_invoice (stock, rep credit limit, a suspended customer, bonus) plus the customer's credit limit (credit_control).
 The POS never comes here."""
 import datetime
 from decimal import Decimal, InvalidOperation
