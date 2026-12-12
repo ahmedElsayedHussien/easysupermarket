@@ -212,9 +212,9 @@ def alerts(request, today, low_stock_count):
             due_date__lte=today).count(), reverse('accounting:accounting_dashboard'))
 
     from apps.tenant.hr.models import EmployeeDocument, LeaveRequest, LoanRequest
-    from apps.tenant.hr.views import _scope_by_branch
+    from apps.tenant.core.access import filter_by_user_branch
     from apps.tenant.core.models import Employee
-    staff = _scope_by_branch(Employee.objects.filter(user__is_active=True), user, 'branch')
+    staff = filter_by_user_branch(Employee.objects.filter(user__is_active=True), user, 'branch')
     if can(user, 'hr.view_employeeprofile'):
         add('📄', 'مستند موظف انتهى أو هينتهي خلال 30 يوم', lambda: EmployeeDocument.objects.filter(
             employee__in=staff, expiry_date__lte=today + datetime.timedelta(days=30)).count(),

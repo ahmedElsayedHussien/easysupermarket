@@ -18,7 +18,9 @@ from apps.tenant.core.models import Employee
 
 from .models import (Department, EmployeeAsset, EmployeeDocument, EmployeeLoan, EmployeeProfile, EndOfService, JobTitle,
                      LeaveRequest, LeaveType, LoanRequest, Payroll)
-from .views import _employee_name, _scope_by_branch
+from apps.tenant.core.access import filter_by_user_branch
+
+from .views import _employee_name
 from apps.tenant.core.money import money
 
 ZERO = Decimal('0')
@@ -30,7 +32,7 @@ def _employees(request, active_only=False):
     qs = Employee.objects.select_related('user', 'branch', 'hr_profile__department', 'hr_profile__job_title')
     if active_only:
         qs = qs.filter(user__is_active=True)
-    return _scope_by_branch(qs, request.user, 'branch')
+    return filter_by_user_branch(qs, request.user, 'branch')
 
 
 def expiring_documents(employees, days=EXPIRY_WARNING_DAYS):

@@ -21,7 +21,9 @@ from apps.tenant.core.usernames import display_username
 from . import attendance_services as svc
 from .models import AttendanceImport
 from .punch_files import DMY, MDY, PunchFileError, detect_order, guess_mapping, parse_punches, read_table
-from .views import _parse_day, _scope_by_branch
+from apps.tenant.core.access import filter_by_user_branch
+
+from .views import _parse_day
 
 MAX_UPLOAD = 20 * 1024 * 1024
 TOKEN_RE = re.compile(r'^[0-9a-f]{64}\.(xlsx|xlsm|csv|txt|tsv|dat)$')
@@ -60,7 +62,7 @@ def _load(token):
 
 
 def _employees(request):
-    return list(_scope_by_branch(Employee.objects.filter(user__is_active=True).select_related('user', 'branch'),
+    return list(filter_by_user_branch(Employee.objects.filter(user__is_active=True).select_related('user', 'branch'),
                                  request.user, 'branch').order_by('user__first_name', 'user__username'))
 
 

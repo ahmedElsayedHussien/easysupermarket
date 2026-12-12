@@ -285,6 +285,19 @@ def filter_by_branch(queryset, request, field='branch'):
     return queryset.filter(**{field: branch})
 
 
+def filter_by_user_branch(queryset, user, field='branch'):
+    """``queryset`` limited to the USER's own branch — no request needed (services, the HR screens): admins
+    everything (whatever branch the header shows), an employee his branch, an employee without a branch nothing.
+    ``field``: a lookup path to a Branch FK. With a request, prefer filter_by_branch (it follows the admin's
+    branch switcher)."""
+    if is_tenant_admin(user):
+        return queryset
+    emp = get_employee(user)
+    if emp is None or not emp.branch_id:
+        return queryset.none()
+    return queryset.filter(**{field: emp.branch_id})
+
+
 def allowed_branches(request):
     """Queryset of branches the user may see."""
     from apps.tenant.core.models import Branch

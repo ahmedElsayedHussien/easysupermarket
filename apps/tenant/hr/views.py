@@ -15,6 +15,7 @@ from django.db.models import Sum
 from django.db.models.functions import Coalesce
 from .models import Attendance, Payroll
 from apps.tenant.core.models import Employee
+from apps.tenant.core.access import filter_by_user_branch
 from apps.tenant.core.decorators import any_permission_required, custom_permission_required, is_admin_user
 from .services import post_payroll
 from .attendance_services import compute_hours
@@ -96,17 +97,6 @@ def _open_attendance_qs(employee, now=None):
         check_out__isnull=True,
         check_in__gte=now - timedelta(hours=OPEN_ATTENDANCE_WINDOW_HOURS),
     ).order_by('-check_in')
-
-
-def _scope_by_branch(qs, user, field):
-    """Admins see everything; other users only their employee branch (nothing if none)."""
-    if is_admin_user(user):
-        return qs
-    profile = getattr(user, 'employee_profile', None)
-    branch = getattr(profile, 'branch', None)
-    if not branch:
-        return qs.none()
-    return qs.filter(**{field: branch})
 
 
 @login_required
@@ -225,7 +215,7 @@ def payroll_list(request):
     the figures (working / present / leave / absent days, absence and delay deductions)."""
     from django.db.models import Count, Q
     from .attendance_services import AR_MONTHS
-    scoped = _scope_by_branch(Payroll.objects.all(), request.user, 'employee__branch')
+    scoped = filter_by_user_branch(Payroll.objects.all(), request.user, 'employee__branch')
     today = timezone.localdate()
     default = (today.year, today.month)
     if 'month' not in request.GET and not scoped.filter(year=today.year, month=today.month).exists():
@@ -294,7 +284,7 @@ def payroll_pay(request):
     except (TypeError, ValueError):
         messages.error(request, 'الشهر غير صالح.')
         return redirect('hr:payroll_list')
-    scoped = _scope_by_branch(Payroll.objects.all(), request.user, 'employee__branch')
+    scoped = filter_by_user_branch(Payroll.objects.all(), request.user, 'employee__branch')
     try:
         treasury, bank = pay.parse_source(request.POST.get('source'), request.user)
         if request.POST.get('kind') == 'government':
@@ -341,7 +331,7 @@ def payroll_process(request):
         messages.error(request, 'لا يمكن إصدار مسير رواتب لشهر مستقبلي.')
         return redirect('hr:payroll_list')
 
-    employees = list(_scope_by_branch(Employee.objects.select_related('user', 'branch'), request.user, 'branch')
+    employees = list(filter_by_user_branch(Employee.objects.select_related('user', 'branch'), request.user, 'branch')
                      .filter(base_salary__gt=0))
     cfg = _payroll_settings()
     from .attendance_services import month_summary
@@ -429,7 +419,7 @@ def payroll_process(request):
 @custom_permission_required('hr.change_payroll', redirect_url='core:main_screen')
 @require_POST
 def payroll_confirm(request, pk):
-    qs = _scope_by_branch(Payroll.objects.all(), request.user, 'employee__branch')
+    qs = filter_by_user_branch(Payroll.objects.all(), request.user, 'employee__branch')
     payroll = get_object_or_404(qs, pk=pk)
 
     try:
@@ -460,7 +450,7 @@ def payroll_revert(request, pk):
     """«إلغاء اعتماد المسير»: the accrual reversed, the payroll a draft again."""
     from django.core.exceptions import ValidationError
     from .payroll_payments import revert_payroll
-    payroll = get_object_or_404(_scope_by_branch(Payroll.objects.all(), request.user, 'employee__branch'), pk=pk)
+    payroll = get_object_or_404(filter_by_user_branch(Payroll.objects.all(), request.user, 'employee__branch'), pk=pk)
     try:
         revert_payroll(payroll, request.user, request.POST.get('reason'))
         messages.success(request, 'اتلغى اعتماد المسير بقيد عكسي، ورجع مسودة يتعدّل ويتحسب تاني.')
@@ -515,7 +505,7 @@ def attendance_manage(request):
     from .attendance_services import AttendanceError, fill_period_present, locked_months, save_manual_day
 
     today = timezone.localdate()
-    employees = list(_scope_by_branch(
+    employees = list(filter_by_user_branch(
         Employee.objects.filter(user__is_active=True).select_related('user', 'branch'), request.user, 'branch'
     ).order_by('branch__name', 'user__first_name', 'user__username'))
     by_id = {e.id: e for e in employees}
@@ -617,7 +607,7 @@ def attendance_report(request):
     year, month = _period(request)
     cfg = _payroll_settings()
     show_pay = is_admin_user(request.user) or request.user.has_perm('hr.view_payroll')
-    employees = list(_scope_by_branch(
+    employees = list(filter_by_user_branch(
         Employee.objects.select_related('user', 'branch'), request.user, 'branch'
     ).order_by('branch__name', 'user__first_name', 'user__username'))
     month_name = f'{AR_MONTHS[month - 1]} {year}'
@@ -761,7 +751,7 @@ def loan_list(request):
     from .loan_services import create_cash_loan, with_balances
     from .models import EmployeeLoan, LoanRequest
 
-    employees = list(_scope_by_branch(Employee.objects.filter(user__is_active=True).select_related('user', 'branch'),
+    employees = list(filter_by_user_branch(Employee.objects.filter(user__is_active=True).select_related('user', 'branch'),
                                       request.user, 'branch').order_by('user__first_name', 'user__username'))
     today = timezone.localdate()
 
@@ -785,7 +775,7 @@ def loan_list(request):
         return redirect('hr:loan_list')
 
     status = request.GET.get('status', 'ACTIVE')
-    loans = with_balances(_scope_by_branch(
+    loans = with_balances(filter_by_user_branch(
         EmployeeLoan.objects.select_related('employee__user', 'employee__branch', 'treasury', 'pos_session',
                                             'journal_entry'), request.user, 'employee__branch'))
     if status in (EmployeeLoan.ACTIVE, EmployeeLoan.SETTLED, EmployeeLoan.CANCELLED):
@@ -825,7 +815,7 @@ def loan_cancel(request, pk):
     from django.core.exceptions import ValidationError
     from .loan_services import cancel_loan
     from .models import EmployeeLoan
-    loan = get_object_or_404(_scope_by_branch(EmployeeLoan.objects.all(), request.user, 'employee__branch'), pk=pk)
+    loan = get_object_or_404(filter_by_user_branch(EmployeeLoan.objects.all(), request.user, 'employee__branch'), pk=pk)
     try:
         cancel_loan(loan, user=request.user)
         messages.success(request, 'تم إلغاء السلفة وعكس قيد صرفها.')
@@ -844,7 +834,7 @@ def leave_list(request):
     from . import leave_services as svc
     from .models import LeaveRequest, LeaveType
 
-    employees = list(_scope_by_branch(Employee.objects.filter(user__is_active=True).select_related('user', 'branch'),
+    employees = list(filter_by_user_branch(Employee.objects.filter(user__is_active=True).select_related('user', 'branch'),
                                       request.user, 'branch').order_by('user__first_name', 'user__username'))
     by_id = {e.id: e for e in employees}
     today = timezone.localdate()
