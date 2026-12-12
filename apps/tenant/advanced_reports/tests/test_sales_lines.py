@@ -570,3 +570,34 @@ class CountsAndCalendarTests(AdvancedBase):
         rows = self.engine('parent_category', ['net_sales'], filters={'parent_category': [str(drinks.pk)]}).rows
         self.assertEqual([(r['keys'][0][1], r['keys'][0][2], r['values']['net_sales']) for r in rows],
                          [(drinks.pk, 'مشروبات', D('30'))])
+
+
+class SalePriceReportsTests(AdvancedBase):
+    """«المبيعات حسب الصنف»: متوسط سعر بيع الوحدة جنب سعر البيع؛ و«متوسط سعر البيع للصنف شهر بشهر»."""
+
+    def setUp(self):
+        login(self.client, self.w.admin)
+        make_invoice(self.w, 'PURCHASE', lines=[(self.w.product, 50, 4)], payment_type='CREDIT')
+        make_invoice(self.w, lines=[(self.w.product, 2, 10), (self.w.product, 3, 8)], payment_type='CASH')
+
+    def test_sales_by_product_shows_the_average_next_to_the_sale_price(self):
+        r = self.client.get(preset('sales_by_product', view='table'))
+        self.assertEqual(r.status_code, 200)
+        keys = [c['key'] for c in r.context['table_cols']]
+        self.assertEqual(keys[:5], ['d:product', 'm:qty', 'm:net_sales', 'm:avg_unit_price', 'a:product.sale_price'])
+        row = r.context['result'].rows[0]
+        self.assertEqual(row['values']['avg_unit_price'], D('44') / D('5'))           # (2×10 + 3×8) ÷ 5
+        self.assertContains(r, 'متوسط سعر بيع الوحدة')
+        self.assertContains(r, 'سعر البيع')
+        assertInventoryMatchesLedger(self)
+
+    def test_the_monthly_average_sale_price_pivot(self):
+        p = PRESETS['sales_price_by_month']
+        self.assertEqual(p.title, 'متوسط سعر البيع للصنف شهر بشهر')
+        self.assertEqual((p.selection.d1, p.selection.d2, p.selection.view, p.selection.pivot_measure),
+                         ('product', 'month', 'pivot', 'avg_unit_price'))
+        r = self.client.get(preset('sales_price_by_month'))
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.context['pivot']['measure'].key, 'avg_unit_price')
+        self.assertContains(r, '8.80')
+        assertInventoryMatchesLedger(self)

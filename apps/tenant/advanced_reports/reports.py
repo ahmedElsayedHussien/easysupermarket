@@ -25,6 +25,7 @@ TIME = 'الوقت'
 PEOPLE = 'العملاء والموظفين'
 
 MAIN = ['qty', 'net_sales', 'cost', 'profit', 'margin_pct', 'invoices']
+BY_PRODUCT = ['qty', 'net_sales', 'avg_unit_price', 'cost', 'profit', 'margin_pct', 'invoices']
 
 
 def S(d1, measures, **kw):
@@ -32,8 +33,15 @@ def S(d1, measures, **kw):
 
 
 for p in (
-    Preset('sales_by_product', 'المبيعات حسب الصنف', S('product', MAIN, sort='net_sales', view='bar'), SALES,
-           'الكمية بالوحدة الأساسية، الصافي، التكلفة والربح لكل صنف'),
+    # the average sale price of a base unit next to the product's list price («سعر البيع»)
+    Preset('sales_by_product', 'المبيعات حسب الصنف',
+           S('product', BY_PRODUCT, sort='net_sales', view='bar', attrs={'product': ['sale_price']},
+             columns=['d:product', 'm:qty', 'm:net_sales', 'm:avg_unit_price', 'a:product.sale_price',
+                      *[f'm:{m}' for m in BY_PRODUCT if m not in ('qty', 'net_sales', 'avg_unit_price')]]), SALES,
+           'الكمية بالوحدة الأساسية، الصافي، متوسط سعر بيع الوحدة جنب سعر البيع، التكلفة والربح لكل صنف'),
+    Preset('sales_price_by_month', 'متوسط سعر البيع للصنف شهر بشهر',
+           S('product', ['avg_unit_price', 'qty', 'net_sales'], d2='month', period='this_year', view='pivot',
+             pivot_measure='avg_unit_price'), SALES, 'متوسط سعر بيع الوحدة الأساسية لكل صنف في كل شهر'),
     Preset('sales_by_category', 'المبيعات حسب الفئة', S('category', MAIN, sort='net_sales', view='pie',
                                                          drill=['product']), SALES,
            'كل فئة، وانزل منها للأصناف ثم الفواتير'),
