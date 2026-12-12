@@ -73,7 +73,7 @@
                 <select id="posCustomer" class="pos-subbar-select" hidden tabindex="-1" aria-hidden="true">
                     <option value="">{% trans 'عميل نقدي' %}</option>
                     {% for customer in customers %}
-                    <option value="{{ customer.id }}" data-taxable="{{ customer.is_taxable|yesno:'true,false' }}" data-wht-subject="false"{% if customer.phone %} data-phone="{{ customer.phone }}"{% endif %}{% if customer.mobile %} data-mobile="{{ customer.mobile }}"{% endif %}>{{ customer.name }}</option>
+                    <option value="{{ customer.id }}" data-taxable="{{ customer.is_taxable|yesno:'true,false' }}" data-wht-subject="false" data-terms="{{ customer.payment_terms_days }}" data-basis="{{ customer.payment_terms_basis }}"{% if customer.phone %} data-phone="{{ customer.phone }}"{% endif %}{% if customer.mobile %} data-mobile="{{ customer.mobile }}"{% endif %}>{{ customer.name }}</option>
                     {% endfor %}
                 </select>
             </div>
@@ -717,6 +717,7 @@
     </div>
 
     {% csrf_token %}
+    <script src="{% static 'js/due_date.js' %}"></script>
     <script src="{% static 'js/pos.js' %}?v={% now 'U' %}"></script>
     <script src="{% static 'js/pos_customer_picker.js' %}?v={% now 'U' %}"></script>
     <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>

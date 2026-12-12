@@ -1,4 +1,5 @@
 {% extends "rep_app/base.html" %}
+{% load static %}
 {% block head %}
 <style>
     [hidden] { display: none !important; }
@@ -170,6 +171,7 @@
 {% block scripts %}
 {{ products_json|json_script:"products-data" }}
 {{ customer_json|json_script:"customer-data" }}
+<script src="{% static 'js/due_date.js' %}"></script>
 <script>
 (function () {
 if (!document.getElementById('modes')) return;
@@ -373,6 +375,7 @@ document.querySelectorAll('#discType button').forEach(function (b) {
 });
 $('paid').addEventListener('input', showTotals);
 
+$('due').addEventListener('input', function () { this.dataset.touched = this.value ? '1' : ''; });
 // ---------- payment ----------
 document.querySelectorAll('#paySeg button').forEach(function (b) {
     b.addEventListener('click', function () {
@@ -427,6 +430,8 @@ function showCustomer() {
     $('cBal').textContent = money(partner.balance);
     $('cLimit').textContent = parseFloat(partner.credit_limit) ? money(partner.credit_limit) : 'مفتوح';
     $('cLeft').textContent = partner.credit_left !== '' ? money(partner.credit_left) : '—';
+    // «تاريخ الاستحقاق»: from the customer's terms (partners.terms — the same rule) until the rep types one
+    if (!$('due').dataset.touched) $('due').value = window.masarDueDate('', partner.payment_terms_days, partner.payment_terms_basis);
     var call = $('cCall'); call.hidden = !partner.mobile; call.href = 'tel:' + (partner.mobile || '');
     $('cTax').innerHTML = (partner.tax_id ? '<span>📄 فاتورة ضريبية — رقم التسجيل ' + esc(partner.tax_id) + '</span>' : '<span>🧾 إيصال (مالوش رقم ضريبي)</span>') +
         '<span>' + (partner.vat_rate ? 'قيمة مضافة ' + esc(partner.vat_rate) + '%' : 'غير خاضع للقيمة المضافة') + '</span>' +

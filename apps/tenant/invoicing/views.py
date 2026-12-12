@@ -603,6 +603,18 @@ def purchase_invoice_view(request):
                 except _DVE as e:
                     raise ValueError(' '.join(e.messages))
             e_invoice_number = request.POST.get('e_invoice_number', '')
+            # «تاريخ الاستحقاق» of a credit purchase: typed -> kept; empty -> the supplier's terms (fill_due_date)
+            due_date = None
+            raw_due = (request.POST.get('due_date') or '').strip()
+            if raw_due and payment_type == 'CREDIT':
+                try:
+                    due_date = parse_date(raw_due)
+                except ValueError:
+                    due_date = None
+                if due_date is None:
+                    raise ValueError('تاريخ الاستحقاق غير صالح.')
+                if due_date < timezone.localdate():
+                    raise ValueError('تاريخ الاستحقاق قبل تاريخ الفاتورة.')
             
             with transaction.atomic():
                 supplier = Partner.objects.get(id=supplier_id)
@@ -682,6 +694,7 @@ def purchase_invoice_view(request):
                     cashier=request.user,
                     discount_percentage=discount_percentage,
                     e_invoice_number=e_invoice_number if e_invoice_number else None,
+                    due_date=due_date if invoice_type == Invoice.PURCHASE else None,
                 )
                 
                 # every product of the form in ONE query (was one query per line)
@@ -1410,6 +1423,17 @@ def complete_sale(request):
         ewallet_id = data.get('ewallet_id')
         bank_account_id = data.get('bank_account_id')
         partner_id = data.get('partner_id')
+        # «تاريخ الاستحقاق» of a credit sale: typed by the cashier -> kept; empty -> the customer's terms
+        pos_due_date = None
+        if data.get('due_date') and payment_type in (Invoice.CREDIT, Invoice.SPLIT):
+            try:
+                pos_due_date = parse_date(str(data.get('due_date')).strip())
+            except ValueError:
+                pos_due_date = None
+            if pos_due_date is None:
+                raise _SaleAbort('تاريخ الاستحقاق غير صالح — اكتبه كده: 2026-12-31.')
+            if pos_due_date < timezone.localdate():
+                raise _SaleAbort('تاريخ الاستحقاق قبل تاريخ الفاتورة.')
 
         # This endpoint ONLY creates SALE invoices. Returns must go through the
         # return from the original invoice (process_invoice_return).
@@ -1589,6 +1613,7 @@ def complete_sale(request):
                     notes=notes,
                     sales_rep=_rep_for_user(request.user),   # a sales rep's sales count for his commission
                     idempotency_key=idem_key,
+                    due_date=pos_due_date,
                 )
 
                 used_serial_ids = set()

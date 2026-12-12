@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% load static %}
 {% load idempotency_tags %}
 {% block title %}{{ title }}{% endblock %}
 {% block extra_css %}{% include "invoicing/_van_css.html" %}
@@ -118,6 +119,7 @@
 
 {{ state|json_script:"os-state" }}
 {{ discount_reasons|json_script:"os-disc-reasons" }}
+<script src="{% static 'js/due_date.js' %}"></script>
 <script>
 (function () {
     var CAN_PRICE = {{ can_price|yesno:"true,false" }};
@@ -195,10 +197,19 @@
                      ['حد الائتمان', parseFloat(c.credit_limit) > 0 ? fmt(c.credit_limit) : 'من غير حد'],
                      ['المتاح', c.available === null ? '—' : fmt(c.available)],
                      ['المتأخر', c.overdue_days ? c.overdue_days + ' يوم — ' + c.overdue_invoice + ' (' + fmt(c.overdue_amount) + ')' : 'مفيش'],
-                     ['مدة السداد', c.payment_terms_days + ' يوم']];
+                     ['مدة السداد', c.payment_terms_label || (c.payment_terms_days + ' يوم')]];
         items.forEach(function (it) { var d = el('div', {}, it[0]); d.appendChild(el('b', {}, it[1])); box.appendChild(d); });
         box.hidden = false;
+        S.terms = c; fillDue();
     }
+    // «تاريخ الاستحقاق»: from the customer's terms (partners.terms — the same rule) until the user types one
+    var dueTouched = !!S.due_date;
+    function fillDue() {
+        if (dueTouched || !S.terms) return;
+        $('dueDate').value = window.masarDueDate($('date').value, S.terms.payment_terms_days, S.terms.payment_terms_basis);
+    }
+    $('dueDate').addEventListener('input', function () { dueTouched = !!$('dueDate').value; });
+    $('date').addEventListener('change', fillDue);
     function loadPanel() {
         if (!S.partner_id) { showPanel(null); return; }
         fetch(URLS.customer + '?id=' + encodeURIComponent(S.partner_id)).then(function (r) { return r.json(); })

@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% load static %}
 {% block title %}فاتورة مشتريات{% endblock %}
 
 {% block extra_css %}
@@ -35,17 +36,17 @@
                 {% endif %}
                 <div class="form-group">
                     <label class="form-label">نوع الفاتورة</label>
-                    <select name="invoice_type" class="form-select" required>
+                    <select name="invoice_type" id="invoiceType" class="form-select" required onchange="fillPurchaseDue()">
                         <option value="PURCHASE" {% if posted_data.invoice_type == "PURCHASE" %}selected{% endif %}>مشتريات</option>
                         <option value="RETURN_PURCHASE" {% if posted_data.invoice_type == "RETURN_PURCHASE" %}selected{% endif %}>مرتجع مشتريات</option>
                     </select>
                 </div>
                 <div class="form-group">
                     <label class="form-label">المورد</label>
-                    <select name="supplier_id" id="supplierSelect" class="form-select" required onchange="applySupplierDeduct(); calculateTotals()">
+                    <select name="supplier_id" id="supplierSelect" class="form-select" required onchange="applySupplierDeduct(); calculateTotals(); fillPurchaseDue()">
                         <option value="">اختر المورد...</option>
                         {% for sup in suppliers %}
-                        <option value="{{ sup.id }}" data-taxable="{{ sup.is_taxable|yesno:'true,false' }}" data-default-deduct="{{ sup.default_deduct_tax_id|default:'' }}" {% if posted_data.supplier_id == sup.id|stringformat:"s" %}selected{% endif %}>{{ sup.name }}</option>
+                        <option value="{{ sup.id }}" data-taxable="{{ sup.is_taxable|yesno:'true,false' }}" data-default-deduct="{{ sup.default_deduct_tax_id|default:'' }}" data-terms="{{ sup.payment_terms_days }}" data-basis="{{ sup.payment_terms_basis }}" {% if posted_data.supplier_id == sup.id|stringformat:"s" %}selected{% endif %}>{{ sup.name }}</option>
                         {% endfor %}
                     </select>
                 </div>
@@ -69,6 +70,11 @@
                     </select>
                 </div>
                 
+                <div class="form-group" id="dueContainer" style="display: none;">
+                    <label class="form-label">تاريخ الاستحقاق <small class="text-muted">(من مدة سداد المورد — تقدر تغيّره)</small></label>
+                    <input type="date" name="due_date" id="dueDate" class="form-control" value="{{ posted_data.due_date|default:'' }}">
+                </div>
+
                 <div class="form-group" id="treasuryContainer" style="display: none;">
                     <label class="form-label text-gray-300">الخزينة المسدد منها <span class="text-danger">*</span></label>
                     <select name="treasury_id" id="treasurySelect" class="form-select">
@@ -237,6 +243,7 @@
 
 {% block extra_js %}
 <script src="https://cdn.jsdelivr.net/npm/tom-select@2.2.2/dist/js/tom-select.complete.min.js"></script>
+<script src="{% static 'js/due_date.js' %}"></script>
 {{ product_uoms|json_script:"product-uoms" }}
 {{ product_last_prices|json_script:"product-last-prices" }}
 {{ product_stock_info|json_script:"product-stock-info" }}
@@ -541,6 +548,7 @@ function togglePaymentSource() {
 
     if (ewalletContainer) ewalletContainer.style.display = 'none';
     if (ewalletSelect) ewalletSelect.required = false;
+    fillPurchaseDue();
 
     if (paymentType === 'CASH') {
         if (treasuryContainer) treasuryContainer.style.display = 'block';
@@ -553,6 +561,23 @@ function togglePaymentSource() {
         if (ewalletSelect) ewalletSelect.required = true;
     }
 }
+
+// «تاريخ الاستحقاق»: a credit purchase only; filled from the supplier's terms until the user types one
+var dueTouched = false;
+function fillPurchaseDue() {
+    var box = document.getElementById('dueContainer'), due = document.getElementById('dueDate');
+    var type = document.getElementById('invoiceType'), pay = document.getElementById('paymentType');
+    if (!box || !due) return;
+    var credit = pay && pay.value === 'CREDIT' && (!type || type.value !== 'RETURN_PURCHASE');
+    box.style.display = credit ? 'block' : 'none';
+    if (!credit || dueTouched) return;
+    var opt = document.getElementById('supplierSelect').selectedOptions[0];
+    due.value = (opt && opt.value) ? window.masarDueDate('', opt.dataset.terms, opt.dataset.basis) : '';
+}
+document.addEventListener('DOMContentLoaded', function () {
+    var due = document.getElementById('dueDate');
+    if (due) { if (due.value) dueTouched = true; due.addEventListener('input', function () { dueTouched = !!due.value; }); }
+});
 
 // Call on load to set initial state
 document.addEventListener('DOMContentLoaded', function() {

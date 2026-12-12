@@ -1961,8 +1961,16 @@ const POS = {
             return;
         }
         
-        if (confirm('تأكيد الدفع الآجل؟')) {
+        // «تاريخ الاستحقاق»: from the customer's terms (partners.terms — the same rule), the cashier can change it
+        const opt = customerSelect.options[customerSelect.selectedIndex];
+        const suggested = window.masarDueDate ? window.masarDueDate('', opt && opt.dataset.terms, opt && opt.dataset.basis) : '';
+        const due = prompt('تأكيد الدفع الآجل — تاريخ الاستحقاق (YYYY-MM-DD، تقدر تغيّره):', suggested);
+        if (due === null) return;
+        this.pendingDueDate = (due || '').trim() || null;
+        try {
             await this.completeSale('CREDIT');
+        } finally {
+            this.pendingDueDate = null;
         }
     },
 
@@ -2236,6 +2244,7 @@ const POS = {
             total_amount: totals.total,
             cash_received: cashReceived,
             payments: splitPayments || {},
+            due_date: paymentType === 'CREDIT' ? (this.pendingDueDate || null) : null,
             notes: invoiceNotes
         };
 

@@ -572,7 +572,10 @@ def customer_panel(partner):
             'available': (max(limit - balance, ZERO) if limit > 0 else None),
             'overdue_days': late[0] if late else 0, 'overdue_invoice': late[1].invoice_number if late else '',
             'overdue_amount': late[2] if late else ZERO,
-            'payment_terms_days': int(partner.payment_terms_days or 0)}
+            'payment_terms_days': int(partner.payment_terms_days or 0),
+            'payment_terms_basis': partner.payment_terms_basis,
+            'payment_terms_label': partner.get_payment_terms_days_display() + (
+                ' من نهاية الشهر' if partner.payment_terms_basis == 'MONTH_END' else '')}
 
 
 CONVERT_HINT = ' — تقدر تفتحه كفاتورة بيع من المكتب وتغيّر طريقة السداد.'

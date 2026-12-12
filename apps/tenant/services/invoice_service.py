@@ -510,16 +510,19 @@ def _process_purchase_invoice(invoice, lines):
 
 
 def fill_due_date(invoice):
-    """A sale with a credit part and no due date: date + the customer's payment terms (none / 0 -> the invoice
-    date). A due date typed by the user is kept. One place for the POS, the shop and the rep app. Always called
-    inside the caller's transaction (confirm / payment change), so it has none of its own."""
-    import datetime
+    """A sale or a purchase with a credit part and no due date: the partner's payment terms and basis through
+    partners.terms.compute_due_date (none -> the invoice date). A due date typed by the user is kept. One place for
+    the office, the POS, the rep app and the purchases. Always called inside the caller's transaction (confirm /
+    payment change), so it has none of its own."""
     from apps.tenant.invoicing.models import Invoice
     from apps.tenant.invoicing.rep_services import credit_part
-    if invoice.invoice_type != Invoice.SALE or invoice.due_date or credit_part(invoice) <= 0:
+    from apps.tenant.partners.terms import compute_due_date, BASIS_INVOICE_DATE
+    if invoice.invoice_type not in (Invoice.SALE, Invoice.PURCHASE) or invoice.due_date \
+            or credit_part(invoice) <= 0:
         return
-    days = max(int(getattr(invoice.partner, 'payment_terms_days', 0) or 0), 0) if invoice.partner_id else 0
-    invoice.due_date = invoice.date + datetime.timedelta(days=days)
+    partner = invoice.partner if invoice.partner_id else None
+    invoice.due_date = compute_due_date(invoice.date, getattr(partner, 'payment_terms_days', 0),
+                                        getattr(partner, 'payment_terms_basis', BASIS_INVOICE_DATE))
     invoice.save(update_fields=['due_date'])
 
 
@@ -664,7 +667,7 @@ def update_invoice_payment_method(
     if due_date:
         invoice.due_date = due_date                       # typed by the user in this request: kept
         invoice.save(update_fields=['due_date'])
-    elif partner_changed and invoice.invoice_type == Invoice.SALE:
+    elif partner_changed and invoice.invoice_type in (Invoice.SALE, Invoice.PURCHASE):
         invoice.due_date = None                           # recomputed from the new customer's terms below;
         invoice.save(update_fields=['due_date'])          # saved now, so cash never keeps the old customer's date
     fill_due_date(invoice)          # a cash sale turned into credit (or a new customer) gets the customer's terms

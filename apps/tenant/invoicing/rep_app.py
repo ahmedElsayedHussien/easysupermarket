@@ -143,6 +143,7 @@ def _customer_info(p):
             'vat_rate': f'{sum((t.rate for t in __import__("apps.tenant.accounting.taxes", fromlist=["active_types"]).active_types("ADD")), 0).normalize():f}' if p.is_taxable else '',
             'wht_rate': f'{p.default_deduct_tax.rate.normalize():f}' if p.is_taxable and p.default_deduct_tax_id else '',
             'balance': str(bal), 'credit_limit': str(limit),
+            'payment_terms_days': int(p.payment_terms_days or 0), 'payment_terms_basis': p.payment_terms_basis,
             'credit_left': str(max(limit - bal, ZERO)) if limit > 0 else ''}
 
 
