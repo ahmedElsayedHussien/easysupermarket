@@ -1125,7 +1125,7 @@ class Expense(models.Model):
         self.total_amount = self.amount + self.vat_amount - self.withholding_tax_amount
 
         if not self.expense_number:
-            year = timezone.localdate().year
+            year = (self.date or timezone.localdate()).year           # the document's own year
             with transaction.atomic():
                 self.expense_number = _next_doc_number('expense', Expense, 'expense_number', f"EXP-{year}-")
                 super().save(*args, **kwargs)
@@ -1850,7 +1850,7 @@ class EServiceTransaction(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.transaction_number:
-            year = timezone.localdate().year
+            year = (self.date or timezone.localdate()).year           # the document's own year
             with transaction.atomic():
                 self.transaction_number = _next_doc_number(
                     'eservice', EServiceTransaction, 'transaction_number', f'ESVC-{year}-'
@@ -2318,7 +2318,7 @@ class InternalTransfer(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.transfer_number:
-            year = timezone.localdate().year
+            year = (self.date or timezone.localdate()).year           # the document's own year
             with transaction.atomic():
                 self.transfer_number = _next_doc_number(
                     'internal_transfer', InternalTransfer, 'transfer_number', f"TRF-{year}-"

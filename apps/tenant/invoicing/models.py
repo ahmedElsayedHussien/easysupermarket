@@ -759,14 +759,14 @@ class InvoiceLine(_TaxDisplay, models.Model):
 # Quotation & QuotationLine (عروض الأسعار)
 # ---------------------------------------------------------------------------
 
-def _generate_quotation_number() -> str:
+def _generate_quotation_number(date=None) -> str:
     """
     Generates a sequential quotation number (race-safe, see core.sequences).
     Format: QUOTE-2026-00001
     """
     from apps.tenant.core.sequences import next_sequence, max_numeric_suffix
 
-    year = timezone.localdate().year
+    year = (date or timezone.localdate()).year           # the quotation's own year
     full_prefix = f'QUOTE-{year}-'
     num = next_sequence(
         f'QUOTATION:{full_prefix}',
@@ -880,7 +880,7 @@ class Quotation(_TaxDisplay, models.Model):
         if not self.quotation_number:
             from django.db import transaction
             with transaction.atomic():
-                self.quotation_number = _generate_quotation_number()
+                self.quotation_number = _generate_quotation_number(self.date)
                 super().save(*args, **kwargs)
             return
         super().save(*args, **kwargs)

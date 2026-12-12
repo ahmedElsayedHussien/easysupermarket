@@ -75,7 +75,7 @@ def _get_system_account(code: str):
     )
 
 
-def _next_reference(prefix: str) -> str:
+def _next_reference(prefix: str, date=None) -> str:
     """
     Generates the next sequential journal entry reference (race-safe).
     Format: JE-SALE-2024-00001, JE-PUR-2024-00001, etc.
@@ -85,13 +85,14 @@ def _next_reference(prefix: str) -> str:
 
     Args:
         prefix: A short prefix like 'SALE', 'PUR', 'PAY'
+        date: the entry's own date — its year is the series' (none: today in the local time zone, never UTC)
 
     Returns:
         str: Next unique reference string
     """
     from apps.tenant.accounting.models import JournalEntry
     from apps.tenant.core.sequences import next_sequence, max_numeric_suffix
-    year = timezone.now().year
+    year = (date or timezone.localdate()).year
     full_prefix = f'JE-{prefix}-{year}-'
     num = next_sequence(
         f'journal_entry:{full_prefix}',
@@ -165,7 +166,7 @@ def reverse_journal_entry(entry, reason: str = '', user=None, date=None) -> 'Jou
         description += f' - {reason}'
     reversal = JournalEntry.objects.create(
         date=date,
-        reference=_next_reference('REV'),
+        reference=_next_reference('REV', date),
         description=description,
         status=JournalEntry.DRAFT,
         created_by=user if getattr(user, 'pk', None) else original.created_by,
@@ -430,7 +431,7 @@ def post_sale_invoice(invoice) -> 'JournalEntry':
 
     # --- Create Entry (Accounts Receivable) ---
     is_return = invoice.invoice_type == 'RETURN_SALE'
-    reference = _next_reference('RSAL' if is_return else 'SALE')     # one number, the right series
+    reference = _next_reference('RSAL' if is_return else 'SALE', invoice.date)     # one number, the right series
     user = invoice.cashier if getattr(invoice, 'cashier_id', None) else None
     entry = JournalEntry.objects.create(
         date=invoice.date,
@@ -654,7 +655,7 @@ def post_purchase_invoice(invoice) -> 'JournalEntry':
 
     # --- Create Entry (Accounts Payable) ---
     is_return = invoice.invoice_type == 'RETURN_PURCHASE'
-    reference = _next_reference('RPUR' if is_return else 'PUR')      # one number, the right series
+    reference = _next_reference('RPUR' if is_return else 'PUR', invoice.date)      # one number, the right series
     user = invoice.cashier if getattr(invoice, 'cashier_id', None) else None
     entry = JournalEntry.objects.create(
         date=invoice.date,
