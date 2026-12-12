@@ -397,7 +397,7 @@ class PermissionAndBranchTests(AdvancedBase):
         login(self.client, user)
         r = self.client.get(preset('sales_by_product', view='table'))
         self.assertEqual(r.status_code, 200)
-        self.assertEqual([c.key for c in r.context['columns']], ['qty', 'net_sales', 'invoices'])
+        self.assertEqual([c.key for c in r.context['columns']], ['qty', 'net_sales', 'avg_unit_price', 'invoices'])
         for key in ('cost', 'profit', 'margin_pct'):
             self.assertNotContains(r, f'data-measure="{key}"')
             self.assertNotContains(r, f'name="m" value="{key}"')            # not even offered as a choice
