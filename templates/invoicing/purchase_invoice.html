@@ -46,7 +46,7 @@
                     <select name="supplier_id" id="supplierSelect" class="form-select" required onchange="applySupplierDeduct(); calculateTotals(); fillPurchaseDue()">
                         <option value="">اختر المورد...</option>
                         {% for sup in suppliers %}
-                        <option value="{{ sup.id }}" data-taxable="{{ sup.is_taxable|yesno:'true,false' }}" data-default-deduct="{{ sup.default_deduct_tax_id|default:'' }}" data-terms="{{ sup.payment_terms_days }}" data-basis="{{ sup.payment_terms_basis }}" {% if posted_data.supplier_id == sup.id|stringformat:"s" %}selected{% endif %}>{{ sup.name }}</option>
+                        <option value="{{ sup.id }}" data-taxable="{{ sup.is_taxable|yesno:'true,false' }}" data-default-deduct="{{ sup.default_deduct_tax_id|default:'' }}" data-terms="{{ sup.payment_terms_days }}" data-basis="{{ sup.payment_terms_basis }}" {% if sup.is_suspended %}disabled title="موقوف: {{ sup.suspended_reason }}"{% endif %} {% if posted_data.supplier_id == sup.id|stringformat:"s" %}selected{% endif %}>{% if sup.is_suspended %}🚫 {% endif %}{{ sup.name }}{% if sup.is_suspended %} — موقوف: {{ sup.suspended_reason }}{% endif %}</option>
                         {% endfor %}
                     </select>
                 </div>

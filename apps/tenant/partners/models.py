@@ -119,6 +119,13 @@ class Partner(models.Model):
         verbose_name='الاستحقاق محسوب'
     )
     is_active = models.BooleanField(default=True, verbose_name='نشط')
+    # «إيقاف» by hand (partners.suspension): no sale to a suspended customer / no purchase from a suspended supplier
+    # — vouchers, returns, settlements and statements go on. Nothing suspends a partner by itself.
+    is_suspended = models.BooleanField(default=False, verbose_name='موقوف')
+    suspended_reason = models.CharField(max_length=255, blank=True, default='', verbose_name='سبب الإيقاف')
+    suspended_by = models.ForeignKey('auth.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+                                     verbose_name='أوقفه')
+    suspended_at = models.DateTimeField(null=True, blank=True, verbose_name='وقت الإيقاف')
     notes = models.TextField(blank=True, verbose_name='ملاحظات')
 
     # الرصيد الافتتاحي (أول مدة)
@@ -156,7 +163,8 @@ class Partner(models.Model):
         verbose_name = 'شريك'
         verbose_name_plural = 'الشركاء'
         ordering = ['name']
-        permissions = [('change_opening_balance', 'تعديل الرصيد الافتتاحي للعميل / المورد بعد إنشائه')]
+        permissions = [('change_opening_balance', 'تعديل الرصيد الافتتاحي للعميل / المورد بعد إنشائه'),
+                       ('suspend_partner', 'إيقاف عميل / مورد عن البيع والشراء وإلغاء الإيقاف')]
 
     def __str__(self):
         return f'{self.name} [{self.get_partner_type_display()}]'

@@ -10,6 +10,7 @@ urlpatterns = [
     path('aging/', views.aging_report, name='aging_report'),
     path('create/', views.partner_create, name='partner_create'),
     path('<int:pk>/edit/', views.partner_edit, name='partner_edit'),
+    path('<int:pk>/suspension/', views.partner_suspension, name='partner_suspension'),
     path('ledger/', views.partner_ledger_index, name='partner_ledger_index'),
     path('<int:pk>/ledger/', views.partner_ledger, name='partner_ledger'),
     path('<int:pk>/invoices/', views.partner_invoices_statement, name='partner_invoices_statement'),

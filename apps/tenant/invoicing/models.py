@@ -391,7 +391,7 @@ class Invoice(_TaxDisplay, models.Model):
             ('cancel_invoice', 'إلغاء فاتورة مرحلة'),
             ('add_rep_shortage_invoice', 'فاتورة عجز مندوب (بيع عجز العربية / توالفها على «عجز مبيعات»)'),
             ('view_rep_shortage_report', 'تقرير فواتير عجز المناديب (مبالغ على موظفين بأسمائهم)'),
-            ('override_overdue_block', 'تجاوز منع الآجل لعميل عنده فواتير متأخرة'),
+            ('override_overdue_block', 'تجاوز حد ائتمان العميل في البيع الآجل'),
             ('add_office_sale', 'فاتورة بيع من المكتب'),
             ('change_office_sale_price', 'تعديل السعر في فاتورة بيع المكتب'),
         ]

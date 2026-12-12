@@ -90,6 +90,9 @@ def _confirm_invoice_core(invoice_id: int):
             f'لا يمكن ترحيل الفاتورة "{invoice.invoice_number}" '
             f'لأنها في حالة "{invoice.get_status_display()}" وليست مسودة.'
         )
+    # «إيقاف» (partners.suspension): no sale to a suspended customer, no purchase from a suspended supplier
+    from apps.tenant.partners.suspension import check_not_suspended
+    check_not_suspended(invoice)
     check_rep_cash_box(invoice, invoice.treasury_id)
     if invoice.invoice_type == Invoice.PURCHASE:
         _check_expiry_dates(invoice)
@@ -131,11 +134,6 @@ def _confirm_invoice_core(invoice_id: int):
         # the rep's row is locked here, in this transaction
         from apps.tenant.invoicing.rep_services import check_rep_credit, credit_part
         check_rep_credit(invoice.sales_rep, credit_part(invoice))
-    if invoice.invoice_type == Invoice.SALE:
-        # the override permission is read from the invoice's MAKER (invoice.cashier), not from whoever posts it
-        from apps.tenant.invoicing.credit_control import check_overdue_block
-        from apps.tenant.invoicing.rep_services import credit_part
-        check_overdue_block(invoice, invoice.cashier, credit_part(invoice))
     if invoice.invoice_type in (Invoice.SALE, Invoice.RETURN_PURCHASE):
         _process_sale_invoice(invoice, lines)
 
@@ -635,14 +633,6 @@ def update_invoice_payment_method(
         increase = money(new_credit) - credit_part(invoice)
         if increase > 0:
             check_rep_credit(invoice.sales_rep, increase)
-    if invoice.invoice_type == Invoice.SALE and invoice.status == Invoice.POSTED:
-        # منع الآجل لعميل متأخر: the same customer -> only what the credit part grows by; a NEW customer -> his
-        # whole credit part (none of it was counted on him before)
-        from apps.tenant.invoicing.credit_control import check_overdue_block
-        from apps.tenant.invoicing.rep_services import credit_part as _credit_part
-        new_credit = money(total if payment_type == 'CREDIT' else paid_credit if payment_type == 'SPLIT'
-                           else Decimal('0'))
-        check_overdue_block(invoice, user, new_credit if partner_changed else new_credit - _credit_part(invoice))
 
     # 1. If invoice is POSTED, reverse its active entries (audit trail: posted lines are never
     #    edited or deleted). The new entry posted in step 3 uses the (possibly new) partner's

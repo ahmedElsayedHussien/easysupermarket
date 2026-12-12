@@ -172,10 +172,6 @@ class SystemSetting(models.Model):
         default=30, verbose_name=_('مرتجع من غير فاتورة لصنف عليه بونص: يدوّر في فواتير آخر (يوم)'),
         help_text=_('لو العميل خد بونص على الصنف في فاتورة من الفترة دي ولسه البونص معاه، المرتجع من غير فاتورة '
                     'بيترفض ويطلب يرجع على الفاتورة. فاتورة أقدم من كده: المرتجع بيعدّي عادي.'))
-    credit_overdue_block_days = models.PositiveIntegerField(
-        default=0, verbose_name=_('منع البيع الآجل لعميل عنده فاتورة متأخرة أكتر من (يوم) — 0 = مقفول'),
-        help_text=_('التأخير بيتحسب من تاريخ الاستحقاق. البيع الكاش مش متأثر، واللي معاه صلاحية «تجاوز منع الآجل» '
-                    'يقدر يعدّي (بيتسجل في سجل التعديلات) — إلا المندوب من التطبيق.'))
     max_pos_discount_percentage = models.DecimalField(
         max_digits=5, decimal_places=2, default=Decimal('100'),
         validators=[MinValueValidator(0), MaxValueValidator(100)],

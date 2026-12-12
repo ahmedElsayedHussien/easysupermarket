@@ -36,10 +36,9 @@ def _money_box_account(box, label):
 
 
 def check_ticket_credit(ticket, user):
-    """A credit / split delivery: never to the walk-in cash customer, within his credit limit and not while he is
-    overdue past the setting — the same rules and overrides as an office sale (invoicing.override_overdue_block,
-    logged on the ticket)."""
-    from apps.tenant.invoicing.credit_control import check_credit_limit, worst_overdue
+    """A credit / split delivery: never to the walk-in cash customer, within his credit limit — the same rule and
+    override as an office sale (invoicing.override_overdue_block, logged on the ticket). Lateness never blocks."""
+    from apps.tenant.invoicing.credit_control import check_credit_limit
     from apps.tenant.invoicing.sale_rules import is_generic_cash_customer
     credit = ticket.remaining_amount if ticket.payment_method == ticket.PAYMENT_SPLIT else (
         ticket.total_revenue + (ticket.vat_amount or Decimal('0'))
@@ -50,21 +49,6 @@ def check_ticket_credit(ticket, user):
     if is_generic_cash_customer(ticket.customer):
         raise ValidationError('الآجل لازم يكون لعميل مسجّل — مش «عميل نقدي».')
     check_credit_limit(ticket.customer, credit, user=user, invoice=ticket)
-    from apps.tenant.core.models import SystemSetting
-    block_days = int(getattr(SystemSetting.get_settings(), 'credit_overdue_block_days', 0) or 0)
-    if block_days <= 0:
-        return
-    worst = worst_overdue(ticket.customer, block_days)
-    if worst is None:
-        return
-    days, late, outstanding = worst
-    detail = f'أقدم فاتورة متأخرة {late.invoice_number} — الباقي عليها {outstanding:,.2f}'
-    if user is not None and user.has_perm('invoicing.override_overdue_block'):
-        from apps.tenant.core.audit import _write
-        _write('UPDATE', ticket, changes={'تجاوز منع الآجل (عميل متأخر)': [f'متأخر {days} يوم — {detail}',
-                                                                          f'آجل صيانة {credit:,.2f}']}, user=user)
-        return
-    raise ValidationError(f'العميل عنده فواتير متأخرة بـ {days} يوم — حصّل الأول. {detail}.')
 
 
 def post_maintenance_journal(ticket, user) -> JournalEntry:

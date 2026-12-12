@@ -136,11 +136,7 @@ class RepDashboardAlertsTests(_VisitsBase):
         from apps.tenant.invoicing.models import Invoice
         inv = self.sell(self.cs[0], payment='CREDIT')
         Invoice.objects.filter(pk=inv.pk).update(due_date=self.today - datetime.timedelta(days=20))
-        self.assertNotIn('late', self.codes())                         # setting off
-        self.settings(credit_overdue_block_days=15)
-        self.assertIn('late', self.codes())
-        self.settings(credit_overdue_block_days=30)
-        self.assertNotIn('late', self.codes())
+        self.assertNotIn('late', self.codes())          # lateness shows in the reports, never as a block / alert
         assertInventoryMatchesLedger(self)
 
     def test_no_activity(self):

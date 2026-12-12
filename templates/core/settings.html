@@ -323,12 +323,6 @@
                             {% if form.bonus_return_lookback_days.help_text %}<small class="text-muted d-block mt-1">{{ form.bonus_return_lookback_days.help_text }}</small>{% endif %}
                             {% for err in form.bonus_return_lookback_days.errors %}<small class="text-danger d-block field-error">{{ err }}</small>{% endfor %}
                         </div>
-                        <div class="form-group mb-3" id="overdueBlock">
-                            <label class="form-label text-muted" for="{{ form.credit_overdue_block_days.id_for_label }}">{{ form.credit_overdue_block_days.label }}</label>
-                            {{ form.credit_overdue_block_days }}
-                            {% if form.credit_overdue_block_days.help_text %}<small class="text-muted d-block mt-1">{{ form.credit_overdue_block_days.help_text }}</small>{% endif %}
-                            {% for err in form.credit_overdue_block_days.errors %}<small class="text-danger d-block field-error">{{ err }}</small>{% endfor %}
-                        </div>
 
                         <div class="form-check form-switch mb-3 custom-switch">
                             {% if perms.accounting.manage_taxes %}<a href="{% url 'accounting:tax_types' %}" class="d-block mb-2" style="color:#ff7300;">🧾 أنواع الضرايب (النسب والحسابات)</a>{% endif %}

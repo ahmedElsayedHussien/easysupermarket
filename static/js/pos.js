@@ -278,6 +278,14 @@ const POS = {
         const posCustomerSelect = document.getElementById('posCustomer');
         if (posCustomerSelect) {
             const handleCustomerChange = async () => {
+                // «إيقاف» (partners.suspension): a suspended customer stops here, before the cart
+                const picked = posCustomerSelect.options[posCustomerSelect.selectedIndex];
+                if (picked && picked.value && picked.dataset.suspended) {
+                    this.showNotification('🚫 العميل موقوف: ' + picked.dataset.suspended + ' — إلغاء الإيقاف من كارت العميل', 'error');
+                    posCustomerSelect.value = '';
+                    posCustomerSelect.dispatchEvent(new Event('change'));
+                    return;
+                }
                 const s = this.sessions.find(x => x.id === this.activeSessionId);
                 const custId = posCustomerSelect.value;
                 if (s) { s.customerId = custId; this.saveSessions(); }

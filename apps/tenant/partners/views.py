@@ -684,3 +684,23 @@ def partner_invoices_statement(request, pk):
         'status_choices': list(STATUS_LABELS.items()), 'start_date': start, 'end_date': end,
         'query': request.GET.urlencode(),
     })
+
+
+@login_required
+@custom_permission_required('partners.suspend_partner', redirect_url='core:main_screen')
+def partner_suspension(request, pk):
+    """«إيقاف» / «إلغاء الإيقاف» from the customer / supplier card (POST; a reason to suspend) — partners.suspension."""
+    from django.core.exceptions import PermissionDenied, ValidationError
+    from .suspension import suspend, unsuspend
+    partner = get_object_or_404(Partner, pk=pk)
+    if request.method == 'POST':
+        try:
+            if request.POST.get('action') == 'unsuspend':
+                unsuspend(partner, request.user)
+                messages.success(request, f'اتلغى إيقاف «{partner.name}».')
+            else:
+                suspend(partner, request.user, request.POST.get('reason'))
+                messages.success(request, f'«{partner.name}» اتوقف.')
+        except (ValidationError, PermissionDenied) as e:
+            messages.error(request, ' '.join(getattr(e, 'messages', None) or [str(e)]))
+    return redirect('partners:partner_edit', pk=partner.pk)

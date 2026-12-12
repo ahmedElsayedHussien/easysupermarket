@@ -40,10 +40,6 @@ class NewCustomerOnPaymentChangeTests(TestCase):
         make_invoice(cls.w, invoice_type='PURCHASE', lines=[(cls.w.product, 1000, 1)], payment_type='CREDIT')
 
     def setUp(self):
-        from apps.tenant.core.models import SystemSetting
-        s = SystemSetting.get_settings()
-        s.credit_overdue_block_days = 15
-        s.save()
         today = datetime.date.today()
         self.good = make_partner('عميل منتظم', payment_terms_days=30)
         self.late = make_partner('عميل متأخر', payment_terms_days=45)
@@ -52,8 +48,9 @@ class NewCustomerOnPaymentChangeTests(TestCase):
         self.sale = make_invoice(self.w, lines=[(self.w.product, 1, 100)], payment_type='CREDIT', partner=self.good,
                                  cashier=self.w.cashier)
 
-    def test_moving_a_credit_sale_to_a_late_customer_is_refused(self):
-        with self.assertRaisesMessage(ValidationError, 'العميل عنده فواتير متأخرة بـ 20 يوم'):
+    def test_moving_a_posted_credit_sale_to_another_customer_is_refused(self):
+        from apps.tenant.invoicing.models import Invoice
+        with self.assertRaisesMessage(ValidationError, Invoice.POSTED_LOCKED_MSG):
             update_invoice_payment_method(self.sale.id, 'CREDIT', partner_id=self.late.id, user=self.w.cashier)
         self.sale.refresh_from_db()
         self.assertEqual(self.sale.partner_id, self.good.id)
@@ -72,28 +69,15 @@ class NewCustomerOnPaymentChangeTests(TestCase):
         return make_invoice(self.w, lines=[(self.w.product, 1, 100)], payment_type='CREDIT', partner=self.good,
                             cashier=cashier, confirm=False)
 
-    def test_a_draft_moved_to_a_late_customer_is_due_by_his_terms_and_refused_at_posting(self):
+    def test_a_draft_moved_to_a_late_customer_is_due_by_his_terms_and_posts(self):
         from apps.tenant.services.invoice_service import confirm_invoice
         d = self.draft(self.w.cashier)
         update_invoice_payment_method(d.id, 'CREDIT', partner_id=self.late.id, user=self.w.cashier)
         d.refresh_from_db()
         self.assertEqual((d.partner_id, d.due_date), (self.late.id, d.date + datetime.timedelta(days=45)))
-        with self.assertRaisesMessage(ValidationError, 'العميل عنده فواتير متأخرة بـ 20 يوم'):
-            confirm_invoice(d.id)                                    # his WHOLE credit part is checked
-        assertInventoryMatchesLedger(self)
-
-    def test_with_the_override_the_draft_posts_and_it_is_logged(self):
-        from apps.tenant.core.models import AuditLog
-        from apps.tenant.services.invoice_service import confirm_invoice
-        manager = make_user('override_manager2', role='MANAGER', branch=self.w.branch,
-                            perms=('invoicing.override_overdue_block',))
-        d = self.draft(manager)
-        update_invoice_payment_method(d.id, 'CREDIT', partner_id=self.late.id, user=manager)
-        confirm_invoice(d.id)
+        confirm_invoice(d.id)                                        # lateness never blocks by itself
         d.refresh_from_db()
-        self.assertEqual((d.status, d.due_date), ('POSTED', d.date + datetime.timedelta(days=45)))
-        self.assertTrue(AuditLog.objects.filter(object_id=str(d.pk), user=manager,
-                                                changes__has_key='تجاوز منع الآجل (عميل متأخر)').exists())
+        self.assertEqual(d.status, 'POSTED')
         assertInventoryMatchesLedger(self)
 
     def test_a_due_date_typed_in_the_same_request_is_kept(self):
@@ -113,11 +97,9 @@ class NewCustomerOnPaymentChangeTests(TestCase):
         self.assertEqual((d.partner_id, d.payment_type, d.due_date), (self.late.id, 'CASH', None))
 
     def test_the_same_customer_is_checked_on_the_increase_only(self):
-        from apps.tenant.core.models import SystemSetting
         good2 = make_partner('عميل منتظم 2')
         sale = make_invoice(self.w, lines=[(self.w.product, 1, 100)], payment_type='CREDIT', partner=good2,
                             cashier=self.w.cashier)
         update_invoice_payment_method(sale.id, 'CREDIT', partner_id=good2.id, user=self.w.cashier)   # +0: fine
         sale.refresh_from_db()
         self.assertEqual(sale.payment_type, 'CREDIT')
-        self.assertEqual(SystemSetting.get_settings().credit_overdue_block_days, 15)

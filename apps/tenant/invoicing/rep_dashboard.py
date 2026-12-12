@@ -98,9 +98,6 @@ def card_alerts(card, settings, now, is_today=True):
         alerts.append({'code': 'cash', 'level': 'red', 'text': f'فلوس كتير معاه: {card["cash"]:,.2f}'})
     if card['credit_limit'] is not None and card['credit_limit'] > 0 and card['credit_pct'] >= 90:
         alerts.append({'code': 'credit', 'level': 'yellow', 'text': f'الآجل قرّب يخلص: {card["credit_pct"]}%'})
-    block = int(getattr(settings, 'credit_overdue_block_days', 0) or 0)
-    if block > 0 and card['oldest_late'] > block:
-        alerts.append({'code': 'late', 'level': 'red', 'text': f'عنده عميل متأخر {card["oldest_late"]} يوم'})
     if not is_today:
         return alerts
     start = int(getattr(settings, 'rep_work_start_hour', 9))

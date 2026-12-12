@@ -422,6 +422,10 @@ window.save = function () {
 
 // ---------- customer ----------
 function showCustomer() {
+    if (partner && partner.suspended && mode !== 'return') {          // opened from his card while suspended
+        alert('العميل موقوف: ' + partner.suspended + ' — إلغاء الإيقاف من كارت العميل');
+        partner = null;
+    }
     $('custChosen').hidden = !partner; $('custPick').hidden = !!partner;
     if (!partner) return;
     $('cAvatar').textContent = (partner.name || '?').trim().charAt(0);
@@ -442,7 +446,7 @@ function loadCustomers(q) {
     fetch(CUST_URL + '?json=1&q=' + encodeURIComponent(q || ''), {credentials: 'same-origin'}).then(function (r) { return r.json(); }).then(function (d) {
         custHits = d.items;
         box.innerHTML = (d.items.length ? d.items.map(function (c, i) {
-            return '<div class="item" onclick="pickCustomer(' + i + ')"><div class="grow"><div class="t">' + (c.mine ? '⭐ ' : '') + esc(c.name) + '</div><div class="muted">' + esc(c.mobile || '') + '</div></div><span class="num muted">' + money(c.balance) + '</span></div>';
+            return '<div class="item" onclick="pickCustomer(' + i + ')"><div class="grow"><div class="t">' + (c.suspended ? '🚫 ' : '') + (c.mine ? '⭐ ' : '') + esc(c.name) + '</div><div class="muted">' + esc(c.mobile || '') + (c.suspended ? ' · موقوف: ' + esc(c.suspended) : '') + '</div></div><span class="num muted">' + money(c.balance) + '</span></div>';
         }).join('') : '<div class="empty">مفيش عميل بالاسم ده.</div>') +
             (d.total > d.items.length ? '<div class="empty">' + d.total + ' عميل — اكتب جزء من الاسم أو الموبايل عشان توصل لأي حد</div>' : '');
     });
@@ -453,6 +457,11 @@ $('custQ').addEventListener('input', function () {
     custTimer = setTimeout(function () { loadCustomers(q); }, 200);
 });
 window.pickCustomer = function (i) {
+    // «إيقاف»: no sale to a suspended customer — stopped before the cart (a return still goes)
+    if (custHits[i].suspended && mode !== 'return') {
+        alert('العميل موقوف: ' + custHits[i].suspended + ' — إلغاء الإيقاف من كارت العميل');
+        return;
+    }
     fetch(SELL_URL + '?customer_info=' + custHits[i].id, {credentials: 'same-origin'}).then(function (r) { return r.json(); }).then(function (d) {
         partner = d.customer; $('custResults').innerHTML = ''; $('custQ').value = '';
         showCustomer();

@@ -59,6 +59,7 @@
                     <a href="{% url 'partners:partner_ledger' partner.id %}" style="color: #00e5ff; font-weight: bold; text-decoration: none;" title="عرض كشف الحساب">
                         {{ partner.name }}
                     </a>
+                    {% if partner.is_suspended %}<span class="badge" style="font-size:.7rem; background:#7f1d1d; color:#fff; margin-right:4px;" title="{{ partner.suspended_reason }}">🚫 موقوف</span>{% endif %}
                     {% if partner.partner_type == 'BOTH' %}
                     <span class="badge badge-info" style="font-size: 0.7rem; background: #00bcd4; color: #fff; margin-right: 4px;">عميل ومورد</span>
                     {% endif %}

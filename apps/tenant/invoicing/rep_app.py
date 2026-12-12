@@ -144,6 +144,7 @@ def _customer_info(p):
             'wht_rate': f'{p.default_deduct_tax.rate.normalize():f}' if p.is_taxable and p.default_deduct_tax_id else '',
             'balance': str(bal), 'credit_limit': str(limit),
             'payment_terms_days': int(p.payment_terms_days or 0), 'payment_terms_basis': p.payment_terms_basis,
+            'suspended': p.suspended_reason if p.is_suspended else '',
             'credit_left': str(max(limit - bal, ZERO)) if limit > 0 else ''}
 
 
@@ -334,7 +335,8 @@ def customers(request):
     if request.GET.get('json'):
         return JsonResponse({'total': total, 'items': [
             {'id': r['p'].id, 'name': r['p'].name, 'mobile': r['p'].mobile or r['p'].phone, 'mine': r['p'].mine,
-             'balance': str(r['balance'])} for r in rows]})
+             'balance': str(r['balance']),
+             'suspended': r['p'].suspended_reason if r['p'].is_suspended else ''} for r in rows]})
     return render(request, 'rep_app/customers.html', _ctx(
         request, 'customers', title='العملاء', rows=rows, q=q, total=total,
         can_add=request.user.has_perm('partners.add_partner')))

@@ -218,7 +218,8 @@ def office_sale_customers(request):
     qs = Partner.objects.filter(partner_type__in=['CUSTOMER', 'BOTH'], is_active=True, is_rep_shortage=False)
     if q:
         qs = qs.filter(Q(name__icontains=q) | Q(phone__icontains=q) | Q(mobile__icontains=q))
-    return JsonResponse({'results': [{'id': p.pk, 'name': p.name, 'phone': p.mobile or p.phone or ''}
+    return JsonResponse({'results': [{'id': p.pk, 'name': p.name, 'phone': p.mobile or p.phone or '',
+                                      'suspended': p.suspended_reason if p.is_suspended else ''}
                                      for p in qs.order_by('name')[:20]]})
 
 

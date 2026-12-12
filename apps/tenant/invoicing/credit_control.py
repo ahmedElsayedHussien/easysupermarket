@@ -1,7 +1,7 @@
 """
-التحكم في الآجل على مستوى العميل: no more credit for a customer whose open invoices are overdue by more than
-SystemSetting.credit_overdue_block_days (0 = off). Cash is never stopped. A user holding
-invoicing.override_overdue_block may go through (recorded in the AuditLog) — never the rep from his van.
+التحكم في الآجل على مستوى العميل: the customer's credit limit (check_credit_limit). Lateness never blocks a sale by
+itself — it shows in the reports only; a customer is stopped by hand («إيقاف» on his card, partners.suspension).
+worst_overdue is for display (the office sale's customer panel).
 """
 from decimal import Decimal
 
@@ -22,34 +22,6 @@ def worst_overdue(partner, block_days):
         return None
     r = max(late, key=lambda x: (x['days_overdue'], -x['invoice'].id))
     return r['days_overdue'], r['invoice'], money(r['outstanding'])
-
-
-def _is_van_sale(invoice):
-    rep = invoice.sales_rep if invoice.sales_rep_id else None
-    return rep is not None and rep.van_warehouse_id and rep.van_warehouse_id == invoice.warehouse_id
-
-
-def check_overdue_block(invoice, user, new_credit):
-    """Refuse ``new_credit`` (> 0) on ``invoice`` when its customer has an invoice overdue past the setting.
-    A user with invoicing.override_overdue_block goes through and it is logged; a sale from a rep's van never."""
-    from apps.tenant.core.models import SystemSetting
-    if money(new_credit or ZERO) <= 0 or not invoice.partner_id:
-        return
-    block_days = int(getattr(SystemSetting.get_settings(), 'credit_overdue_block_days', 0) or 0)
-    if block_days <= 0:
-        return
-    worst = worst_overdue(invoice.partner, block_days)
-    if worst is None:
-        return
-    days, late_invoice, outstanding = worst
-    detail = f'أقدم فاتورة متأخرة {late_invoice.invoice_number} — الباقي عليها {outstanding:,.2f}'
-    if (user is not None and getattr(user, 'is_authenticated', False) and not _is_van_sale(invoice)
-            and user.has_perm('invoicing.override_overdue_block')):
-        from apps.tenant.core.audit import _write
-        _write('UPDATE', invoice, changes={'تجاوز منع الآجل (عميل متأخر)': [
-            f'متأخر {days} يوم — {detail}', f'بيع آجل {money(new_credit):,.2f}']}, user=user)
-        return
-    raise ValidationError(f'العميل عنده فواتير متأخرة بـ {days} يوم — حصّل الأول. {detail}.')
 
 
 def check_credit_limit(partner, new_credit, user=None, invoice=None):

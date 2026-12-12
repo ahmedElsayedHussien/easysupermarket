@@ -464,7 +464,7 @@ def save_office_sale(data, user, invoice=None):
 
 def post_office_sale(invoice, user):
     """Post an office draft: the customer's credit limit (overridable by invoicing.override_overdue_block, logged),
-    then confirm_invoice — stock, the rep's credit limit, the overdue block, the bonus. Returns the posted invoice."""
+    then confirm_invoice — stock, the rep's credit limit, a suspended customer («إيقاف»), the bonus. Returns the posted invoice."""
     from apps.tenant.core.settings_helpers import is_date_locked, lock_error_message
     from apps.tenant.services.invoice_service import confirm_invoice
     from .credit_control import check_credit_limit
@@ -584,7 +584,7 @@ CONVERT_HINT = ' — تقدر تفتحه كفاتورة بيع من المكتب
 def convert_quotation(quotation, user, discount_reason=None):
     """«تحويل» a quotation: the office invoice's own path, on credit, in one transaction — save_office_sale with its
     lines and quoted prices (linked to it), then post_office_sale. So every rule of a sale applies: the credit limit
-    and the overdue block, no credit to the walk-in customer, a quotation confirmed, valid and for that customer,
+    and a suspended customer («إيقاف»), no credit to the walk-in customer, a quotation confirmed, valid and for that customer,
     the discount cap, no van, the bonus earned.
     ``discount_reason``: the confirmation's «سبب الخصم», for the lines discounted above the setting.
     Returns the posted invoice; ValidationError (nothing saved) with a hint to open it as an office sale."""

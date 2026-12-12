@@ -1841,6 +1841,8 @@ def complete_sale(request):
         return _sale_json_response(confirmed_invoice, deduplicated=deduplicated)
     except _SaleAbort as e:
         return JsonResponse({'success': False, 'error': str(e)}, status=e.status)
+    except ValidationError as e:
+        return JsonResponse({'success': False, 'error': ' '.join(e.messages)})
     except Exception as e:
         return JsonResponse({'success': False, 'error': str(e)})
 

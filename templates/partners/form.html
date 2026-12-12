@@ -65,6 +65,10 @@
             </div>
             {% endif %}
 
+            {% if partner.pk and partner.is_suspended %}
+            <div class="alert alert-danger mb-3" id="suspendedBanner">🚫 موقوف: {{ partner.suspended_reason }}
+                <small class="d-block">أوقفه {{ partner.suspended_by|default:"—" }} — {{ partner.suspended_at|date:"Y-m-d H:i" }}. البيع{% if partner.partner_type == 'SUPPLIER' %} والشراء{% endif %} ممنوع؛ السندات والمرتجعات والتسويات شغالة.</small></div>
+            {% endif %}
             {% if partner.pk %}<div class="mb-3" style="display:flex; gap:.5rem; flex-wrap:wrap;">
                 <a href="{% url 'partners:partner_ledger' partner.pk %}" class="btn btn-sm btn-ghost">📑 كشف حساب</a>
                 <a href="{% url 'partners:partner_invoices_statement' partner.pk %}" class="btn btn-sm btn-ghost">🧾 كشف فواتير</a>
@@ -190,6 +194,21 @@
                 <button type="submit" class="btn btn-orange" style="box-shadow: 0 4px 15px rgba(255, 115, 0, 0.4); padding: 0.6rem 2rem; font-size: 1rem; font-weight: bold;">💾 حفظ البيانات</button>
             </div>
         </form>
+        {% if partner.pk and perms.partners.suspend_partner and not partner.is_cash_customer %}
+        <form method="post" action="{% url 'partners:partner_suspension' partner.pk %}" id="suspensionForm" class="mt-3"
+              style="border:1px dashed var(--border-bright); border-radius:10px; padding:.7rem 1rem; display:flex; gap:.6rem; align-items:center; flex-wrap:wrap;">
+            {% csrf_token %}
+            {% if partner.is_suspended %}
+            <input type="hidden" name="action" value="unsuspend">
+            <span>🚫 موقوف: {{ partner.suspended_reason }}</span>
+            <button type="submit" class="btn btn-sm btn-success" style="margin-inline-start:auto;">✅ إلغاء الإيقاف</button>
+            {% else %}
+            <input type="hidden" name="action" value="suspend">
+            <input type="text" name="reason" class="form-control form-control-sm" style="max-width:24rem;" placeholder="سبب الإيقاف (لازم)" required>
+            <button type="submit" class="btn btn-sm btn-neon-red" onclick="return confirm('إيقاف الشريك ده؟ البيع{% if partner.partner_type == 'SUPPLIER' %} / الشراء{% endif %} هيتمنع لحد ما حد يلغي الإيقاف.');">🚫 إيقاف</button>
+            {% endif %}
+        </form>
+        {% endif %}
     </div>
 </div>
 
