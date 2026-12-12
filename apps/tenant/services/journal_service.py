@@ -47,25 +47,26 @@ PAYMENT_FEES_CODE = '5305'
 POS_ROUNDING_CODE = '5115'
 
 
-def _get_system_account(code: str):
-    """
-    Fetches an Account by its code.
-
-    Args:
-        code: Account code string (e.g., '1110')
-
-    Returns:
-        Account instance
-
-    Raises:
-        ValueError: If the account does not exist
-    """
+def find_system_account(code):
+    """The account a system operation posts to, or None: the one the admin mapped it to (ربط الحسابات), else the
+    active account on its default code. Every lookup of a system account goes through here (never
+    Account.objects.filter(code=…) — a mapping would be missed)."""
     from apps.tenant.accounting.models import Account
     from apps.tenant.accounting.account_mapping import mapped_account
     acc = mapped_account(code)               # the admin may have pointed this operation to another account
     if acc:
         return acc
-    acc = Account.objects.filter(code=code, is_active=True).first()
+    return Account.objects.filter(code=code, is_active=True).first()
+
+
+def _get_system_account(code: str):
+    """
+    The account of a system operation (find_system_account).
+
+    Raises:
+        ValueError: If the account does not exist
+    """
+    acc = find_system_account(code)
     if acc:
         return acc
 

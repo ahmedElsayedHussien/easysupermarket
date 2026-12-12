@@ -17,6 +17,7 @@ def _get_operating_expense_account_ids():
     Excludes COGS (Cost of Goods Sold) accounts which belong in Gross Profit.
     """
     from apps.tenant.accounting.models import Account
+    from apps.tenant.services.journal_service import find_system_account
     # 1. Any account with account_type == EXPENSE
     expense_account_ids = set(Account.objects.filter(account_type=Account.EXPENSE).values_list('id', flat=True))
 
@@ -28,10 +29,12 @@ def _get_operating_expense_account_ids():
     # 3. Exclude COGS accounts (تكلفة البضاعة المباعة) - uses is_cogs=True flag
     cogs_account_ids = set(Account.objects.filter(id__in=expense_account_ids, is_cogs=True).values_list('id', flat=True))
     if not cogs_account_ids:
-        cogs_account_ids = set(Account.objects.filter(code__in=['5100', '5105']).values_list('id', flat=True))
-    
-    # Also exclude contra-purchases/returns (5110) if present
-    cogs_account_ids.update(Account.objects.filter(id__in=expense_account_ids, code='5110').values_list('id', flat=True))
+        cogs_account_ids = {acc.pk for acc in map(find_system_account, ('5100', '5105')) if acc}
+
+    # Also exclude contra-purchases/returns (5110, by its mapping) if present
+    returns = find_system_account('5110')
+    if returns is not None and returns.pk in expense_account_ids:
+        cogs_account_ids.add(returns.pk)
 
     return expense_account_ids - cogs_account_ids
 

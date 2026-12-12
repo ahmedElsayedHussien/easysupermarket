@@ -9,7 +9,6 @@ from decimal import Decimal
 from django.core.management.base import BaseCommand
 from django.db.models import DecimalField, F, Sum
 
-from apps.tenant.accounting.models import Account
 from apps.tenant.inventory.models import InventoryBatch, Warehouse
 
 
@@ -18,8 +17,8 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         # 1. Total ledger balance for Account 1140 & its descendants
-        inv_acc = Account.objects.filter(code='1140').first()
-        ledger_balance = inv_acc.current_balance if inv_acc else Decimal('0.0000')
+        from apps.tenant.inventory.stock_value import inventory_ledger_balance
+        ledger_balance = inventory_ledger_balance()      # 1140 or what it is mapped to (ربط الحسابات)
 
         # 2. Total batches value across all warehouses
         batches_qs = InventoryBatch.objects.exclude(quantity_remaining=Decimal('0'))

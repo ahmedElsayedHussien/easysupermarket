@@ -414,7 +414,7 @@ def create_partner_account(sender, instance, created, **kwargs):
     fields_to_update = {}
     
     # 1. Receivable account for customers (Parent: 1130 ذمم مدينة - عملاء)
-    has_valid_receivable = instance.receivable_account and getattr(instance.receivable_account, 'code', None) not in ('1130', '1210')
+    has_valid_receivable = instance.receivable_account and getattr(instance.receivable_account, 'code', None) != '1130'
     if instance.is_customer:
         if not has_valid_receivable:
             # a missing parent account refuses the save (never swallowed)
@@ -468,7 +468,7 @@ def create_partner_account(sender, instance, created, **kwargs):
                 instance.payable_account.save(update_fields=['name'])
 
     # Ensure general account is set
-    if not instance.account or getattr(instance.account, 'code', None) in ('1130', '1210', '2110'):
+    if not instance.account or getattr(instance.account, 'code', None) in ('1130', '2110'):
         if 'receivable_account' in fields_to_update:
             fields_to_update['account'] = fields_to_update['receivable_account']
         elif instance.receivable_account:

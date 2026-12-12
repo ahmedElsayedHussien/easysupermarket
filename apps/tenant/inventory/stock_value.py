@@ -63,11 +63,34 @@ def stock_on_hand_value():
     return batches + serials
 
 
-def inventory_account_ids():
-    """1140 and its sub-accounts."""
+def inventory_accounts():
+    """The inventory accounts: the one sales and purchases post to (1140 or what the admin mapped it to — ربط
+    الحسابات) and its sub-accounts; and the default 1140 tree too when the mapping moved away from it (what it
+    holds from before is still stock)."""
     from apps.tenant.accounting.models import Account
-    root = Account.objects.filter(code=INVENTORY_ACCOUNT).first()
-    return list(root.get_descendants(include_self=True).values_list('pk', flat=True)) if root else []
+    from apps.tenant.services.journal_service import find_system_account
+    ids = set()
+    roots = [find_system_account(INVENTORY_ACCOUNT)]
+    roots += list(Account.objects.filter(code=INVENTORY_ACCOUNT).exclude(pk__in=[r.pk for r in roots if r]))
+    for root in roots:
+        if root is not None:
+            ids.update(root.get_descendants(include_self=True).values_list('pk', flat=True))
+    return ids
+
+
+def inventory_account_ids():
+    """The inventory accounts' ids (inventory_accounts)."""
+    return list(inventory_accounts())
+
+
+def inventory_ledger_balance():
+    """The posted balance (debit − credit) of the inventory accounts — what stock_on_hand_value() must equal."""
+    from django.db.models import Sum
+    from apps.tenant.accounting.models import JournalEntry, JournalItem
+    sums = JournalItem.objects.filter(account_id__in=inventory_accounts(), entry__status=JournalEntry.POSTED) \
+        .aggregate(d=Sum('debit'), c=Sum('credit'))
+    from apps.tenant.core.money import unit
+    return unit((sums['d'] or ZERO) - (sums['c'] or ZERO))
 
 
 class _Operation:

@@ -52,12 +52,10 @@ def inventory_gap():
     day can't be rebuilt exactly; the check is the current one, made at closing."""
     from django.db.models import DecimalField, F
     from apps.tenant.inventory.models import InventoryBatch
-    from .account_mapping import mapped_account
-    from .models import Account
+    from apps.tenant.inventory.stock_value import inventory_ledger_balance
     stock = InventoryBatch.objects.exclude(quantity_remaining=0).aggregate(
         v=Sum(F('quantity_remaining') * F('unit_cost'), output_field=DecimalField(max_digits=22, decimal_places=4)))['v'] or ZERO
-    acc = mapped_account('1140') or Account.objects.filter(code='1140').first()
-    ledger = acc.current_balance if acc else ZERO
+    ledger = inventory_ledger_balance()                # 1140 or what it is mapped to (ربط الحسابات)
     return stock, ledger, stock - ledger
 
 

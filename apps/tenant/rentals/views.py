@@ -49,11 +49,8 @@ class EquipmentCreateView(CustomPermissionRequiredMixin, CreateView):
                 cost = self.object.purchase_cost or 0
                 if cost > 0:
                     source = cd.get('cost_source') or 'OPENING'
-                    from apps.tenant.accounting.account_mapping import mapped_account
-                    from apps.tenant.accounting.models import Account
-                    from .models import _get_or_create_account
-                    asset_acc = mapped_account('1215') or _get_or_create_account('1215', 'معدات التأجير',
-                                                                                 Account.ASSET, '1200')
+                    from .models import _system_account
+                    asset_acc = _system_account('1215')
                     asset = FixedAsset.objects.create(
                         name=self.object.name, category=FixedAsset.AssetCategory.EQUIPMENT,
                         purchase_date=cd.get('purchase_date') or self.object.opening_balance_date or timezone.localdate(),

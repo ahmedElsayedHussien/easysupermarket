@@ -16,39 +16,10 @@ logger = logging.getLogger(__name__)
 ZERO = Decimal('0')
 
 
-def _get_or_create_account(code, name, account_type, parent_code=None):
-    """
-    Return the account with this code, seeding the standard chart first (via
-    _get_system_account) and creating it under parent_code as a last resort.
-    """
-    from apps.tenant.accounting.models import Account
-    acc = Account.objects.filter(code=code).first()
-    if acc:
-        return acc
-    try:
-        from apps.tenant.services.journal_service import _get_system_account
-        with transaction.atomic():  # savepoint: a failing seed must not abort the outer transaction
-            acc = _get_system_account(code)
-        if acc:
-            return acc
-    except Exception:
-        logger.warning('rentals: system account %s not found by mapping — falling back to the code', code,
-                       exc_info=True)
-    parent = None
-    if parent_code:
-        parent = Account.objects.filter(code=parent_code).first()
-        if parent is None:
-            try:
-                from apps.tenant.services.journal_service import _get_system_account
-                with transaction.atomic():
-                    parent = _get_system_account(parent_code)
-            except Exception:
-                parent = None
-    acc, _ = Account.objects.get_or_create(
-        code=code,
-        defaults={'name': name, 'account_type': account_type, 'parent': parent, 'is_active': True},
-    )
-    return acc
+def _system_account(code):
+    """A system account (its mapping first), created from the default chart when missing."""
+    from apps.tenant.core.management.commands.setup_chart_of_accounts import ensure_system_account
+    return ensure_system_account(code)
 
 
 def _rental_document_lines(rental):
@@ -107,7 +78,6 @@ class Equipment(models.Model):
         return f"{self.name} ({self.code})"
 
     def post_opening_balance(self, user=None):
-        from apps.tenant.accounting.models import Account
         from apps.tenant.accounting.posting import post_entry
 
         cost = Decimal(str(self.purchase_cost or 0))
@@ -121,20 +91,9 @@ class Equipment(models.Model):
             # 1. Rental equipment is a FIXED asset → 1215 under 1200 (أصول ثابتة).
             #    Older versions created '1110-EQ' under 1110 (cash) by mistake: if it
             #    exists, keep its balance but move it under fixed assets.
-            fixed_assets_parent = _get_or_create_account('1200', 'أصول ثابتة', Account.ASSET, '1000')
-            from apps.tenant.accounting.account_mapping import mapped_account
-            asset_account = mapped_account('1215') or Account.objects.filter(code='1215').first()
-            if not asset_account:
-                legacy = Account.objects.filter(code='1110-EQ').first()
-                if legacy:
-                    if legacy.parent_id != fixed_assets_parent.id:
-                        legacy.parent = fixed_assets_parent
-                        legacy.save()
-                    asset_account = legacy
-                else:
-                    asset_account = _get_or_create_account('1215', 'معدات التأجير', Account.ASSET, '1200')
+            asset_account = _system_account('1215')          # the legacy 1110-EQ answers for it, moved under 1200
             # 2. 3999 = Opening balances & capital adjustments (standard chart)
-            equity_account = _get_or_create_account('3999', 'أرصدة افتتاحية وتسويات رأس المال', Account.EQUITY, '3000')
+            equity_account = _system_account('3999')
             if not asset_account or not equity_account:
                 return  # Can't post
             desc = f'رصيد افتتاحي لمعدة الإيجار: {self.name} ({self.code})'
@@ -225,7 +184,7 @@ class Rental(models.Model):
         if acc:
             return acc
         # Fixed code 4140 under revenue root 4000
-        return _get_or_create_account('4140', 'إيرادات تأجير المعدات', Account.REVENUE, '4000')
+        return _system_account('4140')
 
     @property
     def total_with_vat(self):
@@ -333,7 +292,6 @@ class Rental(models.Model):
             raise ValidationError('مبلغ المرتجع لا يمكن أن يكون سالباً.')
         if refund_method not in ('none', 'cash', 'account_balance'):
             raise ValidationError('طريقة التسوية غير صالحة.')
-        from apps.tenant.accounting.models import Account
 
         with transaction.atomic():
             # Lock the contract row and re-check status to avoid double posting on double submit
@@ -378,7 +336,7 @@ class Rental(models.Model):
                       **{k: v for k, v in docs.items() if v is not None}}
 
             if penalty_amount > 0:
-                penalty_revenue_acc = _get_or_create_account('4220', 'إيرادات غرامات وتأخيرات', Account.REVENUE, '4000')
+                penalty_revenue_acc = _system_account('4220')
                 desc = f'غرامة تأخير/تلف معدة ({name}) على العميل {self.customer.name} | مبلغ الغرامة: {penalty_amount} ج.م'
                 lines = [(customer_account, penalty_amount + penalty_vat, ZERO, desc),
                          (penalty_revenue_acc, ZERO, penalty_amount, desc)]

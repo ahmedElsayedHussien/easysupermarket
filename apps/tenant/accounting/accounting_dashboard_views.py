@@ -152,9 +152,8 @@ def accounting_dashboard(request):
                                     c=Coalesce(Sum('credit'), Value(ZERO), output_field=MONEY))
     ledger_diff = (totals['d'] or ZERO) - (totals['c'] or ZERO)
 
-    inv_acc = Account.objects.filter(code='1140').first()
-    inv_ledger_val = inv_acc.current_balance if inv_acc else ZERO
-    from apps.tenant.inventory.stock_value import stock_on_hand_value
+    from apps.tenant.inventory.stock_value import inventory_ledger_balance, stock_on_hand_value
+    inv_ledger_val = inventory_ledger_balance()      # 1140 or what it is mapped to (ربط الحسابات)
     inv_batches_val = stock_on_hand_value()          # the batches and the serial-numbered units in stock
     inventory_diff = inv_batches_val - inv_ledger_val
     if abs(inventory_diff) < Decimal('0.01'):

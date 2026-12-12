@@ -1,24 +1,135 @@
-import re
 from django.core.management.base import BaseCommand
 from django.conf import settings
 from apps.tenant.accounting.models import Account
+from apps.tenant.accounting.promotions_account import PROMO_CODE, PROMO_NAME, SERVICES_CODE, SERVICES_NAME
 
 import logging
 
 logger = logging.getLogger(__name__)
 
 
+# The default chart: (code, name, type, parent code, other fields). The ONE definition of every system account —
+# setup_chart_of_accounts creates it, ensure_system_account() makes a missing one from it (never a second copy of a
+# name / type / parent elsewhere).
+CHART = [
+    ('1000', 'أصول', Account.ASSET, None),
+    ('1100', 'أصول متداولة', Account.ASSET, '1000'),
+    ('1110', 'النقدية والخزينة', Account.ASSET, '1100', {'allow_reconcile': True}),
+    ('1120', 'البنوك', Account.ASSET, '1100', {'allow_reconcile': True}),
+    ('1130', 'ذمم مدينة - عملاء', Account.ASSET, '1100', {'allow_reconcile': True}),
+    ('1135', 'ذمم الموظفين والعهد', Account.ASSET, '1100', {'allow_reconcile': True}),
+    ('1140', 'المخزون', Account.ASSET, '1100'),
+    ('1145', 'دفعات مقدمة للموردين', Account.ASSET, '1100', {'allow_reconcile': True}),
+    ('1146', 'صيانة تحت التنفيذ (قطع على تذاكر مفتوحة)', Account.ASSET, '1100'),
+    ('1150', 'عهد نقدية', Account.ASSET, '1100', {'allow_reconcile': True}),
+    ('1152', 'مصروفات مدفوعة مقدماً', Account.ASSET, '1100'),
+    ('1155', 'ضريبة خصم من المنبع لنا (مدينة)', Account.ASSET, '1100', {'allow_reconcile': True}),
+    ('1157', 'مستحقات شركات التحصيل الوسيطة (فوري، أمان…)', Account.ASSET, '1100', {'allow_reconcile': True}),
+    ('1160', 'المحافظ الإلكترونية', Account.ASSET, '1100', {'allow_reconcile': True}),
+    ('1170', 'ماكينات الدفع الإلكتروني (POS)', Account.ASSET, '1100', {'allow_reconcile': True}),
+    ('1180', 'أوراق قبض - حافظة الشيكات', Account.ASSET, '1100', {'allow_reconcile': True}),
+    ('1185', 'شيكات برسم التحصيل', Account.ASSET, '1100', {'allow_reconcile': True}),
+    ('1190', 'ضريبة القيمة المضافة - مدخلات (مشتريات)', Account.ASSET, '1100'),
+    ('1195', 'نقدية بالطريق بين الفروع', Account.ASSET, '1100', {'allow_reconcile': True}),
+    ('1200', 'أصول ثابتة', Account.ASSET, '1000'),
+    ('1210', 'الأصول الثابتة والآلات', Account.ASSET, '1200'),
+    ('1215', 'معدات التأجير', Account.ASSET, '1200'),
+    ('1220', 'مجمع الإهلاك', Account.ASSET, '1200', {'is_contra': True}),
+    ('2000', 'خصوم', Account.LIABILITY, None),
+    ('2100', 'خصوم متداولة', Account.LIABILITY, '2000'),
+    ('2110', 'ذمم دائنة - موردون', Account.LIABILITY, '2100', {'allow_reconcile': True}),
+    ('2120', 'ضريبة الخصم والإضافة', Account.LIABILITY, '2100'),
+    ('2130', 'ضريبة القيمة المضافة - مخرجات (مبيعات)', Account.LIABILITY, '2100'),
+    ('2135', 'ضريبة القيمة المضافة المستحقة السداد', Account.LIABILITY, '2100'),
+    ('2140', 'مصروفات مستحقة الدفع', Account.LIABILITY, '2100'),
+    ('2150', 'أرصدة دائنة أخرى وتأمينات', Account.LIABILITY, '2100'),
+    ('2155', 'دفعات مقدمة من العملاء', Account.LIABILITY, '2100', {'allow_reconcile': True}),
+    ('2160', 'الرواتب والأجور المستحقة', Account.LIABILITY, '2100'),
+    ('2165', 'التأمينات الاجتماعية المستحقة', Account.LIABILITY, '2100'),
+    ('2166', 'ضريبة كسب العمل المستحقة', Account.LIABILITY, '2100'),
+    ('2167', 'عمولات موظفين مستحقة', Account.LIABILITY, '2100'),
+    ('2170', 'أوراق دفع (شيكات برسم السداد)', Account.LIABILITY, '2100', {'allow_reconcile': True}),
+    ('2180', 'أقساط قروض قصيرة الأجل ومستحقة', Account.LIABILITY, '2100', {'allow_reconcile': True}),
+    ('2200', 'خصوم طويلة الأجل', Account.LIABILITY, '2000'),
+    ('2210', 'قروض وتسهيلات بنكية طويلة الأجل', Account.LIABILITY, '2200'),
+    ('3000', 'حقوق الملكية', Account.EQUITY, None),
+    ('3100', 'رأس المال', Account.EQUITY, '3000'),
+    ('3200', 'أرباح محتجزة', Account.EQUITY, '3000'),
+    ('3300', 'ملخص الدخل', Account.EQUITY, '3000'),
+    ('3400', 'جاري الشركاء', Account.EQUITY, '3000', {'allow_reconcile': True, 'allow_direct_payment': True}),
+    ('3410', 'مسحوبات الشريك', Account.EQUITY, '3000', {'allow_reconcile': True, 'allow_direct_payment': True}),
+    ('3999', 'أرصدة افتتاحية وتسويات رأس المال', Account.EQUITY, '3000'),
+    ('4000', 'إيرادات', Account.REVENUE, None),
+    ('4100', 'المبيعات', Account.REVENUE, '4000'),
+    ('4110', 'إيرادات المصنعيات والخدمات', Account.REVENUE, '4000'),
+    ('4120', 'مردودات ومسموحات المبيعات', Account.REVENUE, '4000', {'is_contra_revenue': True}),
+    ('4130', 'خصم مسموح به', Account.REVENUE, '4000', {'is_contra_revenue': True}),
+    ('4140', 'إيرادات تأجير المعدات', Account.REVENUE, '4000'),
+    ('4200', 'إيرادات أخرى', Account.REVENUE, '4000'),
+    ('4210', 'خصم مكتسب (موردين)', Account.REVENUE, '4000'),
+    ('4220', 'إيرادات غرامات وتأخيرات', Account.REVENUE, '4000'),
+    ('4230', 'أرباح بيع واستبعاد أصول ثابتة', Account.REVENUE, '4000'),
+    ('4240', 'إيرادات عمولات خدمات الدفع', Account.REVENUE, '4000'),
+    ('4300', 'إيرادات الصيانة والمصنعيات', Account.REVENUE, '4000'),
+    ('4999', 'أرباح وإيرادات فروق جرد وتسويات بالزيادة', Account.REVENUE, '4000'),
+    ('5000', 'مصروفات', Account.EXPENSE, None, {'allow_direct_payment': False}),
+    ('5100', 'تكلفة البضاعة المباعة', Account.EXPENSE, '5000', {'is_cogs': True, 'allow_direct_payment': False}),
+    ('5105', 'تكلفة قطع الغيار المستهلكة في الصيانة', Account.EXPENSE, '5000', {'is_cogs': True, 'allow_direct_payment': False}),
+    ('5110', 'مردودات ومسموحات المشتريات', Account.EXPENSE, '5000', {'allow_direct_payment': False, 'is_contra': True}),
+    ('5115', 'فروق تقريب نقطة البيع', Account.EXPENSE, '5000', {'allow_direct_payment': False}),
+    ('5200', 'مصاريف تشغيلية', Account.EXPENSE, '5000', {'allow_direct_payment': False}),
+    ('5210', 'رواتب وأجور', Account.EXPENSE, '5200', {'allow_direct_payment': True}),
+    ('5212', 'حصة المنشأة في التأمينات الاجتماعية', Account.EXPENSE, '5200'),
+    ('5215', 'مصروف عمولات الموظفين', Account.EXPENSE, '5200', {'allow_direct_payment': True}),
+    ('5220', 'مصروف الإهلاك', Account.EXPENSE, '5200', {'allow_direct_payment': False}),
+    ('5230', 'مصاريف إيجار مقرات ومستودعات', Account.EXPENSE, '5200', {'allow_direct_payment': True}),
+    ('5240', 'مصاريف مرافق (كهرباء ومياه وإنترنت)', Account.EXPENSE, '5200', {'allow_direct_payment': True}),
+    ('5241', 'مصروف كهرباء', Account.EXPENSE, '5200', {'allow_direct_payment': True}),
+    ('5242', 'مصروف مياه', Account.EXPENSE, '5200', {'allow_direct_payment': True}),
+    ('5250', 'مصاريف تالف وهالك وعجز مخزون', Account.EXPENSE, '5200', {'allow_direct_payment': False}),
+    ('5300', 'مصاريف إدارية وعمولات بنكية', Account.EXPENSE, '5000', {'allow_direct_payment': False}),
+    ('5305', 'عمولات ماكينات الدفع والمحافظ والبنوك', Account.EXPENSE, '5300', {'allow_direct_payment': False}),
+    ('5306', 'رسوم تحصيل الشركات الوسيطة', Account.EXPENSE, '5300', {'allow_direct_payment': False}),
+    ('5310', 'مصاريف صيانة ونظافة المقرات', Account.EXPENSE, '5300', {'allow_direct_payment': True}),
+    ('5320', 'مصاريف دعاية وإعلان وتسويق', Account.EXPENSE, '5300', {'allow_direct_payment': True}),
+    ('5330', 'مصاريف ضيافة ومستلزمات', Account.EXPENSE, '5300', {'allow_direct_payment': True}),
+    ('5331', 'مصروف بوفية', Account.EXPENSE, '5300', {'allow_direct_payment': True}),
+    ('5332', 'مصروف تغذية', Account.EXPENSE, '5300', {'allow_direct_payment': True}),
+    ('5340', 'تبرعات وإعانات', Account.EXPENSE, '5300', {'allow_direct_payment': True}),
+    ('5350', 'مصاريف انتقالات ومواصلات', Account.EXPENSE, '5300', {'allow_direct_payment': True}),
+    ('5360', 'مصاريف رسوم واشتراكات حكومية وتراخيص', Account.EXPENSE, '5300', {'allow_direct_payment': True}),
+    ('5370', 'خسائر بيع واستبعاد أصول ثابتة', Account.EXPENSE, '5300', {'allow_direct_payment': False}),
+    ('5400', 'عجز وزيادة الخزينة (الورديات)', Account.EXPENSE, '5000', {'allow_direct_payment': False}),
+    ('5500', 'مصاريف فوائد وتمويل بنكي', Account.EXPENSE, '5000', {'allow_direct_payment': False}),
+]
+# Added to an existing chart and found by their MAPPING (accounting.promotions_account): a company may already have
+# an account on the code made by hand for something else — never in default_chart_codes (their code is not locked).
+MAPPED_CHART = [
+    (PROMO_CODE, PROMO_NAME, Account.EXPENSE, '5200', {'allow_direct_payment': False}),
+    (SERVICES_CODE, SERVICES_NAME, Account.EXPENSE, '5200', {'allow_direct_payment': False}),
+]
+# Older versions made the rental equipment account '1110-EQ' under cash: it answers for 1215 (moved under 1200).
+LEGACY_CODES = {'1215': '1110-EQ'}
+
+
+def chart_entry(code):
+    """(code, name, type, parent code, other fields) of a default-chart account, or None."""
+    for row in CHART + MAPPED_CHART:
+        if row[0] == str(code):
+            return row
+    return None
+
+
+def chart_defaults(code, parent=None):
+    """The create() fields of a chart account (name, type, the given parent, the other fields)."""
+    _, name, account_type, _, *extra = chart_entry(code)
+    return {'name': name, 'account_type': account_type, 'parent': parent, **(extra[0] if extra else {})}
+
+
 def default_chart_codes():
-    """Every code this setup creates — read from this very file, so the list never drifts from it. The system looks
-    these accounts up by code, so their code is locked (Account.save)."""
-    global _CODES
-    if _CODES is None:
-        src = open(__file__, encoding='utf-8').read()
-        _CODES = frozenset(re.findall(r"get_or_create\(code='(\d+)'", src))
-    return _CODES
-
-
-_CODES = None
+    """Every code this setup creates (CHART). The system looks these accounts up by code, so their code is locked
+    (Account.save)."""
+    return frozenset(row[0] for row in CHART)
 
 
 def _get_or_create(code, defaults):
@@ -46,138 +157,72 @@ def _get_or_create(code, defaults):
         return None, False
 
 
+def _create_from_chart(code):
+    """The account on ``code`` (or its mapped one), created from CHART when missing, its parent first."""
+    row = chart_entry(code)
+    parent = None
+    if row[3]:
+        parent = _create_from_chart(row[3])
+        if parent is None:
+            return None
+    defaults = chart_defaults(code, parent)
+    if parent is None:
+        defaults.pop('parent')                      # a root of the chart (1000, 2000 …)
+    return _get_or_create(code, defaults)[0]
+
+
+def ensure_system_account(code):
+    """A system account, made when missing: the account the admin mapped the operation to (ربط الحسابات), else the
+    one on its code (reactivated: the system posts to it), else created from the default chart's own definition
+    (CHART — its name, type and parent, the parent made first). Raises ValueError for a code not in the chart."""
+    from apps.tenant.services.journal_service import find_system_account
+    code = str(code)
+    if chart_entry(code) is None:
+        raise ValueError(f'الكود {code} مش من حسابات النظام.')
+    acc = find_system_account(code)
+    if acc is None and code in LEGACY_CODES:
+        acc = Account.objects.filter(code=LEGACY_CODES[code]).first()
+        if acc is not None:
+            parent = ensure_system_account(chart_entry(code)[3])
+            if acc.parent_id != parent.pk:
+                acc.parent = parent
+                acc.save()
+    if acc is None:
+        acc = Account.objects.filter(code=code).first() or _create_from_chart(code)
+    if acc is not None and not acc.is_active:
+        acc.is_active = True
+        acc.save(update_fields=['is_active'])
+    return acc
+
+
 def setup_chart_of_accounts_data():
     """
     Core function to populate standard Chart of Accounts.
     Safe to execute within any active database / tenant schema or standalone SQLite.
     """
-    # 1000 ASSETS
-    assets, _ = _get_or_create(code='1000', defaults={'name': 'أصول', 'account_type': Account.ASSET})
-    curr_assets, _ = _get_or_create(code='1100', defaults={'name': 'أصول متداولة', 'account_type': Account.ASSET, 'parent': assets})
-    _get_or_create(code='1110', defaults={'name': 'النقدية والخزينة', 'account_type': Account.ASSET, 'parent': curr_assets, 'allow_reconcile': True})
-    _get_or_create(code='1120', defaults={'name': 'البنوك', 'account_type': Account.ASSET, 'parent': curr_assets, 'allow_reconcile': True})
-    _get_or_create(code='1130', defaults={'name': 'ذمم مدينة - عملاء', 'account_type': Account.ASSET, 'parent': curr_assets, 'allow_reconcile': True})
-    _get_or_create(code='1135', defaults={'name': 'ذمم الموظفين والعهد', 'account_type': Account.ASSET, 'parent': curr_assets, 'allow_reconcile': True})
-    _get_or_create(code='1140', defaults={'name': 'المخزون', 'account_type': Account.ASSET, 'parent': curr_assets})
-    _get_or_create(code='1145', defaults={'name': 'دفعات مقدمة للموردين', 'account_type': Account.ASSET, 'parent': curr_assets, 'allow_reconcile': True})
-    _get_or_create(code='1146', defaults={'name': 'صيانة تحت التنفيذ (قطع على تذاكر مفتوحة)', 'account_type': Account.ASSET, 'parent': curr_assets})
-    _get_or_create(code='1150', defaults={'name': 'عهد نقدية', 'account_type': Account.ASSET, 'parent': curr_assets, 'allow_reconcile': True})
-    _get_or_create(code='1152', defaults={'name': 'مصروفات مدفوعة مقدماً', 'account_type': Account.ASSET, 'parent': curr_assets})
-    _get_or_create(code='1155', defaults={'name': 'ضريبة خصم من المنبع لنا (مدينة)', 'account_type': Account.ASSET, 'parent': curr_assets, 'allow_reconcile': True})
-    _get_or_create(code='1157', defaults={'name': 'مستحقات شركات التحصيل الوسيطة (فوري، أمان…)', 'account_type': Account.ASSET, 'parent': curr_assets, 'allow_reconcile': True})
-    _get_or_create(code='1160', defaults={'name': 'المحافظ الإلكترونية', 'account_type': Account.ASSET, 'parent': curr_assets, 'allow_reconcile': True})
-    _get_or_create(code='1170', defaults={'name': 'ماكينات الدفع الإلكتروني (POS)', 'account_type': Account.ASSET, 'parent': curr_assets, 'allow_reconcile': True})
-    _get_or_create(code='1180', defaults={'name': 'أوراق قبض - حافظة الشيكات', 'account_type': Account.ASSET, 'parent': curr_assets, 'allow_reconcile': True})
-    _get_or_create(code='1185', defaults={'name': 'شيكات برسم التحصيل', 'account_type': Account.ASSET, 'parent': curr_assets, 'allow_reconcile': True})
-    _get_or_create(code='1190', defaults={'name': 'ضريبة القيمة المضافة - مدخلات (مشتريات)', 'account_type': Account.ASSET, 'parent': curr_assets})
-    # Inter-branch transfers: cash sent by one branch until the other confirms receipt
-    _get_or_create(code='1195', defaults={'name': 'نقدية بالطريق بين الفروع', 'account_type': Account.ASSET, 'parent': curr_assets, 'allow_reconcile': True})
-    
-    fix_assets, _ = _get_or_create(code='1200', defaults={'name': 'أصول ثابتة', 'account_type': Account.ASSET, 'parent': assets})
-    _get_or_create(code='1210', defaults={'name': 'الأصول الثابتة والآلات', 'account_type': Account.ASSET, 'parent': fix_assets})
-    # Rental equipment. Legacy tenants have it as '1110-EQ' wrongly placed under cash (1110): move it.
-    if not Account.objects.filter(code='1110-EQ').exists():
-        _get_or_create(code='1215', defaults={'name': 'معدات التأجير', 'account_type': Account.ASSET, 'parent': fix_assets})
-    Account.objects.filter(code='1110-EQ').exclude(parent=fix_assets).update(parent=fix_assets)
-    _get_or_create(code='1220', defaults={'name': 'مجمع الإهلاك', 'account_type': Account.ASSET, 'parent': fix_assets, 'is_contra': True})
+    made = {}
+    for code, _, _, parent_code, *_ in CHART:
+        if code in LEGACY_CODES and Account.objects.filter(code=LEGACY_CODES[code]).exists():
+            continue                                # the legacy account answers for it (moved below)
+        if parent_code is not None and made.get(parent_code) is None:
+            logger.warning('chart setup: account %s not created — its parent account is missing.', code)
+            made[code] = Account.objects.filter(code=code).first()
+            continue
+        defaults = chart_defaults(code, made.get(parent_code))
+        if parent_code is None:
+            defaults.pop('parent')
+        made[code], _ = _get_or_create(code=code, defaults=defaults)
+    for code, legacy in LEGACY_CODES.items():
+        parent = made.get(chart_entry(code)[3])
+        if parent is not None:
+            Account.objects.filter(code=legacy).exclude(parent=parent).update(parent=parent)
 
-    # 2000 LIABILITIES
-    liab, _ = _get_or_create(code='2000', defaults={'name': 'خصوم', 'account_type': Account.LIABILITY})
-    curr_liab, _ = _get_or_create(code='2100', defaults={'name': 'خصوم متداولة', 'account_type': Account.LIABILITY, 'parent': liab})
-    _get_or_create(code='2110', defaults={'name': 'ذمم دائنة - موردون', 'account_type': Account.LIABILITY, 'parent': curr_liab, 'allow_reconcile': True})
-    _get_or_create(code='2120', defaults={'name': 'ضريبة الخصم والإضافة', 'account_type': Account.LIABILITY, 'parent': curr_liab})
-    _get_or_create(code='2130', defaults={'name': 'ضريبة القيمة المضافة - مخرجات (مبيعات)', 'account_type': Account.LIABILITY, 'parent': curr_liab})
-    _get_or_create(code='2135', defaults={'name': 'ضريبة القيمة المضافة المستحقة السداد', 'account_type': Account.LIABILITY, 'parent': curr_liab})
-    _get_or_create(code='2140', defaults={'name': 'مصروفات مستحقة الدفع', 'account_type': Account.LIABILITY, 'parent': curr_liab})
-    _get_or_create(code='2150', defaults={'name': 'أرصدة دائنة أخرى وتأمينات', 'account_type': Account.LIABILITY, 'parent': curr_liab})
-    _get_or_create(code='2155', defaults={'name': 'دفعات مقدمة من العملاء', 'account_type': Account.LIABILITY, 'parent': curr_liab, 'allow_reconcile': True})
-    _get_or_create(code='2160', defaults={'name': 'الرواتب والأجور المستحقة', 'account_type': Account.LIABILITY, 'parent': curr_liab})
-    _get_or_create(code='2165', defaults={'name': 'التأمينات الاجتماعية المستحقة', 'account_type': Account.LIABILITY, 'parent': curr_liab})
-    _get_or_create(code='2166', defaults={'name': 'ضريبة كسب العمل المستحقة', 'account_type': Account.LIABILITY, 'parent': curr_liab})
-    _get_or_create(code='2167', defaults={'name': 'عمولات موظفين مستحقة', 'account_type': Account.LIABILITY, 'parent': curr_liab})
-    _get_or_create(code='2170', defaults={'name': 'أوراق دفع (شيكات برسم السداد)', 'account_type': Account.LIABILITY, 'parent': curr_liab, 'allow_reconcile': True})
-    _get_or_create(code='2180', defaults={'name': 'أقساط قروض قصيرة الأجل ومستحقة', 'account_type': Account.LIABILITY, 'parent': curr_liab, 'allow_reconcile': True})
-
-    long_liab, _ = _get_or_create(code='2200', defaults={'name': 'خصوم طويلة الأجل', 'account_type': Account.LIABILITY, 'parent': liab})
-    _get_or_create(code='2210', defaults={'name': 'قروض وتسهيلات بنكية طويلة الأجل', 'account_type': Account.LIABILITY, 'parent': long_liab})
-
-    # 3000 EQUITY
-    equity, _ = _get_or_create(code='3000', defaults={'name': 'حقوق الملكية', 'account_type': Account.EQUITY})
-    _get_or_create(code='3100', defaults={'name': 'رأس المال', 'account_type': Account.EQUITY, 'parent': equity})
-    _get_or_create(code='3200', defaults={'name': 'أرباح محتجزة', 'account_type': Account.EQUITY, 'parent': equity})
-    _get_or_create(code='3300', defaults={'name': 'ملخص الدخل', 'account_type': Account.EQUITY, 'parent': equity})
-    _get_or_create(code='3400', defaults={'name': 'جاري الشركاء', 'account_type': Account.EQUITY, 'parent': equity, 'allow_reconcile': True, 'allow_direct_payment': True})
-    _get_or_create(code='3410', defaults={'name': 'مسحوبات الشريك', 'account_type': Account.EQUITY, 'parent': equity, 'allow_reconcile': True, 'allow_direct_payment': True})
-    _get_or_create(code='3999', defaults={'name': 'أرصدة افتتاحية وتسويات رأس المال', 'account_type': Account.EQUITY, 'parent': equity})
-
-    # 4000 REVENUE
-    rev, _ = _get_or_create(code='4000', defaults={'name': 'إيرادات', 'account_type': Account.REVENUE})
-    _get_or_create(code='4100', defaults={'name': 'المبيعات', 'account_type': Account.REVENUE, 'parent': rev})
-    _get_or_create(code='4110', defaults={'name': 'إيرادات المصنعيات والخدمات', 'account_type': Account.REVENUE, 'parent': rev})
-    _get_or_create(code='4120', defaults={'name': 'مردودات ومسموحات المبيعات', 'account_type': Account.REVENUE, 'parent': rev, 'is_contra_revenue': True})
-    _get_or_create(code='4130', defaults={'name': 'خصم مسموح به', 'account_type': Account.REVENUE, 'parent': rev, 'is_contra_revenue': True})
-    _get_or_create(code='4140', defaults={'name': 'إيرادات تأجير المعدات', 'account_type': Account.REVENUE, 'parent': rev})
-    _get_or_create(code='4200', defaults={'name': 'إيرادات أخرى', 'account_type': Account.REVENUE, 'parent': rev})
-    _get_or_create(code='4210', defaults={'name': 'خصم مكتسب (موردين)', 'account_type': Account.REVENUE, 'parent': rev})
-    _get_or_create(code='4220', defaults={'name': 'إيرادات غرامات وتأخيرات', 'account_type': Account.REVENUE, 'parent': rev})
-    _get_or_create(code='4230', defaults={'name': 'أرباح بيع واستبعاد أصول ثابتة', 'account_type': Account.REVENUE, 'parent': rev})
-    _get_or_create(code='4240', defaults={'name': 'إيرادات عمولات خدمات الدفع', 'account_type': Account.REVENUE, 'parent': rev})
-    _get_or_create(code='4300', defaults={'name': 'إيرادات الصيانة والمصنعيات', 'account_type': Account.REVENUE, 'parent': rev})
-    _get_or_create(code='4999', defaults={'name': 'أرباح وإيرادات فروق جرد وتسويات بالزيادة', 'account_type': Account.REVENUE, 'parent': rev})
-
-    # 5000 EXPENSE
-    exp, _ = _get_or_create(code='5000', defaults={'name': 'مصروفات', 'account_type': Account.EXPENSE, 'allow_direct_payment': False})
-    _get_or_create(code='5100', defaults={'name': 'تكلفة البضاعة المباعة', 'account_type': Account.EXPENSE, 'parent': exp, 'is_cogs': True, 'allow_direct_payment': False})
-    _get_or_create(code='5105', defaults={'name': 'تكلفة قطع الغيار المستهلكة في الصيانة', 'account_type': Account.EXPENSE, 'parent': exp, 'is_cogs': True, 'allow_direct_payment': False})
-    _get_or_create(code='5110', defaults={'name': 'مردودات ومسموحات المشتريات', 'account_type': Account.EXPENSE, 'parent': exp, 'allow_direct_payment': False, 'is_contra': True})
-    _get_or_create(code='5115', defaults={'name': 'فروق تقريب نقطة البيع', 'account_type': Account.EXPENSE, 'parent': exp, 'allow_direct_payment': False})
-    
-    op_exp, _ = _get_or_create(code='5200', defaults={'name': 'مصاريف تشغيلية', 'account_type': Account.EXPENSE, 'parent': exp, 'allow_direct_payment': False})
-    _get_or_create(code='5210', defaults={'name': 'رواتب وأجور', 'account_type': Account.EXPENSE, 'parent': op_exp, 'allow_direct_payment': True})
-    _get_or_create(code='5212', defaults={'name': 'حصة المنشأة في التأمينات الاجتماعية', 'account_type': Account.EXPENSE, 'parent': op_exp})
-    _get_or_create(code='5215', defaults={'name': 'مصروف عمولات الموظفين', 'account_type': Account.EXPENSE, 'parent': op_exp, 'allow_direct_payment': True})
-    _get_or_create(code='5220', defaults={'name': 'مصروف الإهلاك', 'account_type': Account.EXPENSE, 'parent': op_exp, 'allow_direct_payment': False})
-    _get_or_create(code='5230', defaults={'name': 'مصاريف إيجار مقرات ومستودعات', 'account_type': Account.EXPENSE, 'parent': op_exp, 'allow_direct_payment': True})
-    _get_or_create(code='5240', defaults={'name': 'مصاريف مرافق (كهرباء ومياه وإنترنت)', 'account_type': Account.EXPENSE, 'parent': op_exp, 'allow_direct_payment': True})
-    _get_or_create(code='5241', defaults={'name': 'مصروف كهرباء', 'account_type': Account.EXPENSE, 'parent': op_exp, 'allow_direct_payment': True})
-    _get_or_create(code='5242', defaults={'name': 'مصروف مياه', 'account_type': Account.EXPENSE, 'parent': op_exp, 'allow_direct_payment': True})
-    _get_or_create(code='5250', defaults={'name': 'مصاريف تالف وهالك وعجز مخزون', 'account_type': Account.EXPENSE, 'parent': op_exp, 'allow_direct_payment': False})
-    # the cost of the free goods of «اشتري X خد Y» promotions — found by its MAPPING (5260 may be taken by hand)
-    from apps.tenant.accounting.promotions_account import ensure_promotions_account, ensure_purchased_services_account
-    ensure_promotions_account(op_exp)
+    # the cost of the free goods of «اشتري X خد Y» promotions — found by its MAPPING (5260 may be taken by hand);
     # a purchase's service lines (transport, installation…) — an expense, never the inventory account
-    ensure_purchased_services_account(op_exp)
-    
-    admin_exp, _ = _get_or_create(code='5300', defaults={'name': 'مصاريف إدارية وعمولات بنكية', 'account_type': Account.EXPENSE, 'parent': exp, 'allow_direct_payment': False})
-    _get_or_create(code='5305', defaults={'name': 'عمولات ماكينات الدفع والمحافظ والبنوك', 'account_type': Account.EXPENSE, 'parent': admin_exp, 'allow_direct_payment': False})
-    _get_or_create(code='5306', defaults={'name': 'رسوم تحصيل الشركات الوسيطة', 'account_type': Account.EXPENSE, 'parent': admin_exp, 'allow_direct_payment': False})
-    _get_or_create(code='5310', defaults={'name': 'مصاريف صيانة ونظافة المقرات', 'account_type': Account.EXPENSE, 'parent': admin_exp, 'allow_direct_payment': True})
-    _get_or_create(code='5320', defaults={'name': 'مصاريف دعاية وإعلان وتسويق', 'account_type': Account.EXPENSE, 'parent': admin_exp, 'allow_direct_payment': True})
-    _get_or_create(code='5330', defaults={'name': 'مصاريف ضيافة ومستلزمات', 'account_type': Account.EXPENSE, 'parent': admin_exp, 'allow_direct_payment': True})
-    _get_or_create(code='5331', defaults={'name': 'مصروف بوفية', 'account_type': Account.EXPENSE, 'parent': admin_exp, 'allow_direct_payment': True})
-    _get_or_create(code='5332', defaults={'name': 'مصروف تغذية', 'account_type': Account.EXPENSE, 'parent': admin_exp, 'allow_direct_payment': True})
-    _get_or_create(code='5340', defaults={'name': 'تبرعات وإعانات', 'account_type': Account.EXPENSE, 'parent': admin_exp, 'allow_direct_payment': True})
-    _get_or_create(code='5350', defaults={'name': 'مصاريف انتقالات ومواصلات', 'account_type': Account.EXPENSE, 'parent': admin_exp, 'allow_direct_payment': True})
-    _get_or_create(code='5360', defaults={'name': 'مصاريف رسوم واشتراكات حكومية وتراخيص', 'account_type': Account.EXPENSE, 'parent': admin_exp, 'allow_direct_payment': True})
-    _get_or_create(code='5370', defaults={'name': 'خسائر بيع واستبعاد أصول ثابتة', 'account_type': Account.EXPENSE, 'parent': admin_exp, 'allow_direct_payment': False})
-    _get_or_create(code='5400', defaults={'name': 'عجز وزيادة الخزينة (الورديات)', 'account_type': Account.EXPENSE, 'parent': exp, 'allow_direct_payment': False})
-    _get_or_create(code='5500', defaults={'name': 'مصاريف فوائد وتمويل بنكي', 'account_type': Account.EXPENSE, 'parent': exp, 'allow_direct_payment': False})
-
-    # التأكد من وجود الحسابات المطلوبة بالاسم في حال وجود شجرة قديمة بأكواد مختلفة
-    if not Account.objects.filter(name__icontains='بوفية').exists() and not Account.objects.filter(name__icontains='بوفيه').exists():
-        _get_or_create(code='5331', defaults={'name': 'مصروف بوفية', 'account_type': Account.EXPENSE, 'parent': admin_exp, 'allow_direct_payment': True})
-
-    if not Account.objects.filter(name__icontains='تغذية').exists():
-        _get_or_create(code='5332', defaults={'name': 'مصروف تغذية', 'account_type': Account.EXPENSE, 'parent': admin_exp, 'allow_direct_payment': True})
-
-    if not Account.objects.filter(name='مصروف كهرباء').exists() and not Account.objects.filter(name='كهرباء').exists():
-        _get_or_create(code='5241', defaults={'name': 'مصروف كهرباء', 'account_type': Account.EXPENSE, 'parent': op_exp, 'allow_direct_payment': True})
-
-    if not Account.objects.filter(name='مصروف مياه').exists() and not Account.objects.filter(name='مياه').exists():
-        _get_or_create(code='5242', defaults={'name': 'مصروف مياه', 'account_type': Account.EXPENSE, 'parent': op_exp, 'allow_direct_payment': True})
-
-    if not Account.objects.filter(name__icontains='مسحوبات الشريك').exists():
-        _get_or_create(code='3410', defaults={'name': 'مسحوبات الشريك', 'account_type': Account.EQUITY, 'parent': equity, 'allow_reconcile': True, 'allow_direct_payment': True})
+    from apps.tenant.accounting.promotions_account import ensure_promotions_account, ensure_purchased_services_account
+    if made.get('5200') is not None:
+        ensure_promotions_account(made['5200'])
+        ensure_purchased_services_account(made['5200'])
 
     Account.objects.filter(code='5360', name__contains='وااشتراكات').update(name='مصاريف رسوم واشتراكات حكومية وتراخيص')
     Account.objects.filter(code='2130', name='ضريبة القيمة المضافة').update(name='ضريبة القيمة المضافة - مخرجات (مبيعات)')

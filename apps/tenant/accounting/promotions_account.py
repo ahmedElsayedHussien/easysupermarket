@@ -56,7 +56,9 @@ def _free_code(start=5261):
 
 
 def _ensure(code, name, parent):
-    """Make sure operation ``code`` is mapped to a ``name`` account under ``parent``."""
+    """Make sure operation ``code`` is mapped to a ``name`` account under ``parent`` (its fields: the chart's
+    MAPPED_CHART — setup_chart_of_accounts.chart_defaults)."""
+    from apps.tenant.core.management.commands.setup_chart_of_accounts import chart_defaults
     from .account_mapping import clear_cache
     from .models import Account, AccountMapping
     mapping = AccountMapping.objects.filter(code=code).select_related('account').first()
@@ -65,16 +67,14 @@ def _ensure(code, name, parent):
     acc = Account.objects.filter(code=code).first()
     if acc is not None and acc.name != name:
         taken = acc
-        acc = Account.objects.filter(name=name, account_type=Account.EXPENSE).first()
+        acc = Account.objects.filter(name=name, account_type=chart_defaults(code)['account_type']).first()
         if acc is None:
             free = _free_code(int(code) + 1)
-            acc = Account.objects.create(code=free, name=name, account_type=Account.EXPENSE, parent=parent,
-                                         allow_direct_payment=False)
+            acc = Account.objects.create(code=free, **chart_defaults(code, parent))
             logger.warning('الكود %s مستخدم لحساب «%s» — حساب «%s» اتعمل على الكود %s واتربط بعملية %s.',
                            code, taken.name, name, free, code)
     elif acc is None:
-        acc = Account.objects.create(code=code, name=name, account_type=Account.EXPENSE, parent=parent,
-                                     allow_direct_payment=False)
+        acc = Account.objects.create(code=code, **chart_defaults(code, parent))
     AccountMapping.objects.create(code=code, account=acc)
     clear_cache()
     return acc

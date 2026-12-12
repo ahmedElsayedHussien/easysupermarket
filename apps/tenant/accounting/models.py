@@ -1693,17 +1693,9 @@ def create_pos_machine_account(sender, instance, created, **kwargs):
     has_valid_account = instance.account and getattr(instance.account, 'code', None) not in ['1100', '1170']
 
     if not has_valid_account:
-        from apps.tenant.services.journal_service import _get_system_account
+        from apps.tenant.core.management.commands.setup_chart_of_accounts import ensure_system_account
         try:
-            parent_acc = _get_system_account('1170')
-            if not parent_acc:
-                asset_parent = Account.objects.filter(code='1100').first()
-                parent_acc = Account.objects.create(
-                    code='1170',
-                    name='ماكينات الدفع الإلكتروني',
-                    account_type=Account.ASSET,
-                    parent=asset_parent
-                )
+            parent_acc = ensure_system_account('1170')
             acc = Account.objects.create(
                 code=f'1170-{instance.id}',
                 name=f'{instance.name}',
@@ -1946,19 +1938,9 @@ class EServiceTransaction(models.Model):
 
     @classmethod
     def revenue_account(cls):
-        """4240 - إيرادات عمولات خدمات الدفع (REVENUE under 4000), created lazily."""
-        acc = Account.objects.filter(code=cls.REVENUE_ACCOUNT_CODE).first()
-        if acc:
-            if not acc.is_active:
-                acc.is_active = True
-                acc.save(update_fields=['is_active'])
-            return acc
-        parent = Account.objects.filter(code='4000').first()
-        acc, _ = Account.objects.get_or_create(
-            code=cls.REVENUE_ACCOUNT_CODE,
-            defaults={'name': 'إيرادات عمولات خدمات الدفع', 'account_type': Account.REVENUE, 'parent': parent},
-        )
-        return acc
+        """4240 - إيرادات عمولات خدمات الدفع (by its mapping), created lazily from the chart."""
+        from apps.tenant.core.management.commands.setup_chart_of_accounts import ensure_system_account
+        return ensure_system_account(cls.REVENUE_ACCOUNT_CODE)
 
     def agent_payable_account(self):
         """The agent's (supplier's) payable ledger account; 2110 when it has none."""
@@ -2383,21 +2365,13 @@ class InternalTransfer(models.Model):
         src, dst = self.source_branch, self.destination_branch
         return bool(src and dst and src.pk != dst.pk)
 
-    @staticmethod
-    def _system_account(code, name, account_type, parent_code):
-        acc = Account.objects.filter(code=code).first()
-        if acc:
-            return acc
-        parent = Account.objects.filter(code=parent_code).first()
-        acc, _ = Account.objects.get_or_create(
-            code=code, defaults={'name': name, 'account_type': account_type, 'parent': parent})
-        return acc
-
     def transit_account(self):
-        return self._system_account(self.TRANSIT_ACCOUNT_CODE, 'نقدية بالطريق بين الفروع', Account.ASSET, '1100')
+        from apps.tenant.core.management.commands.setup_chart_of_accounts import ensure_system_account
+        return ensure_system_account(self.TRANSIT_ACCOUNT_CODE)
 
     def shortage_account(self):
-        return self._system_account(self.SHORTAGE_ACCOUNT_CODE, 'عجز وزيادة الخزينة (الورديات)', Account.EXPENSE, '5000')
+        from apps.tenant.core.management.commands.setup_chart_of_accounts import ensure_system_account
+        return ensure_system_account(self.SHORTAGE_ACCOUNT_CODE)
 
     def _post_entry(self, reference, description, lines, date=None):
         """lines: [(account, debit, credit)] -> a POSTED balanced journal entry (accounting.posting)."""
@@ -2781,41 +2755,27 @@ class Cheque(models.Model):
     @staticmethod
     def get_notes_receivable_account():
         """1180 - أوراق قبض (حافظة الشيكات)"""
-        from apps.tenant.accounting.account_mapping import mapped_account
-        acc = mapped_account('1180') or Account.objects.filter(code='1180').first()
-        if not acc:
-            curr_assets = Account.objects.filter(code='1100').first()
-            acc = Account.objects.create(code='1180', name='أوراق قبض (حافظة الشيكات)', account_type=Account.ASSET, parent=curr_assets, allow_reconcile=True)
-        return acc
+        from apps.tenant.core.management.commands.setup_chart_of_accounts import ensure_system_account
+        return ensure_system_account('1180')
 
     @staticmethod
     def get_under_collection_account():
         """1185 - شيكات برسم التحصيل (الحساب الوسيط بالبنك)"""
-        from apps.tenant.accounting.account_mapping import mapped_account
-        acc = mapped_account('1185') or Account.objects.filter(code='1185').first()
-        if not acc:
-            curr_assets = Account.objects.filter(code='1100').first()
-            acc = Account.objects.create(code='1185', name='شيكات برسم التحصيل', account_type=Account.ASSET, parent=curr_assets, allow_reconcile=True)
-        return acc
+        from apps.tenant.core.management.commands.setup_chart_of_accounts import ensure_system_account
+        return ensure_system_account('1185')
 
     @staticmethod
     def get_notes_payable_account():
         """2170 - أوراق دفع (شيكات صادرة برسم السداد)"""
-        from apps.tenant.accounting.account_mapping import mapped_account
-        acc = mapped_account('2170') or Account.objects.filter(code='2170').first()
-        if not acc:
-            curr_liab = Account.objects.filter(code='2100').first()
-            acc = Account.objects.create(code='2170', name='أوراق دفع (شيكات برسم السداد)', account_type=Account.LIABILITY, parent=curr_liab, allow_reconcile=True)
-        return acc
+        from apps.tenant.core.management.commands.setup_chart_of_accounts import ensure_system_account
+        return ensure_system_account('2170')
 
     @staticmethod
     def get_bank_expense_account():
         """5305 - عمولات ماكينات الدفع والمحافظ والبنوك (تحت 5300 - مصاريف إدارية وعمولات بنكية)"""
-        from apps.tenant.services.journal_service import _get_system_account, PAYMENT_FEES_CODE
-        if not Account.objects.filter(code='5300').exists():
-            exp = Account.objects.filter(code='5000').first()
-            Account.objects.create(code='5300', name='مصاريف إدارية وعمولات بنكية', account_type=Account.EXPENSE, parent=exp)
-        return _get_system_account(PAYMENT_FEES_CODE)
+        from apps.tenant.core.management.commands.setup_chart_of_accounts import ensure_system_account
+        from apps.tenant.services.journal_service import PAYMENT_FEES_CODE
+        return ensure_system_account(PAYMENT_FEES_CODE)
 
     def get_partner_account(self):
         """The partner's OWN account (receivable for a customer's cheque, payable for a supplier's) — never the
