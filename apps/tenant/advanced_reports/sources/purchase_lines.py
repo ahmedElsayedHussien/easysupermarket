@@ -90,9 +90,10 @@ class PurchaseLines(Dataset):
     }
 
     ratios = {
-        # the price of one base unit: a carton of 12 at 120 is 10
+        # the price of one base unit: a carton of 12 at 120 is 10 — per product only (different products'
+        # units never average: by category / supplier / month alone it is «—»)
         'avg_unit_cost': Ratio('متوسط سعر الوحدة', lambda v: safe_div(v['net_purchases'], v['qty']),
-                               ('net_purchases', 'qty')),
+                               ('net_purchases', 'qty'), needs_dims=('product',), hint='اختار الصنف كبُعد'),
         'discount_pct': Ratio('نسبة الخصم %', lambda v: safe_div(v['discount'], v['gross_purchases'], HUNDRED),
                               ('discount', 'gross_purchases'), 'pct'),
     }

@@ -179,6 +179,13 @@ class Ratio:
     format: str = 'money'
     permission: str = ''
     better: str = 'neutral'
+    # meaningful only when one of these dimensions groups the rows (a unit price mixes units otherwise):
+    # without it the value is None («—») and ``hint`` tells what to choose
+    needs_dims: tuple = ()
+    hint: str = ''
+
+    def applies(self, dims):
+        return not self.needs_dims or bool(set(dims) & set(self.needs_dims))
 
 
 def with_better(items, up=(), down=()):

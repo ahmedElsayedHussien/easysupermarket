@@ -148,6 +148,9 @@ class SalesLines(Dataset):
                         permission=COST_PERMISSION),
         'margin_pct': Ratio('الهامش %', lambda v: safe_div(v['net_sales'] - v['cost'], v['net_sales'], HUNDRED),
                             ('net_sales', 'cost'), 'pct', permission=COST_PERMISSION),
+        # the sale price of one base unit, per product only (like the purchases' avg_unit_cost)
+        'avg_unit_price': Ratio('متوسط سعر بيع الوحدة', lambda v: safe_div(v['net_sales'], v['qty']),
+                                ('net_sales', 'qty'), needs_dims=('product',), hint='اختار الصنف كبُعد'),
         'avg_invoice': Ratio('متوسط الفاتورة', lambda v: safe_div(v['net_sales'], v['invoices']),
                              ('net_sales', 'invoices')),
         'below_list_pct': Ratio('أقل من سعر القايمة %', lambda v: safe_div(v['below_list'], v['list_value'], HUNDRED),

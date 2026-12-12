@@ -108,6 +108,36 @@ class PurchaseLinesTests(Base):
         self.assertEqual(round(row['values']['avg_unit_cost'], 4), D('10.3333'))
         assertInventoryMatchesLedger(self)
 
+    def test_the_unit_price_only_when_the_product_groups_the_rows(self):
+        """A unit price mixes units without the product: «—» and the hint, in purchases and in sales."""
+        with_units(self.w, 'PURCHASE', [(self.juice, 1, 120, self.carton), (self.juice, 6, 11, None)])
+        make_invoice(self.w, 'PURCHASE', lines=[(self.w.product, 10, 5)], payment_type='CREDIT')
+        hint = 'اختار الصنف كبُعد'
+        for dataset, ratio, extra in (('purchase_lines', 'avg_unit_cost', 'net_purchases'),
+                                      ('sales_lines', 'avg_unit_price', 'net_sales')):
+            if dataset == 'sales_lines':
+                make_invoice(self.w, lines=[(self.juice, 4, 11), (self.w.product, 2, 7)], payment_type='CASH')
+            by_product = self.engine(dataset, 'product', ['qty', extra, ratio], period='today')
+            self.assertTrue(all(r['values'][ratio] is not None for r in by_product.rows), dataset)
+            self.assertIsNone(by_product.totals[ratio])                        # the total mixes the products
+            self.assertEqual(by_product.columns[-1].hint, '')
+            juice = next(r for r in by_product.rows if r['keys'][0][1] == self.juice.pk)
+            self.assertEqual(juice['values'][ratio], juice['values'][extra] / juice['values']['qty'])
+
+            for d1 in ('category', 'month'):
+                mixed = self.engine(dataset, d1, ['qty', extra, ratio], period='today')
+                self.assertTrue(all(r['values'][ratio] is None for r in mixed.rows), (dataset, d1))
+                self.assertEqual(mixed.columns[-1].hint, hint)
+
+            two = self.engine(dataset, 'month', ['qty', extra, ratio], d2='product', period='today')
+            self.assertTrue(all(r['values'][ratio] is not None for r in two.rows))
+            self.assertTrue(all(r['values'][ratio] is None for r in two.group_totals))     # the month alone
+
+            r = self.client.get(screen_url(Selection(dataset, d1='category', measures=['qty', extra, ratio],
+                                                     period='today')))
+            self.assertContains(r, hint)
+        assertInventoryMatchesLedger(self)
+
     def test_every_purchase_preset_opens(self):
         make_invoice(self.w, 'PURCHASE', lines=[(self.w.product, 10, 5)], payment_type='CREDIT')
         for key, p in PRESETS.items():

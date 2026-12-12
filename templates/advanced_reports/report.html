@@ -183,7 +183,7 @@ document.addEventListener('DOMContentLoaded', function () {
 <table class="data-table" id="adv-table">
     <thead>
         <tr>
-            {% for c in table_cols %}<th{% if c.kind == 'num' %} style="text-align: left;" data-measure="{{ c.column.key }}"{% endif %} data-col="{{ c.key }}">{{ c.label }}</th>{% endfor %}
+            {% for c in table_cols %}<th{% if c.kind == 'num' %} style="text-align: left;" data-measure="{{ c.column.key }}"{% endif %} data-col="{{ c.key }}">{{ c.label }}{% if c.column.hint %}<br><small class="text-muted" title="الرقم ده بيخلط أصناف مختلفة الوحدات من غير الصنف">💡 {{ c.column.hint }}</small>{% endif %}</th>{% endfor %}
         </tr>
     </thead>
     <tbody>

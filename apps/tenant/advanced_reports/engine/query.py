@@ -30,6 +30,7 @@ class Column:
     format: str
     is_ratio: bool = False
     better: str = 'neutral'               # up / down / neutral: the colour of a change (Measure.better)
+    hint: str = ''                        # a ratio not meaningful for the chosen dimensions: what to choose
 
 
 @dataclass
@@ -117,10 +118,12 @@ def _search(qs, ds, text):
     return qs.filter(q)
 
 
-def _ratios(ds, keys, values):
+def _ratios(ds, keys, values, dims=()):
+    """The ratios of one row grouped by ``dims`` (() = a total over everything)."""
     for k in keys:
         if k in ds.ratios:
-            values[k] = ds.ratios[k].fn(values)
+            ratio = ds.ratios[k]
+            values[k] = ratio.fn(values) if ratio.applies(dims) else None
     return values
 
 
@@ -176,7 +179,7 @@ def _query(ds, qs, dims, needed, ratio_keys, sort='', desc=True, top=0, limit=SC
         values = {k: r[f'm_{k}'] if r[f'm_{k}'] is not None else Decimal('0') for k in plain}
         for k in nonzero:
             values[k] = counts[k].get(tuple(r[f'g_{d}'] for d in dims), 0)
-        _ratios(ds, ratio_keys, values)
+        _ratios(ds, ratio_keys, values, dims)
         keys = [(k, r[f'g_{k}'], ds.dimensions[k].label_of(r[f'g_{k}'], r.get(f'l_{k}'))) for k in dims]
         rows.append({'keys': keys, 'values': values, 'compare': {},
                      'attrs': {k: [r[f'a_{k}__{a}'] for a in attrs.get(k, [])] for k in dims if attrs.get(k)}})
@@ -218,7 +221,7 @@ def _query_parts(ds, parts, dims, needed, ratio_keys, sort='', desc=True, top=0,
                     values[k] = (values.get(k) or Decimal('0')) + (r['values'].get(k) or Decimal('0'))
     rows = list(merged.values())
     for r in rows:
-        _ratios(ds, ratio_keys, r['values'])
+        _ratios(ds, ratio_keys, r['values'], dims)
     if sort:
         none_last = Decimal('-1e30') if desc else Decimal('1e30')
         rows.sort(key=lambda x: x['values'].get(sort) if x['values'].get(sort) is not None else none_last,
@@ -292,7 +295,9 @@ def _run(selection, request, limit):
             if n not in needed:
                 needed.append(n)
     columns = [Column(k, (ds.ratios.get(k) or ds.measures[k]).label, (ds.ratios.get(k) or ds.measures[k]).format,
-                      k in ds.ratios, (ds.ratios.get(k) or ds.measures[k]).better) for k in shown]
+                      k in ds.ratios, (ds.ratios.get(k) or ds.measures[k]).better,
+                      ds.ratios[k].hint if k in ds.ratios and not ds.ratios[k].applies(dims) else '')
+               for k in shown]
 
     date_from, date_to = periods.resolve_for(ds, selection.period, selection.date_from, selection.date_to)
     filters = _parsed_filters(ds, selection)
