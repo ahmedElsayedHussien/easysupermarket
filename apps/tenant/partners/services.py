@@ -88,7 +88,6 @@ def get_partner_full_statement(partner, start_date=None, end_date=None):
     الرصيد = مدين − دائن (موجب: عليه لنا، سالب: له علينا) ويطابق ميزان المراجعة دايماً.
     """
     from apps.tenant.accounting.models import Cheque, EServiceTransaction
-    from apps.tenant.partners.models import Payment
 
     account_ids = [a for a in _accounts(partner) if a]
     start, end = _as_date(start_date), _as_date(end_date)
@@ -115,7 +114,6 @@ def get_partner_full_statement(partner, start_date=None, end_date=None):
     eservices = {x.pk: x for x in EServiceTransaction.objects.filter(pk__in=by_model.get('eservicetransaction', ()))
                  .select_related('pos_machine', 'ewallet')}
     vouchers = {v.journal_entry_id: v for v in Voucher.objects.filter(journal_entry_id__in=entry_ids)}
-    payments = {p.journal_entry_id: p for p in Payment.objects.filter(journal_entry_id__in=entry_ids)}
     cheque_stage = {}
     stage_fields = (('entry_receive_issue', 'issue'), ('entry_deposit', 'deposit'), ('entry_clearance', 'clear'),
                     ('entry_bounce', 'bounce'), ('entry_endorse', 'endorse'))
@@ -194,12 +192,6 @@ def get_partner_full_statement(partner, start_date=None, end_date=None):
         elif e.pk == partner.opening_journal_entry_id or e.reference.startswith(f'OPENING-PRT-{partner.pk}'):
             t.update(doc_type='رصيد أول مدة (افتتاحي)', badge_type='opening', reference=f'OPN-{partner.pk}',
                      url=None, description=f'رصيد أول مدة افتتاحي للشريك: {partner.name}')
-        elif e.pk in payments:
-            p = payments[e.pk]
-            receipt = p.payment_type == 'RECEIPT'
-            t.update(doc_type='سند قبض دفعات' if receipt else 'سند صرف دفعات',
-                     badge_type='receipt' if receipt else 'payment', reference=p.reference, url=None,
-                     description=p.notes or e.description)
         else:
             # a manual entry on the partner's account (write-off, allowed discount, offset…) or any other document
             t.update(doc_type='قيد يومية', badge_type='journal', reference=e.reference,

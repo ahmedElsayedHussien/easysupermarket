@@ -1,8 +1,7 @@
 """
-Partners models: Partner (Customer/Supplier) and Payment.
+Partners models: Partner (Customer/Supplier). Receipts / payments are accounting.Voucher (the legacy partners.Payment was removed: 0018).
 
 Partner is a unified model for both customers and suppliers.
-Payment tracks cash/card/bank transactions and links to the journal.
 """
 from django.utils import timezone
 from django.core.exceptions import ValidationError
@@ -298,8 +297,7 @@ class Partner(models.Model):
                                          or self.opening_balance_type == self.OPENING_DEBIT):
                 opening = self.opening_balance if self.opening_balance_type == self.OPENING_DEBIT else -self.opening_balance
             inv = _credit_invoice_sums(self, 'SALE', 'RETURN_SALE')
-            receipts = (self.payments.filter(payment_type='RECEIPT', status='POSTED').aggregate(s=Sum('amount'))['s'] or Z) \
-                + (self.vouchers.filter(voucher_type='RECEIPT', status='POSTED').aggregate(s=Sum('amount'))['s'] or Z) \
+            receipts = (self.vouchers.filter(voucher_type='RECEIPT', status='POSTED').aggregate(s=Sum('amount'))['s'] or Z) \
                 + (self.cheques.filter(cheque_type='RECEIVABLE').exclude(status__in=['BOUNCED', 'CANCELLED'])
                    .aggregate(s=Sum('amount'))['s'] or Z)
             cust = opening + inv['doc'] + inv['doc_split'] - inv['ret'] - inv['ret_split'] - receipts
@@ -309,8 +307,7 @@ class Partner(models.Model):
                                          or self.opening_balance_type == self.OPENING_CREDIT):
                 opening = self.opening_balance if self.opening_balance_type == self.OPENING_CREDIT else -self.opening_balance
             inv = _credit_invoice_sums(self, 'PURCHASE', 'RETURN_PURCHASE')
-            paid = (self.payments.filter(payment_type='PAYMENT', status='POSTED').aggregate(s=Sum('amount'))['s'] or Z) \
-                + (self.vouchers.filter(voucher_type='PAYMENT', status='POSTED').aggregate(s=Sum('amount'))['s'] or Z) \
+            paid = (self.vouchers.filter(voucher_type='PAYMENT', status='POSTED').aggregate(s=Sum('amount'))['s'] or Z) \
                 + (self.cheques.filter(cheque_type='PAYABLE', status__in=['ISSUED', 'CLEARED'])
                    .aggregate(s=Sum('amount'))['s'] or Z)
             es = self.eservice_recharges.filter(transaction_type=EServiceTransaction.MERCHANT_RECHARGE,
@@ -404,135 +401,6 @@ class Partner(models.Model):
         entry.post(document=self)
         Partner.objects.filter(id=self.id).update(opening_journal_entry=entry)
         self.opening_journal_entry = entry
-
-
-# ---------------------------------------------------------------------------
-# Payment (legacy: receipts / payments are accounting.Voucher now — kept for old rows)
-# ---------------------------------------------------------------------------
-
-def _generate_payment_reference(year=None):
-    """
-    Generates a unique payment reference like PAY-2024-00001 (race-safe).
-    Must be called inside the transaction that saves the Payment (see Payment.save).
-    """
-    from apps.tenant.core.sequences import next_sequence, max_numeric_suffix
-    year = year or timezone.localdate().year
-    prefix = f'PAY-{year}-'
-    num = next_sequence(f'partner_payment:{prefix}', seed=lambda: max_numeric_suffix(Payment.objects.all(), 'reference', prefix))
-    return f'{prefix}{num:05d}'
-
-
-class Payment(models.Model):
-    """
-    A financial payment or receipt transaction.
-
-    RECEIPT: Money received from a customer.
-    PAYMENT: Money paid to a supplier.
-
-    Each Payment creates a corresponding JournalEntry when posted.
-    """
-    RECEIPT = 'RECEIPT'
-    PAYMENT = 'PAYMENT'
-
-    PAYMENT_TYPE_CHOICES = [
-        (RECEIPT, 'تحصيل من عميل'),
-        (PAYMENT, 'دفع لمورد'),
-    ]
-
-    CASH = 'CASH'
-    CARD = 'CARD'
-    BANK = 'BANK'
-
-    METHOD_CHOICES = [
-        (CASH, 'نقدي'),
-        (CARD, 'بطاقة'),
-        (BANK, 'تحويل بنكي'),
-    ]
-
-    DRAFT = 'DRAFT'
-    POSTED = 'POSTED'
-
-    STATUS_CHOICES = [
-        (DRAFT, 'مسودة'),
-        (POSTED, 'مرحّل'),
-    ]
-
-    payment_type = models.CharField(
-        max_length=10, choices=PAYMENT_TYPE_CHOICES, verbose_name='نوع العملية'
-    )
-    partner = models.ForeignKey(
-        Partner,
-        on_delete=models.PROTECT,
-        related_name='payments',
-        verbose_name='الشريك'
-    )
-    branch = models.ForeignKey(
-        'core.Branch',
-        on_delete=models.PROTECT,
-        related_name='payments',
-        verbose_name='الفرع'
-    )
-    amount = models.DecimalField(
-        max_digits=18, decimal_places=4, verbose_name='المبلغ'
-    )
-    date = models.DateField(verbose_name='التاريخ')
-    method = models.CharField(
-        max_length=10, choices=METHOD_CHOICES, default=CASH, verbose_name='طريقة الدفع'
-    )
-    reference = models.CharField(
-        max_length=30, unique=True, blank=True, verbose_name='رقم المرجع'
-    )
-    journal_entry = models.ForeignKey(
-        'accounting.JournalEntry',
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name='payments',
-        verbose_name='القيد المحاسبي'
-    )
-    notes = models.TextField(blank=True, verbose_name='ملاحظات')
-    status = models.CharField(
-        max_length=10, choices=STATUS_CHOICES, default=DRAFT, verbose_name='الحالة'
-    )
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        verbose_name = 'دفعة'
-        verbose_name_plural = 'الدفعات'
-        ordering = ['-date', '-created_at']
-
-    def __str__(self):
-        return f'{self.reference} - {self.partner.name} - {self.amount}'
-
-    LOCKED_MSG = 'الدفعة مرحّلة ومينفعش تتعدّل أو تتمسح.'
-
-    def save(self, *args, **kwargs):
-        from django.core.exceptions import ValidationError
-        if self.pk and not self._state.adding:
-            old = Payment.objects.filter(pk=self.pk).values('status', 'amount', 'partner_id', 'date',
-                                                             'payment_type').first()
-            if old and old['status'] == self.POSTED and any(
-                    old[f] != getattr(self, f) for f in ('status', 'amount', 'partner_id', 'date', 'payment_type')):
-                raise ValidationError(self.LOCKED_MSG)
-        if not self.reference:
-            from django.db import transaction
-            with transaction.atomic():
-                self.reference = _generate_payment_reference((self.date or timezone.localdate()).year)
-                super().save(*args, **kwargs)
-            return
-        super().save(*args, **kwargs)
-
-    def delete(self, *args, **kwargs):
-        from django.core.exceptions import ValidationError
-        if Payment.objects.filter(pk=self.pk, status=self.POSTED).exists():
-            raise ValidationError(self.LOCKED_MSG)
-        return super().delete(*args, **kwargs)
-
-    def clean(self):
-        from django.core.exceptions import ValidationError
-        if self.amount <= 0:
-            raise ValidationError('المبلغ يجب أن يكون أكبر من صفر.')
 
 
 import logging

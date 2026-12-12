@@ -1,7 +1,7 @@
 from django.shortcuts import render, redirect, get_object_or_404
 from decimal import Decimal, InvalidOperation
 from django.contrib.auth.decorators import login_required
-from .models import Partner, Payment
+from .models import Partner
 from apps.tenant.core.decorators import custom_permission_required
 
 ZERO = Decimal('0')

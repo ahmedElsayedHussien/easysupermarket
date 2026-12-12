@@ -63,12 +63,11 @@ def inventory_gap():
 
 def pre_close_checks(start_after, until):
     """What stops closing (start_after, until] — for close_until and close_year alike: draft entries, draft documents
-    dated in it (invoices, vouchers, transfers, expenses, e-services, payments), inter-branch transfers sent in it and
+    dated in it (invoices, vouchers, transfers, expenses, e-services), inter-branch transfers sent in it and
     still in transit, POS shifts opened in it and still open, van loading / unloading orders of it approved but not
     issued / received. Returns (blocking messages, inventory message or None) — the stock / ledger gap is the only
     one a user may close through, saying so explicitly."""
     from apps.tenant.invoicing.models import Invoice, LoadingOrder, POSSession, UnloadingOrder
-    from apps.tenant.partners.models import Payment
     from .models import EServiceTransaction, Expense, InternalTransfer, JournalEntry, Voucher
     fix = 'رحّلها أو الغيها قبل الإقفال'
     checks = [
@@ -84,8 +83,6 @@ def pre_close_checks(start_after, until):
          'expense_number', 'مصروف مسودة', fix),
         (_in_period(EServiceTransaction.objects.filter(status=EServiceTransaction.DRAFT), 'date', start_after, until),
          'transaction_number', 'عملية خدمات إلكترونية مسودة', fix),
-        (_in_period(Payment.objects.filter(status=Payment.DRAFT), 'date', start_after, until),
-         'reference', 'دفعة شريك مسودة', fix),
         (_in_period(InternalTransfer.objects.filter(status=InternalTransfer.IN_TRANSIT), 'sent_at__date',
                     start_after, until),
          'transfer_number', 'تحويل بين فروع لسه بالطريق', 'الفرع التاني يستلمه أو يرفضه قبل الإقفال'),

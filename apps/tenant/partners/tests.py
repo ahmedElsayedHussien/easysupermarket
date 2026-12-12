@@ -47,7 +47,7 @@ class StatementItemTotalsTests(TestCase):
 
 
 class PartnerCardTests(TestCase):
-    """Tax / national id checked on the card; the e-invoice address saved; legacy Payment frozen once posted."""
+    """Tax / national id checked on the card; the e-invoice address saved."""
     @classmethod
     def setUpTestData(cls):
         cls.w = build_world()
@@ -73,16 +73,3 @@ class PartnerCardTests(TestCase):
         c = Partner.objects.get(pk=self.w.customer.id)
         self.assertEqual((c.tax_id, c.eta_governate, c.eta_region_city, c.address, c.eta_building_number),
                          ('123456789', 'القاهرة', 'مدينة نصر', 'شارع عباس العقاد', '5'))
-
-    def test_legacy_payment_frozen_when_posted(self):
-        import datetime
-        from django.core.exceptions import ValidationError
-        from apps.tenant.partners.models import Payment
-        p = Payment.objects.create(payment_type=Payment.RECEIPT, partner=self.w.customer, branch=self.w.branch,
-                                   amount=D('10'), date=datetime.date(2025, 6, 1), status=Payment.POSTED)
-        self.assertTrue(p.reference.startswith('PAY-2025-'))
-        p.amount = D('99')
-        with self.assertRaises(ValidationError):
-            p.save()
-        with self.assertRaises(ValidationError):
-            p.delete()
