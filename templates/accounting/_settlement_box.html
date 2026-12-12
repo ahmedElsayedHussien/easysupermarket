@@ -1,0 +1,127 @@
+{% comment %}
+«التسويات» of a settling document (a voucher, or a return without an invoice) — the one link component.
+Needs `settle` (accounting.allocation_views.settle_context) and `can_settle` (accounting.change_voucher).
+{% endcomment %}
+{% if settle %}
+<div class="data-card settle-box" id="settleBox" style="margin-bottom:2rem; border-right:4px solid #00e5ff !important;"
+     data-locked="{{ settle.locked|yesno:'1,' }}" data-closed-msg="المستند في فترة مقفولة — التسوية / الفك هيغيّر أعمار الديون والاستحقاقات للفترة دي. تكمّل؟">
+    <h5 style="color:#00e5ff; margin-bottom:.6rem;">🔗 التسويات على الفواتير</h5>
+    <div style="display:flex; flex-wrap:wrap; gap:1.2rem; color:#fff; margin-bottom:.8rem;">
+        <span>المبلغ: <b>{{ settle.total|floatformat:"2g" }}</b></span>
+        <span>متسوّي: <b class="text-success">{{ settle.allocated|floatformat:"2g" }}</b></span>
+        <span>تحت الحساب: <b style="color:#ffd700;" id="settleLeft" data-left="{{ settle.left|stringformat:'s' }}">{{ settle.left|floatformat:"2g" }}</b></span>
+    </div>
+
+    {% if settle.rows %}
+    <div class="table-responsive">
+    <table class="table table-sm mb-2" style="color:var(--text-primary);">
+        <thead><tr><th>الفاتورة</th><th>التاريخ</th><th>الاستحقاق</th><th>المبلغ المتسوّي</th>{% if can_settle %}<th></th>{% endif %}</tr></thead>
+        <tbody>
+        {% for r in settle.rows %}
+        <tr>
+            <td><a href="{% url 'invoicing:invoice_detail' r.invoice.pk %}" style="color:#00e5ff;">{{ r.invoice.invoice_number }}</a></td>
+            <td>{{ r.invoice.date|date:"Y-m-d" }}</td>
+            <td>{{ r.invoice.due_date|default:r.invoice.date|date:"Y-m-d" }}</td>
+            <td><b>{{ r.amount|floatformat:"2g" }}</b></td>
+            {% if can_settle %}
+            <td style="white-space:nowrap;">
+                <form method="post" action="{% url 'accounting:unsettle' settle.type settle.id r.invoice.pk %}" class="settle-undo" style="display:inline;">
+                    {% csrf_token %}<input type="hidden" name="reason"><input type="hidden" name="confirm_closed">
+                    <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                    <button type="submit" class="btn btn-sm btn-outline-danger">فك</button>
+                </form>
+                <form method="post" action="{% url 'accounting:change_settlement' settle.type settle.id r.invoice.pk %}" class="settle-change" data-current="{{ r.amount|stringformat:'s' }}" style="display:inline;">
+                    {% csrf_token %}<input type="hidden" name="amount"><input type="hidden" name="reason"><input type="hidden" name="confirm_closed">
+                    <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                    <button type="submit" class="btn btn-sm btn-outline-warning">تعديل المبلغ</button>
+                </form>
+            </td>
+            {% endif %}
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    {% else %}<p class="small text-muted">مش مربوط بأي فاتورة لسه — المبلغ كله تحت الحساب.</p>{% endif %}
+
+    {% if can_settle and settle.posted and settle.left > 0 %}
+    <form method="post" action="{% url 'accounting:settle' settle.type settle.id %}" id="settleForm" style="margin-top:.6rem;">
+        {% csrf_token %}<input type="hidden" name="confirm_closed"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+        <div style="display:flex; flex-wrap:wrap; gap:.5rem; align-items:center;">
+            <strong class="text-neon-blue">سوّي على الفواتير المفتوحة</strong>
+            <span class="small text-muted" id="settleInfo"></span>
+            <button type="button" class="btn btn-sm" id="settleAuto" style="margin-inline-start:auto; background:#334155; color:#fff;">املا الأقدم أولاً</button>
+        </div>
+        <div class="table-responsive">
+        <table class="table table-sm mb-2" style="color:var(--text-primary);">
+            <thead><tr><th>الفاتورة</th><th>التاريخ</th><th>الاستحقاق</th><th>الحالة</th><th>المتبقي</th><th style="width:9rem;">المبلغ</th></tr></thead>
+            <tbody id="settleRows"><tr><td colspan="6" class="text-muted small">بيحمّل…</td></tr></tbody>
+        </table>
+        </div>
+        <button type="submit" class="btn btn-sm" style="background:#ff7300; color:#fff; font-weight:700;">✔ سوّي</button>
+    </form>
+    {% endif %}
+</div>
+<script>
+(function () {
+    var box = document.getElementById('settleBox');
+    if (!box) return;
+    function closedOk(form) {
+        if (!box.dataset.locked) return true;
+        if (!confirm(box.dataset.closedMsg)) return false;
+        form.querySelector('[name=confirm_closed]').value = '1';
+        return true;
+    }
+    box.querySelectorAll('form.settle-undo').forEach(function (f) {
+        f.addEventListener('submit', function (e) {
+            var why = prompt('سبب فك التسوية (لازم):');
+            if (!why || !why.trim() || !closedOk(f)) { e.preventDefault(); return; }
+            f.querySelector('[name=reason]').value = why.trim();
+        });
+    });
+    box.querySelectorAll('form.settle-change').forEach(function (f) {
+        f.addEventListener('submit', function (e) {
+            var cur = parseFloat(f.dataset.current) || 0;
+            var v = prompt('المبلغ الجديد للتسوية دي:', f.dataset.current);
+            if (v === null || v.trim() === '' || isNaN(parseFloat(v))) { e.preventDefault(); return; }
+            var why = '';
+            if (parseFloat(v) < cur) {
+                why = prompt('سبب تقليل التسوية (لازم):');
+                if (!why || !why.trim()) { e.preventDefault(); return; }
+            }
+            if (!closedOk(f)) { e.preventDefault(); return; }
+            f.querySelector('[name=amount]').value = v.trim();
+            f.querySelector('[name=reason]').value = (why || '').trim();
+        });
+    });
+    var form = document.getElementById('settleForm');
+    if (!form) return;
+    var rowsBox = document.getElementById('settleRows'), open = [];
+    var left = parseFloat(document.getElementById('settleLeft').dataset.left) || 0;
+    fetch('{% url "accounting:partner_open_invoices" %}?type={{ settle.voucher_type }}&partner={{ settle.partner.pk }}')
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+            open = d.rows || [];
+            rowsBox.innerHTML = '';
+            if (!open.length) { rowsBox.innerHTML = '<tr><td colspan="6" class="text-muted small">مفيش فواتير مفتوحة على الشريك ده.</td></tr>'; return; }
+            document.getElementById('settleInfo').textContent = 'مفتوح على الفواتير: ' + d.open_total;
+            open.forEach(function (r) {
+                var tr = document.createElement('tr');
+                tr.innerHTML = '<td>' + r.number + '</td><td>' + r.date + '</td><td>' + r.due + (r.days_overdue ? ' <small class="text-danger">(متأخرة ' + r.days_overdue + ' يوم)</small>' : '') + '</td>' +
+                    '<td>' + r.status + '</td><td>' + r.outstanding + '</td>' +
+                    '<td><input type="number" min="0" step="0.01" max="' + r.outstanding + '" name="alloc_' + r.id + '" class="form-control form-control-sm settle-input"></td>';
+                rowsBox.appendChild(tr);
+            });
+        });
+    document.getElementById('settleAuto').addEventListener('click', function () {
+        var rest = left;
+        rowsBox.querySelectorAll('.settle-input').forEach(function (inp, i) {
+            var o = parseFloat(open[i].outstanding) || 0, take = Math.min(o, rest);
+            inp.value = take > 0 ? take.toFixed(2) : '';
+            rest = Math.round((rest - take) * 100) / 100;
+        });
+    });
+    form.addEventListener('submit', function (e) { if (!closedOk(form)) e.preventDefault(); });
+})();
+</script>
+{% endif %}

@@ -15,6 +15,7 @@ GUARDS=(
   apps.tenant.invoicing.tests.test_invoice_integrity       # a posted invoice is fixed, the unit factor is kept
   apps.tenant.inventory.tests.test_stock_value_ledger      # movements = the subsidiary ledger of 1140 on any date; every type classified
   apps.tenant.core.tests.test_demo_data                    # a whole company through the real services: the 5 checks pass
+  apps.tenant.accounting.tests.test_settlement_guards      # settlements only via allocation_services; open − on account + other = balance
 )
 
 python manage.py test "${GUARDS[@]}" "$@" --settings=config.settings.test_pg --keepdb --noinput

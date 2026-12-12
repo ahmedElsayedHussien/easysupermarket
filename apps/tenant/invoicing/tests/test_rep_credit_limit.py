@@ -70,6 +70,10 @@ class CreditExposureTests(TestCase):
         make_invoice(self.w, invoice_type='RETURN_SALE', lines=[(self.w.product, 50, 100)], payment_type='CREDIT',
                      partner=self.c1, sales_rep=self.rep, parent_invoice=sale)
         receipt(self.w, self.c1, 10000)
+        self.assertEqual(self.used()['used'], D('75000'))     # «تحت الحساب» until someone settles it
+        from apps.tenant.accounting.allocation_services import allocate
+        from apps.tenant.accounting.models import Voucher
+        allocate(Voucher.objects.filter(partner=self.c1).latest('id'), {sale.pk: D('10000')}, self.w.admin)
         self.assertEqual(self.used()['used'], D('65000'))
 
     def test_no_limit_means_no_available_figure(self):

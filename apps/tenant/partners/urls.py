@@ -12,5 +12,6 @@ urlpatterns = [
     path('<int:pk>/edit/', views.partner_edit, name='partner_edit'),
     path('ledger/', views.partner_ledger_index, name='partner_ledger_index'),
     path('<int:pk>/ledger/', views.partner_ledger, name='partner_ledger'),
+    path('<int:pk>/invoices/', views.partner_invoices_statement, name='partner_invoices_statement'),
     path('<int:pk>/ledger/export-excel/', views.partner_ledger_export_excel, name='partner_ledger_export_excel'),
 ]

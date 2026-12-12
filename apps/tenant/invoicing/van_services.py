@@ -955,13 +955,12 @@ def rep_return(rep, user, rows, partner, refund='CREDIT', discount_pct=ZERO, not
     return obj
 
 
-def _allocate_to_rep_invoices(voucher, rep):
-    """A rep's collection pays HIS open credit invoices of that customer, oldest first (VoucherAllocation) — so it
-    always frees his own credit limit, even when the customer also owes older shop invoices. What is left over the
-    rep's invoices stays unallocated (the usual oldest-first settlement)."""
-    from apps.tenant.accounting.allocation_services import open_invoices, save_allocations
-    rows = open_invoices([voucher.partner], 'SALE', exclude_voucher_id=voucher.pk,
-                         add_back=voucher.amount)[voucher.partner_id]['rows']
+def _allocate_to_rep_invoices(voucher, rep, user=None):
+    """A rep's collection settles HIS open credit invoices of that customer, oldest first (allocate — logged with
+    who did it) — so it always frees his own credit limit, even when the customer also owes older shop invoices.
+    What is left over the rep's invoices stays «تحت الحساب» until someone settles it."""
+    from apps.tenant.accounting.allocation_services import allocate, open_invoices
+    rows = open_invoices([voucher.partner], 'SALE')[voucher.partner_id]['rows']
     left, amounts = voucher.amount, {}
     for row in rows:                                           # oldest first
         if left <= 0:
@@ -972,7 +971,7 @@ def _allocate_to_rep_invoices(voucher, rep):
         amounts[row['invoice'].id] = take
         left -= take
     if amounts:
-        save_allocations(voucher, amounts)
+        allocate(voucher, amounts, user, confirm_closed=True)
 
 
 def rep_collect(rep, user, partner, amount, notes='', idempotency_key=None):
@@ -1000,7 +999,7 @@ def rep_collect(rep, user, partner, amount, notes='', idempotency_key=None):
                 date=timezone.localdate(), idempotency_key=idem_key,
                 description=(f'تحصيل المندوب {rep_name(rep)} من {partner.name}' + (f' — {notes}' if notes else ''))[:500])
             v.confirm_voucher()
-            _allocate_to_rep_invoices(v, rep)
+            _allocate_to_rep_invoices(v, rep, user)
             return v
 
     obj, _ = run_idempotent(Voucher, parsed_key, _create_voucher)

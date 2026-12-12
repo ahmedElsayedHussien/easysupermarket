@@ -1590,6 +1590,8 @@ class Voucher(models.Model):
             locked = Voucher.objects.select_for_update(of=('self',)).select_related('pos_session', 'journal_entry').get(pk=self.pk)
             if locked.status == self.CANCELLED:
                 raise ValidationError("السند ملغي بالفعل.")
+            from .allocation_services import assert_no_live_allocation
+            assert_no_live_allocation(locked)               # undo its settlements first
             if locked.status == self.POSTED:
                 _ensure_pos_session_open(locked.pos_session, 'إلغاء')
                 if locked.rep_cash_gone():
@@ -3901,18 +3903,52 @@ class CustodyExpense(models.Model):
         verbose_name_plural = 'مصروفات العهد'
 
 
-class VoucherAllocation(models.Model):
-    """ربط سند قبض / صرف بفاتورة آجلة: الجزء ده من السند سداد للفاتورة دي.
-    (اللي مش مربوط بيتوزع تلقائياً على الأقدم أولاً — accounting.allocation_services)."""
-    voucher = models.ForeignKey(Voucher, on_delete=models.CASCADE, related_name='allocations', verbose_name='السند')
-    invoice = models.ForeignKey('invoicing.Invoice', on_delete=models.PROTECT, related_name='voucher_allocations',
+class DocumentAllocation(models.Model):
+    """«التسويات»: append-only movements linking a settling document to a credit invoice.
+
+    source: a receipt / payment voucher, or a return without an invoice (source_invoice).
+    amount > 0 = settle, < 0 = undo («فك», with its reason). The live link between a source and an invoice is the
+    net of their movements. No accounting entry — the money is already on the partner's account; this only says
+    which invoice it paid (accounting.allocation_services: allocate / unallocate, the only writers)."""
+    voucher = models.ForeignKey(Voucher, on_delete=models.PROTECT, null=True, blank=True, related_name='allocations',
+                                verbose_name='السند')
+    source_invoice = models.ForeignKey('invoicing.Invoice', on_delete=models.PROTECT, null=True, blank=True,
+                                       related_name='allocations_given', verbose_name='المرتجع')
+    invoice = models.ForeignKey('invoicing.Invoice', on_delete=models.PROTECT, related_name='settlements',
                                 verbose_name='الفاتورة')
     amount = models.DecimalField(max_digits=18, decimal_places=2, verbose_name='المبلغ')
+    reason = models.CharField(max_length=255, blank=True, default='', verbose_name='السبب')
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+                                   verbose_name='بواسطة')
+    created_at = models.DateTimeField(default=timezone.now, db_index=True, verbose_name='التوقيت')
 
     class Meta:
-        verbose_name = 'ربط سند بفاتورة'
-        verbose_name_plural = 'ربط السندات بالفواتير'
-        unique_together = ('voucher', 'invoice')
+        verbose_name = 'حركة تسوية'
+        verbose_name_plural = 'حركات التسوية'
+        ordering = ('created_at', 'id')
+        constraints = [
+            models.CheckConstraint(
+                condition=(models.Q(voucher__isnull=False, source_invoice__isnull=True)
+                           | models.Q(voucher__isnull=True, source_invoice__isnull=False)),
+                name='allocation_one_source'),
+        ]
+
+    @property
+    def source(self):
+        return self.voucher if self.voucher_id else self.source_invoice
+
+    @property
+    def source_number(self):
+        s = self.source
+        return getattr(s, 'voucher_number', None) or getattr(s, 'invoice_number', '')
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValidationError('حركات التسوية مبتتعدلش — الفك بحركة سالبة.')
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError('حركات التسوية مبتتمسحش — الفك بحركة سالبة.')
 
 
 class BankReconciliation(models.Model):

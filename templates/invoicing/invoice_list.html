@@ -90,6 +90,15 @@
                 </select>
             </div>
 
+            <!-- حالة التسوية (الآجل) -->
+            <div>
+                <label style="display: block; color: #94a3b8; font-size: 0.8rem; margin-bottom: 4px; font-weight: 600;">حالة التسوية:</label>
+                <select name="settle_status" style="width: 100%; background: #0f172a; color: white; border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 8px; padding: 0.5rem 0.8rem; font-family: 'Tajawal', sans-serif;">
+                    <option value="">الكل</option>
+                    {% for v, label in settle_choices %}<option value="{{ v }}" {% if selected_settle_status == v %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+            </div>
+
             {% if list_type == 'sales' %}
             <!-- Source Filter -->
             <div>
@@ -164,6 +173,8 @@
                     <th>البيان / ملاحظات</th>
                     <th>الفرع</th>
                     <th>الإجمالي</th>
+                    <th>المسدّد</th>
+                    <th>المتبقي</th>
                     <th style="text-align: center;">الحالة</th>
                     <th style="text-align: center;">إجراءات</th>
                 </tr>
@@ -227,7 +238,9 @@
 
                     <td style="color: #cbd5e1; font-size: 0.85rem;">{{ invoice.notes|default:"-"|truncatechars:35 }}</td>
                     <td>{{ invoice.branch.name }}</td>
-                    <td class="en" style="color: #fbbf24; font-weight: bold; white-space: nowrap;">{{ invoice.total_amount|floatformat:2 }} ج.م</td>
+ <td class="en" style="color: #fbbf24; font-weight: bold; white-space: nowrap;">{{ invoice.total_amount|floatformat:2 }} ج.م</td>
+                    <td class="en" style="white-space: nowrap;">{% if invoice.s_status %}{{ invoice.s_paid|floatformat:2 }}{% else %}—{% endif %}</td>
+                    <td class="en" style="white-space: nowrap;">{% if invoice.s_status %}<b style="color:{% if invoice.s_remaining %}#f87171{% else %}#4ade80{% endif %};">{{ invoice.s_remaining|floatformat:2 }}</b>{% else %}—{% endif %}</td>
                     
                     <!-- الحالة (Status) -->
                     <td style="text-align: center; white-space: nowrap;">
@@ -243,6 +256,7 @@
                             {% else %}
                             <span class="badge-status badge-success">مرحلة</span>
                             {% endif %}
+                        {% if invoice.s_status %}<div style="margin-top:.25rem;">{% if invoice.s_status == 'FULL' %}<span class="badge-status badge-success">متسوّاة بالكامل</span>{% elif invoice.s_status == 'PARTIAL' %}<span class="badge-status badge-warning">متسوّاة جزئيًا</span>{% else %}<span class="badge-status badge-danger">مفتوحة</span>{% endif %}</div>{% endif %}
                         {% elif invoice.status == 'DRAFT' %}
                         <span class="badge-status badge-warning">مسودة</span>
                         {% else %}

@@ -285,5 +285,6 @@ class OpenInvoicesAsOfTests(_VisitsBase):
         self.assertEqual([(r['invoice'].pk, r['outstanding']) for r in then['rows']], [(old.pk, D('100'))])
         self.assertEqual(then['balance'], D('100'))
         now = open_invoices([self.cs[1]], 'SALE')[self.cs[1].pk]
-        self.assertEqual(now['open_total'], D('120'))                    # 150 − 30 paid today
+        self.assertEqual(now['open_total'], D('150'))                    # the 30 stays «تحت الحساب»
+        self.assertEqual((now['on_account'], now['balance']), (D('30'), D('120')))
         assertInventoryMatchesLedger(self)

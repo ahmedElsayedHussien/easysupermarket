@@ -904,6 +904,16 @@ def _filter_invoices(request, base_types):
         elif status_filter in [Invoice.POSTED, Invoice.DRAFT, Invoice.CANCELLED]:
             invoices = invoices.filter(status=status_filter)
             
+    # 4b. Settlement status of the credit invoices («مفتوحة / متسوّاة جزئيًا / متسوّاة بالكامل») —
+    # accounting.allocation_services, the same figures as the invoice page and the statements
+    from apps.tenant.accounting.allocation_services import STATUS_LABELS, annotate_settlement
+    invoices = annotate_settlement(invoices)
+    settle_filter = request.GET.get('settle_status', '').strip()
+    if settle_filter in STATUS_LABELS:
+        invoices = invoices.filter(s_status=settle_filter)
+    else:
+        settle_filter = ''
+
     # 5. Date Range
     start_date = request.GET.get('start_date', '').strip()
     if start_date:
@@ -950,6 +960,8 @@ def _filter_invoices(request, base_types):
         'selected_payment_type': payment_type,
         'selected_type_filter': type_filter,
         'selected_status_filter': status_filter,
+        'selected_settle_status': settle_filter,
+        'settle_choices': list(STATUS_LABELS.items()),
         'selected_start_date': start_date,
         'selected_end_date': end_date,
         'selected_branch_id': branch_id,
@@ -1031,27 +1043,43 @@ def invoice_detail(request, invoice_id):
         'return_reasons': reasons.choices(reasons.RETURN),
         'cancel_reasons': reasons.choices(reasons.CANCEL),
     }
+    # «التسويات»: why «إلغاء» is disabled; a return without an invoice settles like a voucher (the link component)
+    from apps.tenant.accounting.allocation_services import KIND_OF_RETURN, live_allocation_lines, live_allocation_message
+    if invoice.status != Invoice.CANCELLED:
+        context['cancel_block'] = live_allocation_message(invoice)
+        context['cancel_block_lines'] = live_allocation_lines(invoice)
+    if (invoice.status == Invoice.POSTED and invoice.invoice_type in KIND_OF_RETURN
+            and not invoice.parent_invoice_id):
+        from apps.tenant.accounting.allocation_views import settle_context
+        context['settle'] = settle_context(invoice)
+        context['can_settle'] = request.user.has_perm('accounting.change_voucher')
     return render(request, 'invoicing/invoice_detail.html', context)
 
 
 def _invoice_credit_status(invoice):
-    """For a posted credit (آجل) sale / purchase: how much is still open on it and which
-    vouchers were tied to it (accounting.allocation_services)."""
-    if invoice.status != Invoice.POSTED or invoice.invoice_type not in (Invoice.SALE, Invoice.PURCHASE)             or invoice.partner_id is None:
+    """A posted credit sale / purchase: its status, what is paid and still open, and «التسويات على الفاتورة» — every
+    movement (settle / undo with its reason), from accounting.allocation_services."""
+    from django.urls import reverse
+    from apps.tenant.accounting.allocation_services import invoice_state, settled_on
+    state = invoice_state(invoice)
+    if state is None:
         return None
-    credit = invoice.total_amount if invoice.payment_type == Invoice.CREDIT else (
-        invoice.paid_credit if invoice.payment_type == Invoice.SPLIT else Decimal('0'))
-    if not credit or credit <= 0:
-        return None
-    from apps.tenant.accounting.allocation_services import open_invoices
-    data = open_invoices([invoice.partner], invoice.invoice_type)[invoice.partner_id]
-    row = next((r for r in data['rows'] if r['invoice'].id == invoice.id), None)
-    outstanding = row['outstanding'] if row else Decimal('0')
-    return {
-        'credit': credit, 'outstanding': outstanding, 'paid': credit - outstanding,
-        'days_overdue': row['days_overdue'] if row else 0,
-        'allocations': invoice.voucher_allocations.filter(voucher__status='POSTED').select_related('voucher'),
-    }
+    live = settled_on(invoice)
+    moves = list(invoice.settlements.select_related('voucher', 'source_invoice', 'created_by')
+                 .order_by('created_at', 'id'))
+    last = {}
+    for m in moves:
+        key = ('voucher', m.voucher_id) if m.voucher_id else ('return', m.source_invoice_id)
+        m.live = live.get(key, Decimal('0'))
+        m.show_undo = False
+        m.source_url = (reverse('accounting:voucher_detail', args=[m.voucher_id]) if m.voucher_id
+                        else reverse('invoicing:invoice_detail', args=[m.source_invoice_id]))
+        last[key] = m
+    for key, m in last.items():                    # «فك» once per document still linked: on its latest movement
+        m.show_undo = m.live > 0
+    from apps.tenant.core.settings_helpers import is_date_locked
+    return {**state, 'moves': moves, 'locked': bool(is_date_locked(invoice.date)),
+            'live_links': [{'key': k, 'amount': v} for k, v in live.items()]}
 
 @login_required
 @custom_permission_required('invoicing.change_invoice', redirect_url='core:main_screen')

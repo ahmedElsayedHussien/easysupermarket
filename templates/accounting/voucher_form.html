@@ -210,12 +210,12 @@
                     <div style="display:flex; flex-wrap:wrap; gap:.5rem; align-items:center;">
                         <strong class="text-neon-blue">🔗 ربط بالفواتير (اختياري)</strong>
                         <span class="small text-muted" id="allocInfo"></span>
-                        <button type="button" class="btn btn-sm" id="allocAuto" style="margin-inline-start:auto; background:#ff7300; color:#fff; font-weight:700;">توزيع تلقائي (الأقدم أولاً)</button>
+                        <button type="button" class="btn btn-sm" id="allocAuto" style="margin-inline-start:auto; background:#ff7300; color:#fff; font-weight:700;">املا الأقدم أولاً</button>
                     </div>
-                    <p class="small text-muted mb-2 mt-1">حدد السند ده سداد لأنهي فاتورة. لو سبته فاضي، المبلغ بيتوزع لوحده على الفواتير الأقدم.</p>
+                    <p class="small text-muted mb-2 mt-1">حدد السند ده سداد لأنهي فاتورة. اللي متسوّاش بيفضل «تحت الحساب» ومحدش بيقفل فاتورة لوحده — تقدر تسوّيه بعدين من صفحة السند.</p>
                     <div class="table-responsive">
                         <table class="table table-sm mb-0" style="color:var(--text-primary);">
-                            <thead><tr><th>الفاتورة</th><th>التاريخ</th><th>الاستحقاق</th><th>متأخرة</th><th>المتبقي</th><th style="width:9rem;">المبلغ من السند</th></tr></thead>
+                            <thead><tr><th>الفاتورة</th><th>التاريخ</th><th>الاستحقاق</th><th>متأخرة</th><th>الحالة</th><th>المتبقي</th><th style="width:9rem;">المبلغ من السند</th></tr></thead>
                             <tbody id="allocRows"></tbody>
                         </table>
                     </div>
@@ -577,7 +577,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 openRows.forEach(function (r) {
                     var tr = document.createElement('tr');
                     tr.innerHTML = '<td>' + r.number + '</td><td>' + r.date + '</td><td>' + r.due + '</td>' +
-                        '<td>' + (r.days_overdue ? r.days_overdue + ' يوم' : '—') + '</td><td>' + r.outstanding + '</td>' +
+                        '<td>' + (r.days_overdue ? r.days_overdue + ' يوم' : '—') + '</td><td>' + (r.status || '') + '</td><td>' + r.outstanding + '</td>' +
                         '<td><input type="number" min="0" step="0.01" max="' + r.outstanding + '" name="alloc_' + r.id + '" class="form-control form-control-sm alloc-input"></td>';
                     rowsBox.appendChild(tr);
                 });

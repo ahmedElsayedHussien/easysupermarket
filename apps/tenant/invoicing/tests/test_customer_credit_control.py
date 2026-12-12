@@ -111,6 +111,8 @@ class OverdueBlockTests(TestCase):
                                    payment_method=Voucher.CASH, treasury=self.w.treasury, branch=self.w.branch,
                                    date=datetime.date.today(), description='سداد المتأخر')
         v.confirm_voucher()
+        from apps.tenant.accounting.allocation_services import allocate
+        allocate(v, {self.late.pk: v.amount}, self.w.admin)          # nothing settles by itself
         self.assertEqual(self.sell().status, 'POSTED')
         assertInventoryMatchesLedger(self)
 

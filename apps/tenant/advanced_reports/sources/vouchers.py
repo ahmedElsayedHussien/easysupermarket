@@ -5,7 +5,7 @@ cancelled ones). A receipt and a payment are both positive — the direction is 
 
 The legs of the payment (paid_cash / paid_card / paid_ewallet / paid_bank): a split voucher's own fields; a voucher
 paid one way has its whole amount on that way — so the four always add up to the amount. allocated: what is tied to
-invoices (VoucherAllocation, a subquery per voucher — never a join that would repeat the amount); unallocated: the
+invoices (the net of its DocumentAllocation movements, a subquery per voucher — never a join that would repeat the amount); unallocated: the
 rest of a voucher on a partner («تحت الحساب»).
 
 The posted vouchers of a period are the money boxes' VCH_RECEIPT / VCH_PAYMENT lines of cash_movements (their
@@ -59,8 +59,8 @@ LEGS = {'paid_cash': 'CASH', 'paid_card': 'CARD', 'paid_ewallet': 'EWALLET', 'pa
 
 
 def _allocated():
-    from apps.tenant.accounting.models import VoucherAllocation
-    per_voucher = (VoucherAllocation.objects.filter(voucher_id=OuterRef('pk')).order_by().values('voucher_id')
+    from apps.tenant.accounting.models import DocumentAllocation
+    per_voucher = (DocumentAllocation.objects.filter(voucher_id=OuterRef('pk')).order_by().values('voucher_id')
                    .annotate(s=Sum('amount')).values('s')[:1])
     return Coalesce(Subquery(per_voucher, output_field=AMOUNT), ZERO, output_field=AMOUNT)
 

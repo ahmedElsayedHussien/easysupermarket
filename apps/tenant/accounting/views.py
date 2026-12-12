@@ -960,9 +960,9 @@ class VoucherCreateView(CustomPermissionRequiredMixin, CreateView):
         return response
 
     def _save_invoice_allocations(self):
-        """«ربط بالفواتير» rows of the form (alloc_<invoice id> = amount); none = oldest first."""
+        """«ربط بالفواتير» rows of the form (alloc_<invoice id> = amount) -> allocate; none = all «تحت الحساب»."""
         from django.core.exceptions import ValidationError as DjangoValidationError
-        from .allocation_services import save_allocations
+        from .allocation_services import allocate
         amounts = {}
         for key, value in self.request.POST.items():
             if key.startswith('alloc_') and key[6:].isdigit() and (value or '').strip():
@@ -973,10 +973,11 @@ class VoucherCreateView(CustomPermissionRequiredMixin, CreateView):
         if not amounts:
             return
         try:
-            save_allocations(self.object, amounts)
+            allocate(self.object, amounts, self.request.user,
+                     confirm_closed=bool(self.request.POST.get('confirm_closed')))
         except DjangoValidationError as e:
             messages.warning(self.request, 'اتحفظ السند بس الربط بالفواتير ماتسجلش: ' + ' '.join(e.messages)
-                             + ' — المبلغ هيتوزع على الفواتير الأقدم تلقائياً.')
+                             + ' — المبلغ فاضل «تحت الحساب»، تقدر تسوّيه من صفحة السند.')
 
     def get_success_url(self):
         return reverse_lazy('accounting:voucher_detail', kwargs={'pk': self.object.pk})
@@ -1005,6 +1006,12 @@ class VoucherDetailView(CustomPermissionRequiredMixin, DetailView):
             context['list_name'] = 'سندات الصرف'
             context['create_url'] = reverse_lazy('accounting:payment_create')
             context['create_name'] = 'إضافة سند صرف جديد'
+        # «التسويات»: the link component + why «إلغاء» is disabled while a settlement stands
+        from .allocation_services import live_allocation_message
+        from .allocation_views import settle_context
+        context['settle'] = settle_context(self.object) if self.object.status != Voucher.CANCELLED else None
+        context['can_settle'] = self.request.user.has_perm('accounting.change_voucher')
+        context['cancel_block'] = live_allocation_message(self.object)
         return context
 
 class VoucherUnlinkShiftView(CustomPermissionRequiredMixin, View):
@@ -1181,6 +1188,9 @@ class VoucherUpdateView(CustomPermissionRequiredMixin, UpdateView):
                 locked = Voucher.objects.select_for_update(of=('self',)).select_related('pos_session', 'journal_entry').get(pk=self.object.pk)
                 if locked.status == Voucher.CANCELLED:
                     raise ValidationError('لا يمكن تعديل سند ملغي.')
+                # «التسويات»: not below what is settled from it, no other partner while linked
+                from .allocation_services import assert_voucher_edit
+                assert_voucher_edit(locked, form.instance.amount, form.instance.partner_id)
                 was_posted = (locked.status == Voucher.POSTED)
                 if was_posted:
                     # a posted voucher of a closed accounting period can't be edited (only cancelled
@@ -3151,8 +3161,9 @@ def partner_open_invoices(request):
     return JsonResponse({
         'rows': [{'id': r['invoice'].id, 'number': r['invoice'].invoice_number, 'date': str(r['invoice'].date),
                   'due': str(r['due']), 'days_overdue': r['days_overdue'], 'credit': str(r['credit']),
-                  'outstanding': str(r['outstanding'])} for r in d['rows']],
+                  'outstanding': str(r['outstanding']), 'status': r['status_label']} for r in d['rows']],
         'open_total': str(d['open_total']), 'not_on_invoices': str(d['not_on_invoices']),
+        'on_account': str(d['on_account']),
     })
 
 

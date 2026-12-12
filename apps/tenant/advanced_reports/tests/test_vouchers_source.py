@@ -28,7 +28,7 @@ class VouchersSourceTests(TestCase):
 
     @classmethod
     def setUpTestData(cls):
-        from apps.tenant.accounting.allocation_services import save_allocations
+        from apps.tenant.accounting.allocation_services import allocate
         from apps.tenant.accounting.models import Voucher
         w = cls.w = build_world()
         cls.bank = make_bank_account()
@@ -45,7 +45,7 @@ class VouchersSourceTests(TestCase):
             return Voucher.objects.get(pk=v.pk)
 
         cls.receipt = voucher(Voucher.RECEIPT, '1000')
-        save_allocations(cls.receipt, {cls.sale.pk: D('600')})
+        allocate(cls.receipt, {cls.sale.pk: D("600")}, w.admin)
         cls.split = voucher(Voucher.RECEIPT, '300', 'SPLIT', bank_account=cls.bank, paid_cash=D('100'),
                             paid_card=D('200'))
         cls.payment = voucher(Voucher.PAYMENT, '50')

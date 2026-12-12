@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+
+{% block title %}{{ title }} — {{ partner.name }}{% endblock %}
+
+{% block extra_css %}
+<style>
+.is { max-width: 1250px; margin: 0 auto; display: flex; flex-direction: column; gap: 1rem; }
+.is-panel { background: var(--bg-card); border: 1px solid var(--border-default); border-radius: 12px; padding: 1rem 1.1rem; }
+.is-panel h1 { font-size: 1.3rem; font-weight: 800; color: var(--text-primary); margin: 0; }
+.is-panel h2 { font-size: 1rem; font-weight: 800; color: var(--text-primary); margin: 0 0 .6rem; }
+.is .tbl { width: 100%; border-collapse: collapse; font-size: .88rem; }
+.is .tbl th, .is .tbl td { padding: .45rem .5rem; border-bottom: 1px solid var(--border-default); text-align: start; }
+.is .tbl tfoot td { font-weight: 800; }
+.is .filters { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; margin-top: .6rem; }
+.is .filters label { display: flex; flex-direction: column; font-size: .8rem; color: var(--text-muted); gap: .2rem; }
+.st-FULL { color: #4ade80; } .st-PARTIAL { color: #fbbf24; } .st-OPEN { color: #f87171; }
+@media print { .no-print { display: none !important; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="is">
+    <div class="is-panel">
+        <h1>🧾 {{ title }} — {{ partner.name }}</h1>
+        <p class="small text-muted" style="margin:.3rem 0 0;">كل فاتورة آجلة في الفترة، واللي اتسدّد منها بالتسويات. اللي اتدفع ومتسوّاش «تحت الحساب» — والصافي بيساوي رصيد كشف الحساب.</p>
+        <form method="get" class="filters no-print">
+            {% if partner.partner_type == 'BOTH' %}
+            <label>الجهة<select name="kind" class="form-select form-select-sm">
+                <option value="SALE" {% if kind == 'SALE' %}selected{% endif %}>مبيعات (عميل)</option>
+                <option value="PURCHASE" {% if kind == 'PURCHASE' %}selected{% endif %}>مشتريات (مورد)</option></select></label>
+            {% endif %}
+            <label>من<input type="date" name="start_date" value="{{ start_date|date:'Y-m-d' }}" class="form-control form-control-sm"></label>
+            <label>إلى<input type="date" name="end_date" value="{{ end_date|date:'Y-m-d' }}" class="form-control form-control-sm"></label>
+            <label>الحالة<select name="status" class="form-select form-select-sm">
+                <option value="">الكل</option>
+                {% for v, l in status_choices %}<option value="{{ v }}" {% if status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></label>
+            <button type="submit" class="btn btn-sm btn-orange">عرض</button>
+            <a href="?{{ query }}&export=excel" class="btn btn-sm btn-secondary">📊 Excel</a>
+            <button type="button" onclick="window.print()" class="btn btn-sm btn-secondary">🖨️ طباعة</button>
+            <a href="{% url 'partners:partner_ledger' partner.pk %}" class="btn btn-sm btn-ghost">📑 كشف الحساب</a>
+        </form>
+    </div>
+
+    <div class="is-panel">
+        <div class="table-responsive">
+        <table class="tbl">
+            <thead><tr><th>الفاتورة</th><th>التاريخ</th><th>الاستحقاق</th><th>الإجمالي</th><th>مرتجع</th><th>مسدّد</th><th>المتبقي</th><th>الحالة</th><th class="no-print">التسويات</th></tr></thead>
+            <tbody>
+            {% for r in rows %}
+            <tr>
+                <td><a href="{% url 'invoicing:invoice_detail' r.invoice.pk %}">{{ r.invoice.invoice_number }}</a></td>
+                <td>{{ r.invoice.date|date:"Y-m-d" }}</td>
+                <td>{{ r.due|date:"Y-m-d" }}{% if r.days_overdue %} <small class="text-danger">(متأخرة {{ r.days_overdue }} يوم)</small>{% endif %}</td>
+                <td>{{ r.credit|floatformat:"2g" }}</td>
+                <td>{{ r.returned|floatformat:"2g" }}</td>
+                <td>{{ r.paid|floatformat:"2g" }}</td>
+                <td><b>{{ r.outstanding|floatformat:"2g" }}</b></td>
+                <td class="st-{{ r.status }}">{{ r.status_label }}</td>
+                <td class="no-print"><a href="{% url 'invoicing:invoice_detail' r.invoice.pk %}#invoiceSettlements">🔗 التسويات</a></td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="9" class="text-muted">مفيش فواتير آجلة في الفترة دي.</td></tr>
+            {% endfor %}
+            </tbody>
+            <tfoot><tr><td colspan="3">إجمالي الفترة ({{ rows|length }})</td><td>{{ totals.credit|floatformat:"2g" }}</td><td>{{ totals.returned|floatformat:"2g" }}</td><td>{{ totals.paid|floatformat:"2g" }}</td><td>{{ totals.outstanding|floatformat:"2g" }}</td><td colspan="2"></td></tr></tfoot>
+        </table>
+        </div>
+    </div>
+
+    <div class="is-panel">
+        <h2>الصافي</h2>
+        <table class="tbl" style="max-width:34rem;">
+            <tr><td>المفتوح على كل الفواتير{% if end_date %} لحد {{ end_date|date:"Y-m-d" }}{% endif %}</td><td><b>{{ data.open_total|floatformat:"2g" }}</b></td></tr>
+            <tr><td>تحت الحساب (مدفوع ومتسوّاش)</td><td><b>-{{ data.on_account|floatformat:"2g" }}</b></td></tr>
+            {% if data.not_on_invoices %}<tr><td>رصيد مش على فواتير (أول المدة / قيود)</td><td><b>{{ data.not_on_invoices|floatformat:"2g" }}</b></td></tr>{% endif %}
+            <tr style="background:rgba(255,215,0,.08);"><td>الصافي = رصيد كشف الحساب</td><td><b>{{ data.balance|floatformat:"2g" }}</b></td></tr>
+        </table>
+        {% if sources %}
+        <h2 style="margin-top:1rem;">تحت الحساب — المستندات اللي متسوّتش</h2>
+        <table class="tbl">
+            <thead><tr><th>المستند</th><th>التاريخ</th><th>المبلغ</th><th>متسوّي</th><th>تحت الحساب</th></tr></thead>
+            <tbody>
+            {% for d in sources %}
+            <tr><td>{% if d.type == 'voucher' %}<a href="{% url 'accounting:voucher_detail' d.source.pk %}">{{ d.number }}</a>{% else %}<a href="{% url 'invoicing:invoice_detail' d.source.pk %}">{{ d.number }}</a>{% endif %}</td>
+                <td>{{ d.date|date:"Y-m-d" }}</td><td>{{ d.total|floatformat:"2g" }}</td><td>{{ d.allocated|floatformat:"2g" }}</td><td><b>{{ d.unallocated|floatformat:"2g" }}</b></td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

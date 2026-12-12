@@ -182,12 +182,19 @@
         <a href="{% url 'accounting:voucher_update' voucher.pk %}" class="btn-outline-light" style="border-color: rgba(255, 255, 255, 0.3);">
             <i class="fas fa-edit"></i> تعديل السند
         </a>
+        {% if cancel_block %}
+        <span style="display:inline-flex; align-items:center; gap:.5rem;">
+            <button type="button" class="btn" disabled style="background:#6b7280; color:white; font-weight:bold; padding:0.6rem 1.5rem; border-radius:8px; border:none; cursor:not-allowed;"><i class="fas fa-times-circle"></i> إلغاء السند</button>
+            <small style="color:#fca5a5; max-width:28rem;">{{ cancel_block }}</small>
+        </span>
+        {% else %}
         <form action="{% url 'accounting:voucher_cancel' voucher.pk %}" method="post" style="margin: 0;">
             {% csrf_token %}
             <button type="submit" class="btn" style="background: #dc3545; color: white; font-weight: bold; padding: 0.6rem 1.5rem; border-radius: 8px; border: none; cursor: pointer;" onclick="return confirm('هل أنت متأكد من إلغاء هذا السند؟ سيتم تسجيل قيد عكسي للقيد المحاسبي المربوط به (يبقى القيد الأصلي في الدفتر).');">
                 <i class="fas fa-times-circle"></i> إلغاء السند
             </button>
         </form>
+        {% endif %}
         {% endif %}
     </div>
 
@@ -300,15 +307,8 @@
     </div>
     {% endif %}
 
-    <!-- ربط بالفواتير -->
-    {% with allocs=voucher.allocations.all %}{% if allocs %}
-    <div class="data-card" style="margin-bottom: 2rem; border-right: 4px solid #00e5ff !important;">
-        <h5 style="color: #00e5ff; margin-bottom: 1rem;">🔗 مربوط بالفواتير</h5>
-        {% for a in allocs %}
-        <div style="color:#fff; margin-bottom:.3rem;"><a href="{% url 'invoicing:invoice_detail' a.invoice_id %}" style="color:#00e5ff;">{{ a.invoice.invoice_number }}</a> — {{ a.amount|floatformat:2 }} ج.م</div>
-        {% endfor %}
-    </div>
-    {% endif %}{% endwith %}
+    <!-- التسويات على الفواتير -->
+    {% include "accounting/_settlement_box.html" %}
 
     <!-- القيد المحاسبي -->
     {% if voucher.journal_entry %}

@@ -1,50 +1,87 @@
 """
-متبقي كل فاتورة آجلة، وربط السندات بالفواتير.
+متبقي كل فاتورة آجلة، والتسويات (ربط المستندات بالفواتير) — the one place.
 
 For a partner and a kind (SALE = what customers owe us, PURCHASE = what we owe suppliers):
 
-  credit part   CREDIT invoice: its total · SPLIT invoice: its paid_credit
-  remaining     credit part - credit part of its posted returns - posted voucher allocations
-  settlements that are not tied to an invoice (unallocated vouchers, cheques, payments,
-  opening balances...) are applied to the remaining amounts OLDEST FIRST, so the open
-  invoices always add up to the partner's balance (partners.services.batch_get_partners_balances).
+  credit part    CREDIT invoice: its total · SPLIT invoice: its paid_credit
+  remaining      credit part - credit part of its posted linked returns (parent_invoice)
+                 - the net of its settlement movements (DocumentAllocation) from live sources
+  on account     «تحت الحساب»: the unallocated part of the partner's posted vouchers and of his posted returns
+                 without an invoice
+  not on invoices  the rest of his balance (opening balance, manual entries…)
 
+  open on invoices - on account + not on invoices = the partner's statement balance.
+
+Nothing closes an invoice by itself: only a linked return or a settlement (allocate). A settlement is undone by a
+negative movement with its reason (unallocate). Both are logged (who, when) in the movements and the audit log.
 Everything is computed with a few grouped queries for any number of partners.
 """
-from django.utils import timezone
 import datetime
 from decimal import Decimal
 
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.db.models import Case, DecimalField, F, OuterRef, Subquery, Sum, Value, When
+from django.db.models import Case, DecimalField, F, OuterRef, Q, Subquery, Sum, Value, When
 from django.db.models.functions import Coalesce
+from django.utils import timezone
+
 from apps.tenant.core.money import money
 
 ZERO = Decimal('0')
 MONEY = DecimalField(max_digits=18, decimal_places=2)
 RETURN_OF = {'SALE': 'RETURN_SALE', 'PURCHASE': 'RETURN_PURCHASE'}
+KIND_OF_RETURN = {v: k for k, v in RETURN_OF.items()}
 KIND_OF_VOUCHER = {'RECEIPT': 'SALE', 'PAYMENT': 'PURCHASE'}
+VOUCHER_OF_KIND = {v: k for k, v in KIND_OF_VOUCHER.items()}
+
+STATUS_OPEN, STATUS_PARTIAL, STATUS_FULL = 'OPEN', 'PARTIAL', 'FULL'
+STATUS_LABELS = {STATUS_OPEN: 'مفتوحة', STATUS_PARTIAL: 'متسوّاة جزئيًا', STATUS_FULL: 'متسوّاة بالكامل'}
+
+CLOSED_PERIOD_MSG = 'المستند في فترة مقفولة — التسوية / الفك هيغيّر أعمار الديون والاستحقاقات للفترة دي'
 
 
-def _credit_part():
-    return Case(When(payment_type='CREDIT', then=F('total_amount')),
-                When(payment_type='SPLIT', then=F('paid_credit')),
+def _credit_part(prefix=''):
+    return Case(When(**{f'{prefix}payment_type': 'CREDIT'}, then=F(f'{prefix}total_amount')),
+                When(**{f'{prefix}payment_type': 'SPLIT'}, then=F(f'{prefix}paid_credit')),
                 default=Value(ZERO), output_field=MONEY)
 
 
-def open_invoices(partners, kind, as_of=None, exclude_voucher_id=None, add_back=ZERO):
-    """{partner_id: {'rows': [...], 'balance': side balance, 'open_total', 'not_on_invoices'}}.
+def credit_of(invoice):
+    if invoice.payment_type == 'CREDIT':
+        return money(invoice.total_amount or ZERO)
+    if invoice.payment_type == 'SPLIT':
+        return money(invoice.paid_credit or ZERO)
+    return ZERO
 
-    rows (oldest first): invoice, credit, returned, allocated, outstanding, due, days_overdue.
-    ``as_of``: everything as it stood at the end of that day — invoices and returns dated up to it, allocations of
-    receipts dated up to it, the partner's balance at the end of it, and days overdue counted to it.
-    ``add_back``: a posted voucher being (re)allocated — its amount is put back on the balance
-    so it is not already counted as an oldest-first settlement."""
+
+def _live_source_q(prefix=''):
+    """movements whose source still stands: a posted voucher / a posted return."""
+    return Q(**{f'{prefix}voucher__status': 'POSTED'}) | Q(**{f'{prefix}source_invoice__status': 'POSTED'})
+
+
+def _source_dated_q(as_of):
+    return Q(voucher__date__lte=as_of) | Q(source_invoice__date__lte=as_of)
+
+
+def status_of(credit, outstanding):
+    if outstanding <= 0:
+        return STATUS_FULL
+    return STATUS_PARTIAL if outstanding < credit else STATUS_OPEN
+
+
+# ---------------------------------------------------------------------------------------------------- reading
+def open_invoices(partners, kind, as_of=None, include_closed=False, invoice_ids=None):
+    """{partner_id: {'partner', 'rows', 'balance', 'open_total', 'on_account', 'not_on_invoices'}}.
+
+    rows (oldest first): invoice, credit, returned, allocated, paid, outstanding, due, days_overdue, status,
+    status_label. Only the open ones unless ``include_closed``.
+    ``as_of``: as it stood at the end of that day — invoices, returns and settling documents dated up to it, the
+    partner's balance at the end of it, days overdue counted to it.
+    balance = open_total - on_account + not_on_invoices (the statement balance, this side)."""
     from apps.tenant.invoicing.models import Invoice
     from apps.tenant.partners.models import Partner
     from apps.tenant.partners.services import batch_get_partners_balances
-    from .models import Voucher, VoucherAllocation
+    from .models import DocumentAllocation
 
     partners = list(partners)
     if not partners:
@@ -53,18 +90,17 @@ def open_invoices(partners, kind, as_of=None, exclude_voucher_id=None, add_back=
     returned = Invoice.objects.filter(parent_invoice=OuterRef('pk'), status=Invoice.POSTED, invoice_type=RETURN_OF[kind])
     if as_of is not None:
         returned = returned.filter(date__lte=as_of)
-    returned_sq = (returned
-                   .order_by().values('parent_invoice').annotate(s=Sum(_credit_part())).values('s'))
-    allocs = VoucherAllocation.objects.filter(invoice=OuterRef('pk'), voucher__status=Voucher.POSTED)
+    returned_sq = returned.order_by().values('parent_invoice').annotate(s=Sum(_credit_part())).values('s')
+    allocs = DocumentAllocation.objects.filter(_live_source_q(), invoice=OuterRef('pk'))
     if as_of is not None:
-        allocs = allocs.filter(voucher__date__lte=as_of)
-    if exclude_voucher_id:
-        allocs = allocs.exclude(voucher_id=exclude_voucher_id)
+        allocs = allocs.filter(_source_dated_q(as_of))
     alloc_sq = allocs.order_by().values('invoice').annotate(s=Sum('amount')).values('s')
     invoices = Invoice.objects.filter(partner__in=partners, status=Invoice.POSTED, invoice_type=kind)
     if as_of is not None:
         invoices = invoices.filter(date__lte=as_of)
-    invoices = (invoices
+    if invoice_ids is not None:
+        invoices = invoices.filter(pk__in=list(invoice_ids))
+    invoices = (invoices.select_related('partner', 'branch', 'sales_rep')
                 .annotate(credit=_credit_part(),
                           returned=Coalesce(Subquery(returned_sq, output_field=MONEY), Value(ZERO), output_field=MONEY),
                           allocated=Coalesce(Subquery(alloc_sq, output_field=MONEY), Value(ZERO), output_field=MONEY))
@@ -75,43 +111,376 @@ def open_invoices(partners, kind, as_of=None, exclude_voucher_id=None, add_back=
 
     balances = batch_get_partners_balances(partner_qs=Partner.objects.filter(pk__in=[p.pk for p in partners]),
                                            as_of=as_of)
+    on_account = on_account_map([p.pk for p in partners], kind, as_of=as_of)
     out = {}
     for p in partners:
         final = (balances.get(p.pk) or {}).get('final_balance') or ZERO
-        side = (final if kind == 'SALE' else -final) + add_back   # what is owed on this side
+        side = final if kind == 'SALE' else -final                 # what is owed on this side
         rows = []
         for inv in by_partner.get(p.pk, []):
             remaining = max(inv.credit - inv.returned - inv.allocated, ZERO)
-            rows.append({'invoice': inv, 'credit': inv.credit, 'returned': inv.returned,
-                         'allocated': inv.allocated, 'outstanding': remaining, 'auto_settled': ZERO})
-        unexplained = sum((r['outstanding'] for r in rows), ZERO) - max(side, ZERO)
-        for r in rows:                                       # unallocated settlements: oldest first
-            if unexplained <= 0:
-                break
-            take = min(r['outstanding'], unexplained)
-            r['outstanding'] -= take
-            r['auto_settled'] = take
-            unexplained -= take
-        for r in rows:
-            due = r['invoice'].due_date or r['invoice'].date
-            r['due'] = due
-            r['days_overdue'] = max((today - due).days, 0) if r['outstanding'] > 0 else 0
+            due = inv.due_date or inv.date
+            status = status_of(inv.credit - inv.returned, remaining)
+            rows.append({'invoice': inv, 'credit': inv.credit, 'returned': inv.returned, 'allocated': inv.allocated,
+                         'paid': inv.allocated, 'outstanding': remaining, 'due': due,
+                         'days_overdue': max((today - due).days, 0) if remaining > 0 else 0,
+                         'status': status, 'status_label': STATUS_LABELS[status]})
         open_rows = [r for r in rows if r['outstanding'] > 0]
         open_total = sum((r['outstanding'] for r in open_rows), ZERO)
-        out[p.pk] = {'partner': p, 'rows': open_rows, 'balance': side, 'open_total': open_total,
-                     'not_on_invoices': max(side - open_total, ZERO)}
+        acc = on_account.get(p.pk, ZERO)
+        out[p.pk] = {'partner': p, 'rows': rows if include_closed else open_rows, 'balance': side,
+                     'open_total': open_total, 'on_account': acc,
+                     'not_on_invoices': side - open_total + acc}
     return out
 
 
+def annotate_settlement(qs):
+    """Invoices with the same figures as open_invoices, in the database (for lists, filters and sorting):
+    s_credit, s_returned, s_paid (net settlements from live sources), s_remaining, s_status ('' when the invoice is
+    not a posted credit sale / purchase)."""
+    from apps.tenant.invoicing.models import Invoice
+    from .models import DocumentAllocation
+    returned_sq = (Invoice.objects.filter(parent_invoice=OuterRef('pk'), status=Invoice.POSTED,
+                                          invoice_type__in=list(KIND_OF_RETURN))
+                   .order_by().values('parent_invoice').annotate(s=Sum(_credit_part())).values('s'))
+    alloc_sq = (DocumentAllocation.objects.filter(_live_source_q(), invoice=OuterRef('pk'))
+                .order_by().values('invoice').annotate(s=Sum('amount')).values('s'))
+    qs = qs.annotate(
+        s_credit=_credit_part(),
+        s_returned=Coalesce(Subquery(returned_sq, output_field=MONEY), Value(ZERO), output_field=MONEY),
+        s_paid=Coalesce(Subquery(alloc_sq, output_field=MONEY), Value(ZERO), output_field=MONEY),
+    ).annotate(s_left=F('s_credit') - F('s_returned') - F('s_paid'))
+    eligible = Q(status='POSTED', invoice_type__in=list(RETURN_OF), s_credit__gt=0)
+    from django.db.models import CharField
+    return qs.annotate(
+        s_remaining=Case(When(s_left__gt=0, then=F('s_left')), default=Value(ZERO), output_field=MONEY),
+        s_status=Case(When(~eligible, then=Value('')),
+                      When(s_left__lte=0, then=Value(STATUS_FULL)),
+                      When(s_left__lt=F('s_credit') - F('s_returned'), then=Value(STATUS_PARTIAL)),
+                      default=Value(STATUS_OPEN), output_field=CharField()),
+    )
+
+
+def invoice_state(invoice):
+    """One posted credit invoice: {credit, returned, paid, outstanding, status, status_label, due, days_overdue}
+    from open_invoices itself (None when it has no credit part)."""
+    kind = invoice.invoice_type
+    if kind not in RETURN_OF or invoice.partner_id is None or invoice.status != 'POSTED' or credit_of(invoice) <= 0:
+        return None
+    data = open_invoices([invoice.partner], kind, include_closed=True, invoice_ids=[invoice.pk])[invoice.partner_id]
+    return next((r for r in data['rows'] if r['invoice'].pk == invoice.pk), None)
+
+
+def unallocated_sources(kind=None, partner_ids=None, as_of=None, branch_ids=None):
+    """Posted vouchers (receipt / payment) and posted returns without an invoice whose amount is not all settled:
+    [{'source', 'type' ('voucher' | 'return'), 'kind', 'partner_id', 'date', 'total', 'allocated', 'unallocated'}],
+    oldest first. The pending settlements and «تحت الحساب» read this."""
+    from apps.tenant.invoicing.models import Invoice
+    from .models import DocumentAllocation, Voucher
+    kinds = [kind] if kind else list(RETURN_OF)
+    net_v = (DocumentAllocation.objects.filter(voucher=OuterRef('pk')).order_by().values('voucher')
+             .annotate(s=Sum('amount')).values('s'))
+    net_r = (DocumentAllocation.objects.filter(source_invoice=OuterRef('pk')).order_by().values('source_invoice')
+             .annotate(s=Sum('amount')).values('s'))
+    vouchers = Voucher.objects.filter(status=Voucher.POSTED, partner__isnull=False,
+                                      voucher_type__in=[VOUCHER_OF_KIND[k] for k in kinds])
+    returns = Invoice.objects.filter(status=Invoice.POSTED, parent_invoice__isnull=True,
+                                     invoice_type__in=[RETURN_OF[k] for k in kinds], partner__isnull=False)
+    if partner_ids is not None:
+        vouchers = vouchers.filter(partner_id__in=list(partner_ids))
+        returns = returns.filter(partner_id__in=list(partner_ids))
+    if as_of is not None:
+        vouchers = vouchers.filter(date__lte=as_of)
+        returns = returns.filter(date__lte=as_of)
+    if branch_ids is not None:
+        vouchers = vouchers.filter(branch_id__in=list(branch_ids))
+        returns = returns.filter(branch_id__in=list(branch_ids))
+    vouchers = vouchers.annotate(net=Coalesce(Subquery(net_v, output_field=MONEY), Value(ZERO), output_field=MONEY),
+                                 left=F('amount') - F('net')).filter(left__gt=0).select_related('partner')
+    returns = (returns.annotate(credit=_credit_part(),
+                                net=Coalesce(Subquery(net_r, output_field=MONEY), Value(ZERO), output_field=MONEY))
+               .annotate(left=F('credit') - F('net')).filter(left__gt=0).select_related('partner'))
+    out = [{'source': v, 'type': 'voucher', 'kind': KIND_OF_VOUCHER[v.voucher_type], 'partner_id': v.partner_id,
+            'partner': v.partner, 'number': v.voucher_number, 'date': v.date, 'total': money(v.amount),
+            'allocated': money(v.net), 'unallocated': money(v.left)} for v in vouchers]
+    out += [{'source': r, 'type': 'return', 'kind': KIND_OF_RETURN[r.invoice_type], 'partner_id': r.partner_id,
+             'partner': r.partner, 'number': r.invoice_number, 'date': r.date, 'total': money(r.credit),
+             'allocated': money(r.net), 'unallocated': money(r.left)} for r in returns]
+    out.sort(key=lambda d: (d['date'], d['number']))
+    return out
+
+
+def on_account_map(partner_ids, kind, as_of=None):
+    """{partner_id: «تحت الحساب»} — the unallocated part of his posted vouchers and returns without an invoice."""
+    out = {}
+    for d in unallocated_sources(kind, partner_ids=partner_ids, as_of=as_of):
+        out[d['partner_id']] = out.get(d['partner_id'], ZERO) + d['unallocated']
+    return out
+
+
+def _source_q(source):
+    from .models import Voucher
+    return Q(voucher=source) if isinstance(source, Voucher) else Q(source_invoice=source)
+
+
+def links(source):
+    """{invoice_id: live net amount} of a source (only the links still standing)."""
+    from .models import DocumentAllocation
+    rows = (DocumentAllocation.objects.filter(_source_q(source)).order_by().values('invoice')
+            .annotate(s=Sum('amount')))
+    return {r['invoice']: money(r['s']) for r in rows if r['s'] and r['s'] > 0}
+
+
+def allocated_of(source):
+    return sum(links(source).values(), ZERO)
+
+
+def settled_on(invoice):
+    """{(source kind, source id): net} still standing on an invoice — from live sources only."""
+    from .models import DocumentAllocation
+    rows = (DocumentAllocation.objects.filter(_live_source_q(), invoice=invoice).order_by()
+            .values('voucher', 'source_invoice').annotate(s=Sum('amount')))
+    return {('voucher', r['voucher']) if r['voucher'] else ('return', r['source_invoice']): money(r['s'])
+            for r in rows if r['s'] and r['s'] > 0}
+
+
+def settled_total(invoice):
+    return sum(settled_on(invoice).values(), ZERO)
+
+
+# ---------------------------------------------------------------------------------------------------- the sources
+def _source_info(source):
+    """(kind, partner, total, date, number) of a settling document, or ValidationError."""
+    from apps.tenant.invoicing.models import Invoice
+    from .models import Voucher
+    if isinstance(source, Voucher):
+        kind = KIND_OF_VOUCHER.get(source.voucher_type)
+        if kind is None or source.partner_id is None:
+            raise ValidationError('التسوية لسندات قبض العملاء وصرف الموردين بس.')
+        if source.status == Voucher.CANCELLED:
+            raise ValidationError(f'السند {source.voucher_number} ملغي.')
+        return kind, source.partner, money(source.amount), source.date, source.voucher_number
+    if isinstance(source, Invoice):
+        kind = KIND_OF_RETURN.get(source.invoice_type)
+        if kind is None or source.partner_id is None:
+            raise ValidationError('التسوية من مرتجع بس (أو سند).')
+        if source.parent_invoice_id:
+            raise ValidationError('المرتجع ده مربوط بفاتورته من الأول — مش تسوية؛ بيتصحّح بإلغاء المرتجع.')
+        if source.status != Invoice.POSTED:
+            raise ValidationError(f'المرتجع {source.invoice_number} مش مرحّل.')
+        return kind, source.partner, credit_of(source), source.date, source.invoice_number
+    raise ValidationError('مستند مش معروف للتسوية.')
+
+
+def _lock(source):
+    return type(source).objects.select_for_update(of=('self',)).get(pk=source.pk)
+
+
+def _check_period(date, confirm_closed):
+    from apps.tenant.core.settings_helpers import is_date_locked
+    if is_date_locked(date) and not confirm_closed:
+        raise ValidationError(CLOSED_PERIOD_MSG, code='closed_period')
+
+
+def _audit(source, invoice, amount, user, reason=''):
+    from apps.tenant.core.audit import _write
+    what = 'تسوية' if amount > 0 else 'فك تسوية'
+    text = f'{invoice.invoice_number}: {amount}' + (f' — {reason}' if reason else '')
+    _write('UPDATE', source, changes={what: ['', text]}, user=user)
+    _write('UPDATE', invoice, changes={what: ['', f'{_source_info_number(source)}: {amount}'
+                                               + (f' — {reason}' if reason else '')]}, user=user)
+
+
+def _source_info_number(source):
+    return getattr(source, 'voucher_number', None) or getattr(source, 'invoice_number', '')
+
+
+def _source_kwargs(source):
+    from .models import Voucher
+    return {'voucher': source} if isinstance(source, Voucher) else {'source_invoice': source}
+
+
+def allocate(source, amounts, user=None, confirm_closed=False):
+    """Settle ``amounts`` {invoice or invoice id: amount} from ``source`` (a voucher, or a return without an
+    invoice). Each amount ≤ what is open on its invoice; together ≤ the source's unallocated part. Positive
+    movements, logged. Returns the movements created."""
+    from apps.tenant.invoicing.models import Invoice
+    from .models import DocumentAllocation
+    clean = {}
+    for k, v in (amounts or {}).items():
+        amount = money(Decimal(str(v or 0)))
+        if amount < 0:
+            raise ValidationError('مبلغ التسوية لازم يكون موجب.')
+        if amount > 0:
+            key = getattr(k, 'pk', k)
+            clean[int(key)] = clean.get(int(key), ZERO) + amount
+    if not clean:
+        return []
+    with transaction.atomic():
+        source = _lock(source)
+        kind, partner, total, date, number = _source_info(source)
+        _check_period(date, confirm_closed)
+        left = total - allocated_of(source)
+        if sum(clean.values()) > left:
+            raise ValidationError(f'المبلغ اللي بتسوّيه ({sum(clean.values())}) أكبر من الباقي من {number} ({left}).')
+        invoices = {i.pk: i for i in Invoice.objects.select_for_update(of=('self',)).filter(pk__in=list(clean))}
+        state = {r['invoice'].pk: r for r in open_invoices([partner], kind, invoice_ids=list(clean))[partner.pk]['rows']}
+        rows = []
+        for inv_id, amount in clean.items():
+            inv = invoices.get(inv_id)
+            if inv is None or inv.partner_id != partner.pk or inv_id not in state:
+                raise ValidationError('فيه فاتورة مختارة مش مفتوحة على الشريك ده.')
+            _check_period(inv.date, confirm_closed)
+            if amount > state[inv_id]['outstanding']:
+                raise ValidationError(f'المبلغ على فاتورة {inv.invoice_number} ({amount}) أكبر من المتبقي '
+                                      f'({state[inv_id]["outstanding"]}).')
+            rows.append(DocumentAllocation.objects.create(invoice=inv, amount=amount, created_by=_user(user),
+                                                          **_source_kwargs(source)))
+            _audit(source, inv, amount, user)
+        return rows
+
+
+def unallocate(source, invoice, amount=None, user=None, reason='', confirm_closed=False, check_perm=True):
+    """Undo (part of) the live link between ``source`` and ``invoice``: a negative movement with its reason
+    (required). ``amount`` None = all of it. Needs «تعديل سند» (accounting.change_voucher)."""
+    from .models import DocumentAllocation
+    reason = (reason or '').strip()
+    if not reason:
+        raise ValidationError('اكتب سبب فك التسوية.')
+    if check_perm and user is not None and not user.has_perm('accounting.change_voucher'):
+        raise PermissionDenied('فك التسوية محتاج صلاحية تعديل السندات.')
+    with transaction.atomic():
+        source = _lock(source)
+        _kind, _partner, _total, date, number = _source_info(source) if not _is_cancelled(source) else (None,) * 5
+        inv_id = getattr(invoice, 'pk', invoice)
+        live = links(source).get(inv_id, ZERO)
+        if live <= 0:
+            raise ValidationError('مفيش تسوية قائمة بين المستند ده والفاتورة دي.')
+        amount = live if amount in (None, '') else money(Decimal(str(amount)))
+        if amount <= 0 or amount > live:
+            raise ValidationError(f'المبلغ اللي بتفكه لازم يكون بين 0 و {live}.')
+        from apps.tenant.invoicing.models import Invoice
+        inv = Invoice.objects.get(pk=inv_id)
+        if date is not None:
+            _check_period(date, confirm_closed)
+        _check_period(inv.date, confirm_closed)
+        row = DocumentAllocation.objects.create(invoice=inv, amount=-amount, reason=reason[:255],
+                                                created_by=_user(user), **_source_kwargs(source))
+        _audit(source, inv, -amount, user, reason)
+        return row
+
+
+def set_allocation(source, invoice, new_amount, user=None, reason='', confirm_closed=False):
+    """«تعديل المبلغ»: the live link becomes ``new_amount`` — more = allocate the difference, less = unallocate it
+    (with the reason)."""
+    new_amount = money(Decimal(str(new_amount or 0)))
+    inv_id = getattr(invoice, 'pk', invoice)
+    live = links(source).get(inv_id, ZERO)
+    if new_amount > live:
+        return allocate(source, {inv_id: new_amount - live}, user, confirm_closed=confirm_closed)
+    if new_amount < live:
+        return unallocate(source, inv_id, live - new_amount, user, reason, confirm_closed=confirm_closed)
+    return None
+
+
+def _is_cancelled(source):
+    return getattr(source, 'status', '') == 'CANCELLED'
+
+
+def _user(user):
+    return user if getattr(user, 'pk', None) else None
+
+
+# ---------------------------------------------------------------------------------------------------- the guards
+def live_allocation_lines(document):
+    """[(label, number, amount, url)] of every live settlement on / from ``document`` (an invoice, a return
+    without an invoice, or a voucher)."""
+    from django.urls import reverse
+    from apps.tenant.invoicing.models import Invoice
+    from .models import Voucher
+    out = []
+    if isinstance(document, Voucher):
+        invs = Invoice.objects.in_bulk(list(links(document)))
+        for inv_id, amount in links(document).items():
+            inv = invs[inv_id]
+            out.append(('فاتورة', inv.invoice_number, amount, reverse('invoicing:invoice_detail', args=[inv_id])))
+        return out
+    for (typ, pk), amount in settled_on(document).items():
+        if typ == 'voucher':
+            v = Voucher.objects.only('voucher_number').get(pk=pk)
+            out.append(('سند', v.voucher_number, amount, reverse('accounting:voucher_detail', args=[pk])))
+        else:
+            r = Invoice.objects.only('invoice_number').get(pk=pk)
+            out.append(('مرتجع', r.invoice_number, amount, reverse('invoicing:invoice_detail', args=[pk])))
+    if document.invoice_type in KIND_OF_RETURN and not document.parent_invoice_id:
+        invs = Invoice.objects.in_bulk(list(links(document)))
+        for inv_id, amount in links(document).items():
+            out.append(('فاتورة', invs[inv_id].invoice_number, amount,
+                        reverse('invoicing:invoice_detail', args=[inv_id])))
+    return out
+
+
+def _fmt(amount):
+    text = f'{amount:,.2f}'
+    return text[:-3] if text.endswith('.00') else text
+
+
+def live_allocation_message(document):
+    lines = live_allocation_lines(document)
+    if not lines:
+        return ''
+    from .models import Voucher
+    if isinstance(document, Voucher):
+        what, where = 'السند عليه', 'السند'
+    elif document.invoice_type in KIND_OF_RETURN:
+        what, where = 'المرتجع عليه', 'المرتجع'
+    else:
+        what, where = 'الفاتورة عليها', 'الفاتورة'
+    parts = '، و'.join(f'{label} {number} بـ {_fmt(amount)}' for label, number, amount, _ in lines)
+    return f'{what} تسويات: {parts} — فك التسويات الأول من صفحة {where}'
+
+
+def assert_no_live_allocation(document):
+    """No cancelling a document that still has a live settlement — the message names each linked document."""
+    msg = live_allocation_message(document)
+    if msg:
+        raise ValidationError(msg, code='live_allocation')
+
+
+def assert_voucher_edit(voucher, new_amount, new_partner_id):
+    """A voucher edit: its amount can't go below what is settled from it, its partner can't change while linked."""
+    allocated = allocated_of(voucher)
+    if allocated <= 0:
+        return
+    if new_partner_id != voucher.partner_id:
+        raise ValidationError('السند عليه تسويات — مينفعش يتغيّر الشريك. ' + live_allocation_message(voucher))
+    if money(Decimal(str(new_amount or 0))) < allocated:
+        raise ValidationError(f'السند متسوّي منه {allocated:,.2f} — المبلغ الجديد مينفعش يقل عن كده. '
+                              'فك جزء من التسويات الأول من صفحة السند.')
+
+
+def assert_credit_floor(invoice, new_credit, partner_changed=False):
+    """An invoice's credit part can't drop below what is settled on it, nor change partner while settled."""
+    settled = settled_total(invoice)
+    if settled <= 0:
+        return
+    if partner_changed:
+        raise ValidationError('الفاتورة عليها تسويات — مينفعش يتغيّر الشريك. ' + live_allocation_message(invoice))
+    if money(Decimal(str(new_credit or 0))) < settled:
+        raise ValidationError(f'الفاتورة متسوّي عليها {settled:,.2f} — الآجل الجديد مينفعش يقل عن كده. '
+                              + live_allocation_message(invoice))
+
+
+# ---------------------------------------------------------------------------------------------------- aging
 AGE_BUCKETS = [(0, 30, '0-30 يوم'), (31, 60, '31-60 يوم'), (61, 90, '61-90 يوم'), (91, None, 'أكتر من 90')]
 
 
 def aging(partners, kind, as_of=None):
-    """Per partner: open total split into age buckets (by days past the due date)."""
+    """Per partner: open total split into age buckets (by days past the due date), with «تحت الحساب»."""
     data = open_invoices(partners, kind, as_of=as_of)
     result = []
     for pid, d in data.items():
-        if d['open_total'] <= 0 and d['not_on_invoices'] <= 0:
+        if d['open_total'] <= 0 and d['not_on_invoices'] == 0 and d['on_account'] <= 0:
             continue
         buckets = [ZERO] * len(AGE_BUCKETS)
         for r in d['rows']:
@@ -119,38 +488,7 @@ def aging(partners, kind, as_of=None):
                 if r['days_overdue'] >= lo and (hi is None or r['days_overdue'] <= hi):
                     buckets[i] += r['outstanding']
                     break
-        result.append({**d, 'buckets': buckets,
+        result.append({**d, 'buckets': buckets, 'net': d['open_total'] - d['on_account'],
                        'oldest': max((r['days_overdue'] for r in d['rows']), default=0)})
     result.sort(key=lambda x: (-x['open_total'], x['partner'].name))
     return result
-
-
-def save_allocations(voucher, amounts):
-    """Replace the voucher's invoice allocations with ``amounts`` {invoice_id: Decimal}.
-    Each amount may not exceed what is open on the invoice; together not more than the voucher."""
-    from apps.tenant.invoicing.models import Invoice
-    from .models import VoucherAllocation
-    kind = KIND_OF_VOUCHER.get(voucher.voucher_type)
-    amounts = {int(k): money(Decimal(v)) for k, v in amounts.items() if Decimal(v or 0) > 0}
-    with transaction.atomic():
-        voucher.allocations.all().delete()
-        if not amounts:
-            return []
-        if kind is None or voucher.partner_id is None:
-            raise ValidationError('الربط بالفواتير لسندات العملاء والموردين بس.')
-        if sum(amounts.values()) > voucher.amount:
-            raise ValidationError(f'مجموع المبالغ المربوطة ({sum(amounts.values())}) أكبر من مبلغ السند ({voucher.amount}).')
-        from .models import Voucher
-        add_back = voucher.amount if voucher.status == Voucher.POSTED else ZERO
-        open_map = {r['invoice'].id: r['outstanding'] for r in
-                    open_invoices([voucher.partner], kind, exclude_voucher_id=voucher.pk,
-                                  add_back=add_back)[voucher.partner_id]['rows']}
-        rows = []
-        for inv_id, amount in amounts.items():
-            if inv_id not in open_map:
-                raise ValidationError('فيه فاتورة مختارة مش مفتوحة على الشريك ده.')
-            if amount > open_map[inv_id]:
-                inv = Invoice.objects.only('invoice_number').get(pk=inv_id)
-                raise ValidationError(f'المبلغ على فاتورة {inv.invoice_number} ({amount}) أكبر من المتبقي ({open_map[inv_id]}).')
-            rows.append(VoucherAllocation(voucher=voucher, invoice_id=inv_id, amount=amount))
-        return VoucherAllocation.objects.bulk_create(rows)

@@ -31,7 +31,7 @@
 <div class="ag">
     <div class="ag-panel">
         <h1>⏳ أعمار الديون بالفاتورة — {% if side == 'suppliers' %}المستحق للموردين{% else %}المستحق على العملاء{% endif %}</h1>
-        <p class="note">كل فاتورة آجلة لسه عليها فلوس، متقسمة حسب عدد الأيام بعد ميعاد استحقاقها (أو تاريخها لو مالهاش ميعاد). السندات المربوطة بفاتورة بتتخصم منها، والمبالغ اللي اتدفعت من غير ربط بتتوزع على الأقدم أولاً — فالإجمالي بيطابق رصيد كل {% if side == 'suppliers' %}مورد{% else %}عميل{% endif %}.</p>
+        <p class="note">كل فاتورة آجلة لسه عليها فلوس، متقسمة حسب عدد الأيام بعد ميعاد استحقاقها (أو تاريخها لو مالهاش ميعاد). الفاتورة بتقل بس بمرتجعها أو بتسوية (سند / مرتجع من غير فاتورة اتربط بيها). اللي اتدفع ومتسوّاش بيظهر «تحت الحساب» بالسالب — فالصافي + الأخرى = رصيد كل {% if side == 'suppliers' %}مورد{% else %}عميل{% endif %}.</p>
         <div class="tabs">
             <a href="?side=customers" class="{% if side == 'customers' %}on{% endif %}">العملاء (لينا)</a>
             <a href="?side=suppliers" class="{% if side == 'suppliers' %}on{% endif %}">الموردين (علينا)</a>
@@ -44,17 +44,18 @@
         <h2>📄 فواتير {{ detail.partner.name }} المفتوحة <a href="?side={{ side }}" class="sub" style="display:inline; margin-inline-start:.5rem;">✕ إغلاق</a></h2>
         <div class="table-scroll">
         <table class="tbl">
-            <thead><tr><th>الفاتورة</th><th>التاريخ</th><th>الاستحقاق</th><th>الآجل</th><th>مرتجع</th><th>سندات مربوطة</th><th>اتسدد تلقائي</th><th>المتبقي</th><th>متأخرة</th></tr></thead>
+            <thead><tr><th>الفاتورة</th><th>التاريخ</th><th>الاستحقاق</th><th>الآجل</th><th>مرتجع</th><th>مسدّد (تسويات)</th><th>المتبقي</th><th>متأخرة</th></tr></thead>
             <tbody>
                 {% for r in detail.rows %}
                 <tr><td><a href="{% url 'invoicing:invoice_detail' r.invoice.id %}">{{ r.invoice.invoice_number }}</a></td>
                     <td>{{ r.invoice.date|date:"Y-m-d" }}</td><td>{{ r.due|date:"Y-m-d" }}</td>
                     <td>{{ r.credit|floatformat:"2g" }}</td><td>{{ r.returned|floatformat:"2g" }}</td>
-                    <td>{{ r.allocated|floatformat:"2g" }}</td><td>{{ r.auto_settled|floatformat:"2g" }}</td>
+                    <td>{{ r.allocated|floatformat:"2g" }}</td>
                     <td><strong>{{ r.outstanding|floatformat:"2g" }}</strong></td>
                     <td class="{% if r.days_overdue > 90 %}b3{% elif r.days_overdue > 60 %}b2{% elif r.days_overdue > 30 %}b1{% else %}b0{% endif %}">{{ r.days_overdue }} يوم</td></tr>
                 {% endfor %}
-                {% if detail.not_on_invoices %}<tr><td colspan="7">رصيد مش على فواتير (رصيد أول المدة / أخرى)</td><td><strong>{{ detail.not_on_invoices|floatformat:"2g" }}</strong></td><td></td></tr>{% endif %}
+                {% if detail.on_account %}<tr><td colspan="6">تحت الحساب (مدفوع ومتسوّاش)</td><td><strong>-{{ detail.on_account|floatformat:"2g" }}</strong></td><td></td></tr>{% endif %}
+                {% if detail.not_on_invoices %}<tr><td colspan="6">رصيد مش على فواتير (رصيد أول المدة / أخرى)</td><td><strong>{{ detail.not_on_invoices|floatformat:"2g" }}</strong></td><td></td></tr>{% endif %}
             </tbody>
         </table>
         </div>
@@ -65,19 +66,21 @@
         {% if rows %}
         <div class="table-scroll">
         <table class="tbl">
-            <thead><tr><th>{% if side == 'suppliers' %}المورد{% else %}العميل{% endif %}</th>{% for b in buckets %}<th>{{ b }}</th>{% endfor %}<th>على الفواتير</th><th>أخرى</th><th>الرصيد</th></tr></thead>
+            <thead><tr><th>{% if side == 'suppliers' %}المورد{% else %}العميل{% endif %}</th>{% for b in buckets %}<th>{{ b }}</th>{% endfor %}<th>على الفواتير</th><th>تحت الحساب</th><th>الصافي</th><th>أخرى</th><th>الرصيد</th></tr></thead>
             <tbody>
                 {% for r in rows %}
                 <tr>
                     <td><a href="?side={{ side }}&partner={{ r.partner.pk }}">{{ r.partner.name }}</a><span class="sub">{{ r.rows|length }} فاتورة · أقدم {{ r.oldest }} يوم</span></td>
                     {% for v in r.buckets %}<td class="b{{ forloop.counter0 }}">{% if v %}{{ v|floatformat:"2g" }}{% else %}—{% endif %}</td>{% endfor %}
-                    <td><strong>{{ r.open_total|floatformat:"2g" }}</strong></td>
+                    <td>{{ r.open_total|floatformat:"2g" }}</td>
+                    <td>{% if r.on_account %}-{{ r.on_account|floatformat:"2g" }}{% else %}—{% endif %}</td>
+                    <td><strong>{{ r.net|floatformat:"2g" }}</strong></td>
                     <td>{% if r.not_on_invoices %}{{ r.not_on_invoices|floatformat:"2g" }}{% else %}—{% endif %}</td>
                     <td>{{ r.balance|floatformat:"2g" }}</td>
                 </tr>
                 {% endfor %}
             </tbody>
-            <tfoot><tr><td>الإجمالي ({{ rows|length }})</td>{% for t in totals %}<td>{{ t|floatformat:"2g" }}</td>{% endfor %}<td>{{ grand_total|floatformat:"2g" }}</td><td>{{ not_on_invoices|floatformat:"2g" }}</td><td></td></tr></tfoot>
+            <tfoot><tr><td>الإجمالي ({{ rows|length }})</td>{% for t in totals %}<td>{{ t|floatformat:"2g" }}</td>{% endfor %}<td>{{ grand_total|floatformat:"2g" }}</td><td>-{{ on_account|floatformat:"2g" }}</td><td>{{ net_total|floatformat:"2g" }}</td><td>{{ not_on_invoices|floatformat:"2g" }}</td><td></td></tr></tfoot>
         </table>
         </div>
         {% else %}<p class="note" style="text-align:center; padding:1rem;">مفيش فواتير آجلة مفتوحة.</p>{% endif %}

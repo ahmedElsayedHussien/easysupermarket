@@ -617,6 +617,8 @@ def aging_report(request):
         'title': 'أعمار الديون بالفاتورة', 'side': side, 'rows': rows, 'buckets': [b[2] for b in AGE_BUCKETS],
         'totals': totals, 'grand_total': sum(totals, Decimal('0')),
         'not_on_invoices': sum((r['not_on_invoices'] for r in rows), Decimal('0')),
+        'on_account': sum((r['on_account'] for r in rows), Decimal('0')),
+        'net_total': sum(totals, Decimal('0')) - sum((r['on_account'] for r in rows), Decimal('0')),
         'detail': detail,
     })
 
@@ -630,3 +632,55 @@ def _tax_fields(request):
     except _VE:
         return None
     return {'is_taxable': bool(request.POST.get('is_taxable')), 'default_deduct_tax': deduct}
+
+
+@login_required
+@custom_permission_required('partners.view_partner', redirect_url='core:main_screen')
+def partner_invoices_statement(request, pk):
+    """«كشف فواتير العميل / المورد»: every credit invoice of the period — date, due date, total, returned, paid,
+    remaining, status, its settlements — then «تحت الحساب» and the net = the statement balance. All from
+    accounting.allocation_services.open_invoices (the same figures as every other screen). Excel and print."""
+    import datetime
+    from django.utils import timezone
+    from apps.tenant.accounting.allocation_services import STATUS_LABELS, open_invoices, unallocated_sources
+    partner = get_object_or_404(Partner, pk=pk)
+    default_kind = 'PURCHASE' if partner.partner_type == Partner.SUPPLIER else 'SALE'
+    kind = request.GET.get('kind') if request.GET.get('kind') in ('SALE', 'PURCHASE') else default_kind
+
+    def _d(name):
+        try:
+            return datetime.date.fromisoformat((request.GET.get(name) or '').strip())
+        except ValueError:
+            return None
+    start, end = _d('start_date'), _d('end_date')
+    status = request.GET.get('status') if request.GET.get('status') in STATUS_LABELS else ''
+    data = open_invoices([partner], kind, as_of=end, include_closed=True)[partner.pk]
+    rows = [r for r in data['rows'] if (start is None or r['invoice'].date >= start)
+            and (not status or r['status'] == status)]
+    sources = unallocated_sources(kind, partner_ids=[partner.pk], as_of=end)
+    totals = {k: sum((r[k] for r in rows), Decimal('0')) for k in ('credit', 'returned', 'paid', 'outstanding')}
+    side_label = 'المورد' if kind == 'PURCHASE' else 'العميل'
+    if request.GET.get('export') == 'excel':
+        from apps.tenant.core.excel import Row, build_workbook, excel_response
+        head = [('الفاتورة', 'number'), ('التاريخ', 'date', 'date'), ('الاستحقاق', 'due', 'date'),
+                ('الإجمالي', 'credit', 'money'), ('مرتجع', 'returned', 'money'), ('مسدّد', 'paid', 'money'),
+                ('المتبقي', 'outstanding', 'money'), ('الحالة', 'status')]
+        xrows = [{'number': r['invoice'].invoice_number, 'date': r['invoice'].date, 'due': r['due'],
+                  'credit': r['credit'], 'returned': r['returned'], 'paid': r['paid'],
+                  'outstanding': r['outstanding'], 'status': r['status_label']} for r in rows]
+        xrows.append(Row({'number': 'المفتوح على كل الفواتير', 'outstanding': data['open_total']}, bold=True))
+        xrows.append(Row({'number': 'تحت الحساب', 'outstanding': -data['on_account']}, bold=True))
+        if data['not_on_invoices']:
+            xrows.append(Row({'number': 'رصيد مش على فواتير', 'outstanding': data['not_on_invoices']}, bold=True))
+        xrows.append(Row({'number': 'الصافي = رصيد كشف الحساب', 'outstanding': data['balance']}, bold=True,
+                         fill='FFF3CD'))
+        period = f"من {start or 'البداية'} إلى {end or timezone.localdate()}"
+        wb = build_workbook(f'كشف فواتير {side_label} — {partner.name}', head, xrows, period=period,
+                            totals={'number': 'إجمالي الفترة', **totals}, request=request)
+        return excel_response(wb, f'كشف_فواتير_{partner.name}_{timezone.localdate():%Y%m%d}.xlsx')
+    return render(request, 'partners/invoices_statement.html', {
+        'title': f'كشف فواتير {side_label}', 'partner': partner, 'kind': kind, 'side_label': side_label,
+        'rows': rows, 'totals': totals, 'data': data, 'sources': sources, 'status': status,
+        'status_choices': list(STATUS_LABELS.items()), 'start_date': start, 'end_date': end,
+        'query': request.GET.urlencode(),
+    })

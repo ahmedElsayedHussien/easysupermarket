@@ -615,6 +615,17 @@ def update_invoice_payment_method(
             raise ValueError(f'مجموع مبالغ الدفع المقسّم ({legs:.2f}) لا يساوي إجمالي الفاتورة '
                              f'({invoice.total_amount:.2f}).')
 
+    # «التسويات»: the credit part can't drop below what is settled on the invoice, nor the partner change
+    if invoice.status == Invoice.POSTED:
+        from django.core.exceptions import ValidationError as _AVE
+        from apps.tenant.accounting.allocation_services import assert_credit_floor
+        floor_credit = (total if payment_type == 'CREDIT' else paid_credit if payment_type == 'SPLIT'
+                        else Decimal('0'))
+        try:
+            assert_credit_floor(invoice, floor_credit, partner_changed=partner_changed)
+        except _AVE as e:
+            raise ValueError(' '.join(e.messages))
+
     # حد الآجل للمندوب: a posted sale of a rep is already counted with its OLD credit part, so only an increase is
     # checked (locks the rep's row in this transaction). Less credit (e.g. credit -> cash) needs no check.
     if invoice.invoice_type == Invoice.SALE and invoice.sales_rep_id and invoice.status == Invoice.POSTED:
@@ -727,6 +738,12 @@ def _cancel_invoice_core(invoice_id: int, user=None):
             f'لا يمكن إلغاء الفاتورة رقم "{invoice.invoice_number}" لوجود مرتجعات محررة عليها. '
             'يجب إلغاء فواتير المرتجع المرتبطة أولاً قبل إلغاء الفاتورة الأصلية.'
         )
+    # «التسويات»: a document with a live settlement (an invoice settled by a voucher / return, or a return without an
+    # invoice that settles one) is not cancelled — undo the settlements first (the message names each one)
+    from apps.tenant.accounting.allocation_services import live_allocation_message
+    live = live_allocation_message(invoice)
+    if live:
+        raise ValueError(live)
 
     if invoice.status == Invoice.POSTED:
         # 1. Reverse Financial Effects (reversal entries - the posted entries are kept)

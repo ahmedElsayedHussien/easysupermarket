@@ -9,6 +9,7 @@ from . import eservice_dashboard_views
 
 from . import custody_views
 from . import bank_rec_views
+from . import allocation_views
 
 app_name = 'accounting'
 urlpatterns = [
@@ -105,6 +106,12 @@ urlpatterns = [
 
     # Internal Transfers (تحويل الأموال بين الحسابات)
     path('api/partner-open-invoices/', views.partner_open_invoices, name='partner_open_invoices'),
+    # «التسويات»: settle / undo / change a link between a voucher or a return without an invoice and an invoice
+    path('settle/<str:source_type>/<int:source_id>/', allocation_views.settle, name='settle'),
+    path('settle/<str:source_type>/<int:source_id>/<int:invoice_id>/undo/', allocation_views.unsettle,
+         name='unsettle'),
+    path('settle/<str:source_type>/<int:source_id>/<int:invoice_id>/change/', allocation_views.change_settlement,
+         name='change_settlement'),
     path('bank-reconciliation/', bank_rec_views.bank_reconciliation_list, name='bank_reconciliation_list'),
     path('bank-reconciliation/<int:pk>/', bank_rec_views.bank_reconciliation_detail, name='bank_reconciliation_detail'),
     path('tax-settlement/', custody_views.tax_settlement_view, name='tax_settlement'),

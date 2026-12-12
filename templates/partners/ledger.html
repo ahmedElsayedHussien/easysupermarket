@@ -97,6 +97,7 @@
         <a href="{% url 'partners:partner_ledger_export_excel' partner.id %}?start_date={{ start_date }}&end_date={{ end_date }}{% if show_items %}&show_items=1{% endif %}" class="btn btn-orange" style="background:#ff7300; border-color:#ff7300; color:#fff; font-weight:700; box-shadow: 0 4px 15px rgba(255, 115, 0, 0.4); text-decoration:none; display:inline-flex; align-items:center; gap:6px;">
             📊 تصدير Excel احترافي
         </a>
+        <a href="{% url 'partners:partner_invoices_statement' partner.id %}" class="btn btn-secondary" style="font-weight:700;">🧾 كشف الفواتير</a>
         <button onclick="window.print()" class="btn btn-secondary" style="font-weight:700;">
             🖨️ طباعة
         </button>

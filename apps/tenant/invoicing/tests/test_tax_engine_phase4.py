@@ -78,6 +78,8 @@ class DueAmountTests(Base):
                                    account=self.customer.receivable_account, payment_method=Voucher.CASH,
                                    treasury=self.w.treasury)
         v.confirm_voucher()
+        from apps.tenant.accounting.allocation_services import allocate
+        allocate(v, {inv.pk: D('1130')}, self.w.admin)                 # settled on the invoice: 1130 closes it
         self.assertEqual(open_invoices([self.customer], 'SALE')[self.customer.pk]['open_total'], D('0'))
 
 

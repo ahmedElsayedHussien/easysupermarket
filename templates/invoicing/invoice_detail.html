@@ -17,7 +17,14 @@
             <button class="btn" onclick="openEditPaymentModal()" style="background: linear-gradient(135deg, #ff7300, #ff9500); color: white; font-weight: bold; border: none; box-shadow: 0 4px 10px rgba(255, 115, 0, 0.3); border-radius: 8px;">💳 تعديل طريقة السداد</button>
             {% endif %}
             {% if perms.invoicing.cancel_invoice %}
+            {% if cancel_block %}
+            <span style="display:inline-flex; align-items:center; gap:.5rem;">
+                <button class="btn" disabled style="border-radius:8px; font-weight:bold; background:#6b7280; color:#fff; cursor:not-allowed;">❌ إلغاء الفاتورة</button>
+                <small style="color:#fca5a5; max-width:30rem;">{{ cancel_block }}{% for label, number, amount, url in cancel_block_lines %} · <a href="{{ url }}" style="color:#00e5ff;">{{ number }}</a>{% endfor %}</small>
+            </span>
+            {% else %}
             <button class="btn btn-neon-red" onclick="cancelInvoice({{ invoice.id }})" style="border-radius: 8px; font-weight: bold;">❌ إلغاء الفاتورة</button>
+            {% endif %}
             {% endif %}
         {% endif %}
         {% if invoice.status == 'POSTED' %}
@@ -206,13 +213,13 @@
                         </div>
                         {% if credit_status %}
                         <hr class="border-secondary my-2">
+                        <div class="d-flex justify-between"><span class="text-white-50">الحالة:</span>
+                            <span class="fw-bold {% if credit_status.status == 'FULL' %}text-success{% elif credit_status.status == 'PARTIAL' %}text-warning{% else %}text-danger{% endif %}">{{ credit_status.status_label }}</span></div>
                         <div class="d-flex justify-between"><span class="text-white-50">الآجل على الفاتورة:</span><span class="text-white">{{ credit_status.credit|floatformat:2 }} ج.م</span></div>
+                        {% if credit_status.returned %}<div class="d-flex justify-between"><span class="text-white-50">مرتجع:</span><span class="text-white">{{ credit_status.returned|floatformat:2 }} ج.م</span></div>{% endif %}
                         <div class="d-flex justify-between"><span class="text-white-50">اتسدد منها:</span><span class="text-success">{{ credit_status.paid|floatformat:2 }} ج.م</span></div>
                         <div class="d-flex justify-between"><span class="text-white-50">المتبقي:</span>
                             <span class="{% if credit_status.outstanding %}text-danger{% else %}text-success{% endif %} fw-bold">{{ credit_status.outstanding|floatformat:2 }} ج.م{% if credit_status.days_overdue %} — متأخرة {{ credit_status.days_overdue }} يوم{% endif %}</span></div>
-                        {% for a in credit_status.allocations %}
-                        <div class="small text-white-50">🔗 <a href="{% url 'accounting:voucher_detail' a.voucher_id %}" style="color:#00e5ff;">{{ a.voucher.voucher_number }}</a> — {{ a.amount|floatformat:2 }} ج.م</div>
-                        {% endfor %}
                         {% endif %}
                     </div>
                 </div>
@@ -221,6 +228,52 @@
         </div>
     </div>
 </div>
+
+{% if credit_status %}
+<div class="container-fluid" style="margin-top:1rem;">
+<div class="data-card" id="invoiceSettlements" style="border-right:4px solid #00e5ff !important;">
+    <h5 style="color:#00e5ff;">🔗 التسويات على الفاتورة <small class="text-white-50" style="font-size:.85rem;">— {{ credit_status.status_label }}</small></h5>
+    {% if credit_status.moves %}
+    <div class="table-responsive">
+    <table class="table table-sm mb-0" style="color:var(--text-primary);">
+        <thead><tr><th>المستند</th><th>التاريخ</th><th>المبلغ</th><th>بواسطة</th><th>السبب</th>{% if perms.accounting.change_voucher %}<th></th>{% endif %}</tr></thead>
+        <tbody>
+        {% for m in credit_status.moves %}
+        <tr>
+            <td><a href="{{ m.source_url }}" style="color:#00e5ff;">{{ m.source_number }}</a></td>
+            <td>{{ m.created_at|date:"Y-m-d H:i" }}</td>
+            <td class="{% if m.amount < 0 %}text-danger{% else %}text-success{% endif %}"><b>{{ m.amount|floatformat:"2g" }}</b></td>
+            <td>{{ m.created_by|default:"—" }}</td>
+            <td>{{ m.reason|default:"" }}</td>
+            {% if perms.accounting.change_voucher %}
+            <td>{% if m.show_undo %}
+                <form method="post" action="{% if m.voucher_id %}{% url 'accounting:unsettle' 'voucher' m.voucher_id invoice.pk %}{% else %}{% url 'accounting:unsettle' 'return' m.source_invoice_id invoice.pk %}{% endif %}" class="inv-undo" style="display:inline;">
+                    {% csrf_token %}<input type="hidden" name="reason"><input type="hidden" name="confirm_closed"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+                    <button type="submit" class="btn btn-sm btn-outline-danger">فك ({{ m.live|floatformat:"2g" }})</button>
+                </form>
+            {% endif %}</td>
+            {% endif %}
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    {% else %}<p class="small text-muted mb-0">مفيش تسويات على الفاتورة دي.</p>{% endif %}
+</div>
+</div>
+<script>
+document.querySelectorAll('form.inv-undo').forEach(function (f) {
+    f.addEventListener('submit', function (e) {
+        var why = prompt('سبب فك التسوية (لازم):');
+        if (!why || !why.trim()) { e.preventDefault(); return; }
+        {% if credit_status.locked %}if (!confirm('المستند في فترة مقفولة — التسوية / الفك هيغيّر أعمار الديون والاستحقاقات للفترة دي. تكمّل؟')) { e.preventDefault(); return; }
+        f.querySelector('[name=confirm_closed]').value = '1';{% endif %}
+        f.querySelector('[name=reason]').value = why.trim();
+    });
+});
+</script>
+{% endif %}
+{% if settle %}<div class="container-fluid" style="margin-top:1rem;">{% include "accounting/_settlement_box.html" %}</div>{% endif %}
 
 <!-- Return Modal - Premium Design -->
 <div id="cancelModal" style="display:none; position:fixed; inset:0; z-index:9999; background:rgba(0,0,0,0.75); align-items:center; justify-content:center;">
