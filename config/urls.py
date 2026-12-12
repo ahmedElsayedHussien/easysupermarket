@@ -59,13 +59,12 @@ urlpatterns = [
     path('i18n/', include('django.conf.urls.i18n')),
 ]
 
-# Serve media and static in development
+# Uploaded files: always through the checked view (login + the company's own folder + the folder's permission).
+from apps.tenant.core.media import serve_media  # noqa: E402
+# Always routed (harmless when nginx / IIS serves /media/ itself — SERVE_MEDIA=False — but then that server
+# must not expose MEDIA_ROOT publicly).
+urlpatterns += [re_path(r'^%s(?P<path>.*)$' % settings.MEDIA_URL.lstrip('/'), serve_media, name='media')]
+
+# Static files in development (production: WhiteNoise)
 if settings.DEBUG:
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
     urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)
-elif getattr(settings, 'SERVE_MEDIA', False):
-    # production at the client: Waitress has no web server in front of it, so the uploads are served here
-    # (static() serves nothing when DEBUG is False). Static files are served by WhiteNoise.
-    from django.views.static import serve as _serve_media
-    urlpatterns += [re_path(r'^%s(?P<path>.*)$' % settings.MEDIA_URL.lstrip('/'), _serve_media,
-                            {'document_root': settings.MEDIA_ROOT})]

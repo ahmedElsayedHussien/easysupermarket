@@ -139,7 +139,7 @@ STATICFILES_DIRS = [BASE_DIR / 'static']
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 # STORAGES replaces STATICFILES_STORAGE (removed in Django 5.1; supported since 4.2).
 STORAGES = {
-    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    'default': {'BACKEND': 'apps.tenant.core.media.TenantFileSystemStorage'},   # media/<schema>/…
     'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.ManifestStaticFilesStorage'},
 }
 

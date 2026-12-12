@@ -3,6 +3,7 @@ import io
 import shutil
 import tempfile
 
+from apps.tenant.core.media import tenant_folder
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.test import TestCase, override_settings
@@ -37,7 +38,7 @@ class ImageWebpTests(TestCase):
             p.image = SimpleUploadedFile('photo.jpg', raw, content_type='image/jpeg')
             p.save()
         p.refresh_from_db()
-        self.assertTrue(p.image.name.startswith('products/'))
+        self.assertTrue(p.image.name.startswith(f'{tenant_folder()}/products/'))
         self.assertTrue(p.image.name.endswith('.webp'))
         with p.image.open('rb') as fh:
             img = Image.open(fh)

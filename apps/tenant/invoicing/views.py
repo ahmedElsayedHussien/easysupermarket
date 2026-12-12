@@ -431,7 +431,11 @@ def pos_close_shift(request):
                 if transfer.status == transfer.IN_TRANSIT:
                     msg += ' (بالطريق — بانتظار استلام الفرع الآخر)'
             messages.success(request, msg)
-            return redirect('core:report_shift_detail', pk=open_session.id)
+            # the shift's report needs the sales reports permission; a cashier without it sees «تقرير ورديتي»
+            # (his own shift, no permission needed) — never a «no permission» page right after closing
+            if is_admin_user(request.user) or request.user.has_perm('core.view_sales_reports'):
+                return redirect('core:report_shift_detail', pk=open_session.id)
+            return redirect('invoicing:shift_report')
         except _VE as e:
             messages.error(request, ' '.join(e.messages))
         except Exception as e:

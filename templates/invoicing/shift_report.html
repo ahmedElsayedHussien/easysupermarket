@@ -5,6 +5,7 @@
 <div class="container-fluid">
     <div class="d-flex justify-between align-center mb-4">
         <h2 class="text-neon-cyan">{{ title }}</h2>
+        {% if not session_obj or session_obj.status == 'CLOSED' %}<a class="btn btn-primary" href="{% url 'invoicing:pos_open_shift' %}">🔓 افتح وردية جديدة</a>{% endif %}
     </div>
 
     {% if not session_obj %}

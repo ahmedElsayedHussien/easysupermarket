@@ -34,7 +34,7 @@ ROOT_URLCONF = 'config.urls'
 PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']
 
 STORAGES = {
-    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    'default': {'BACKEND': 'apps.tenant.core.media.TenantFileSystemStorage'},   # media/<schema>/…
     'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
 }
 

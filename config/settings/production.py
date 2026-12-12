@@ -86,8 +86,8 @@ X_FRAME_OPTIONS = 'DENY'
 SECURE_REFERRER_POLICY = 'same-origin'
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
-# Waitress serves the uploads (product images, the company logo) itself — there is no web server in front of it at the
-# client. Turn off (SERVE_MEDIA=False) when nginx / IIS serves /media/.
+# The uploads are always served by the application's checked view (core.media.serve_media: login + the company's
+# own folder + permissions). Kept for old .env files; a web server in front must NOT serve MEDIA_ROOT itself.
 SERVE_MEDIA = config('SERVE_MEDIA', default=True, cast=bool)
 
 # `manage.py reset_demo` never runs with DEBUG = False; kept explicit here.

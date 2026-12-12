@@ -5,6 +5,7 @@ import shutil
 import tempfile
 from decimal import Decimal
 
+from apps.tenant.core.media import tenant_folder
 from django import forms
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
@@ -146,7 +147,7 @@ class SettingsScreenTests(TestCase):
         self.assertFalse(s.show_nav_inventory_dashboard)
         self.assertTrue(s.show_nav_liquidity_dashboard)
         self.assertTrue(s.show_nav_dashboard)  # untouched toggles keep their value
-        self.assertTrue(s.company_logo.name.startswith('company/'))
+        self.assertTrue(s.company_logo.name.startswith(f'{tenant_folder()}/company/'))
 
         # Round-trip: the saved CSV is shown checked again, rounding option pre-selected.
         resp = self.client.get(self.url)
@@ -155,7 +156,7 @@ class SettingsScreenTests(TestCase):
         self.assertEqual(str(form['pos_cash_rounding'].value()), '0.25')
         html = resp.content.decode()
         self.assertIn('مفيش فترة مقفولة', html)                    # lock date shown read-only
-        self.assertIn('/media/company/', html)
+        self.assertIn(f'/media/{tenant_folder()}/company/', html)
 
         # Clearing every day off stores an empty CSV.
         data = form_post_data(form)
