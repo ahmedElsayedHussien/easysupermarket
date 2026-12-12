@@ -136,3 +136,51 @@ def settle_context(source):
             'partner': partner, 'total': total, 'allocated': allocated, 'left': total - allocated, 'rows': rows,
             'locked': bool(is_date_locked(date)), 'posted': posted,
             'voucher_type': svc.VOUCHER_OF_KIND[kind], 'number': number}
+
+
+def pending_summary(user=None, branch_ids=None):
+    """(count, total) of the posted documents with an unallocated part — the dashboard card."""
+    rows = svc.unallocated_sources(branch_ids=branch_ids)
+    return len(rows), sum((d['unallocated'] for d in rows), Decimal('0'))
+
+
+def _branch_ids(request):
+    from apps.tenant.core.access import get_allowed_branch_ids, is_branch_restricted
+    return get_allowed_branch_ids(request) if is_branch_restricted(request) else None
+
+
+@login_required
+@custom_permission_required('accounting.change_voucher', redirect_url='core:main_screen')
+def pending_settlements(request):
+    """«تسويات معلّقة»: every posted receipt / payment voucher and return without an invoice with an unallocated
+    part — partner, document, date, what is left; oldest first; «سوّي» opens the document's link component.
+    Filters: side, partner, rep, branch (within the user's branches)."""
+    from django.shortcuts import render
+    from apps.tenant.core.models import Branch
+    from apps.tenant.invoicing.models import SalesRep
+    from apps.tenant.partners.models import Partner
+    allowed = _branch_ids(request)
+    kind = request.GET.get('kind') if request.GET.get('kind') in svc.RETURN_OF else None
+    branch = request.GET.get('branch') or ''
+    branch_ids = allowed
+    if branch.isdigit() and (allowed is None or int(branch) in allowed):
+        branch_ids = [int(branch)]
+    partner = request.GET.get('partner') or ''
+    rep = request.GET.get('rep') or ''
+    partner_ids = None
+    if partner.isdigit():
+        partner_ids = [int(partner)]
+    elif rep.isdigit():
+        partner_ids = list(Partner.objects.filter(sales_rep_id=int(rep)).values_list('pk', flat=True))
+    rows = svc.unallocated_sources(kind, partner_ids=partner_ids, branch_ids=branch_ids)
+    for d in rows:
+        d['url'] = source_url(d['source']) + '#settleBox'
+    branches = Branch.objects.filter(is_active=True)
+    if allowed is not None:
+        branches = branches.filter(pk__in=allowed)
+    return render(request, 'accounting/pending_settlements.html', {
+        'title': 'تسويات معلّقة', 'rows': rows, 'total': sum((d['unallocated'] for d in rows), Decimal('0')),
+        'kind': kind or '', 'branch': branch, 'partner': partner, 'rep': rep, 'branches': branches,
+        'reps': SalesRep.objects.all(),
+        'partners': Partner.objects.filter(is_active=True).exclude(is_cash_customer=True).order_by('name'),
+    })

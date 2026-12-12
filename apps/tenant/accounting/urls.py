@@ -107,6 +107,7 @@ urlpatterns = [
     # Internal Transfers (تحويل الأموال بين الحسابات)
     path('api/partner-open-invoices/', views.partner_open_invoices, name='partner_open_invoices'),
     # «التسويات»: settle / undo / change a link between a voucher or a return without an invoice and an invoice
+    path('settle/pending/', allocation_views.pending_settlements, name='pending_settlements'),
     path('settle/<str:source_type>/<int:source_id>/', allocation_views.settle, name='settle'),
     path('settle/<str:source_type>/<int:source_id>/<int:invoice_id>/undo/', allocation_views.unsettle,
          name='unsettle'),

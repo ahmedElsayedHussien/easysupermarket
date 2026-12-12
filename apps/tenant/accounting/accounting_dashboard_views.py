@@ -202,6 +202,10 @@ def accounting_dashboard(request):
         'reactivated_accounts': list(AccountReactivation.objects.filter(seen_at__isnull=True)
                                      .select_related('account')[:20]),
     }
+    # «تسويات معلّقة»: documents with money «تحت الحساب» nobody settled yet (the user's branches)
+    if request.user.has_perm('accounting.change_voucher'):
+        from .allocation_views import _branch_ids, pending_summary
+        context['pending_settlements'] = pending_summary(branch_ids=_branch_ids(request))
     return render(request, 'accounting/accounting_dashboard.html', context)
 
 

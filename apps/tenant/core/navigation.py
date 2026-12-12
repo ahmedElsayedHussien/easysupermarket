@@ -61,6 +61,7 @@ SECTIONS = (
         Item('الخزن والبنوك والمحافظ', 'accounting:treasury_list', '🏦', nav='treasuries', perm='accounting.view_treasury',
              active=('accounting:treasury*', 'accounting:bank_list', 'accounting:bank_create', 'accounting:bank_update',
                      'accounting:ewallet*')),
+        Item('تسويات معلّقة', 'accounting:pending_settlements', '🔗', perm='accounting.change_voucher'),
         Item('الشيكات', 'accounting:cheque_list', '🧾', nav='cheques', perm='accounting.view_cheque', active=('accounting:cheque*',)),
         Item('إدارة السيولة', 'accounting:liquidity_dashboard', '💧', nav='liquidity_dashboard', check='apps.tenant.accounting.liquidity_views._can_view'),
         Item('العهد النقدية', 'accounting:custody_list', '💼', nav='custody', perm='accounting.view_custody', active=('accounting:custody*',)),

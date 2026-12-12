@@ -119,7 +119,7 @@ SECTIONS = [
     ('📒', 'الحسابات', [
         ('accounting.view_voucher', 'عرض سندات القبض والصرف'),
         ('accounting.add_voucher', 'إنشاء سند قبض / صرف'),
-        ('accounting.change_voucher', 'تعديل وترحيل وإلغاء السندات'),
+        ('accounting.change_voucher', 'تعديل وترحيل وإلغاء السندات، والتسويات: ربط وفك السندات والمرتجعات بالفواتير («تسويات معلّقة»)'),
         ('accounting.view_fiscalyearclose', 'عرض إقفال السنوات المالية'),
         ('accounting.add_fiscalyearclose', 'إقفال / إعادة فتح سنة مالية'),
         ('accounting.view_taxsettlement', 'عرض التسوية الضريبية وأرصدة الضرائب'),

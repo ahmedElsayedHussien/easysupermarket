@@ -97,6 +97,11 @@
       </form>
     </div>
     {% endif %}
+    {% if pending_settlements and pending_settlements.0 %}
+    <a class="lq-alert st-warning" href="{% url 'accounting:pending_settlements' %}">
+      <div class="k">🔗 تسويات معلّقة</div><div class="v">{{ pending_settlements.0 }}</div>
+      <div class="s">{{ pending_settlements.0 }} مستند فيهم {{ pending_settlements.1|floatformat:"2g" }} جنيه تحت الحساب ما اتسوّاش</div></a>
+    {% endif %}
     {% if unclassified_accounts %}
     <a class="lq-alert st-serious" href="{% url 'advanced_reports:statements' %}#unclassified">
       <div class="k">⚠️ حسابات عليها حركة ومش متصنّفة للقوايم</div><div class="v">{{ unclassified_accounts }}</div><div class="s">حساب — بيظهر في «غير مصنّف»</div></a>
