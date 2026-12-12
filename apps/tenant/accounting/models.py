@@ -1695,7 +1695,7 @@ def create_pos_machine_account(sender, instance, created, **kwargs):
     if not has_valid_account:
         from apps.tenant.core.management.commands.setup_chart_of_accounts import ensure_system_account
         try:
-            parent_acc = ensure_system_account('1170')
+            parent_acc = ensure_system_account('1170', 'حساب ماكينة دفع جديدة')
             acc = Account.objects.create(
                 code=f'1170-{instance.id}',
                 name=f'{instance.name}',
@@ -1940,7 +1940,7 @@ class EServiceTransaction(models.Model):
     def revenue_account(cls):
         """4240 - إيرادات عمولات خدمات الدفع (by its mapping), created lazily from the chart."""
         from apps.tenant.core.management.commands.setup_chart_of_accounts import ensure_system_account
-        return ensure_system_account(cls.REVENUE_ACCOUNT_CODE)
+        return ensure_system_account(cls.REVENUE_ACCOUNT_CODE, 'عمولة خدمات الدفع الإلكتروني')
 
     def agent_payable_account(self):
         """The agent's (supplier's) payable ledger account; 2110 when it has none."""
@@ -2367,11 +2367,11 @@ class InternalTransfer(models.Model):
 
     def transit_account(self):
         from apps.tenant.core.management.commands.setup_chart_of_accounts import ensure_system_account
-        return ensure_system_account(self.TRANSIT_ACCOUNT_CODE)
+        return ensure_system_account(self.TRANSIT_ACCOUNT_CODE, 'تحويل نقدية بين الفروع')
 
     def shortage_account(self):
         from apps.tenant.core.management.commands.setup_chart_of_accounts import ensure_system_account
-        return ensure_system_account(self.SHORTAGE_ACCOUNT_CODE)
+        return ensure_system_account(self.SHORTAGE_ACCOUNT_CODE, 'عجز / زيادة في استلام تحويل')
 
     def _post_entry(self, reference, description, lines, date=None):
         """lines: [(account, debit, credit)] -> a POSTED balanced journal entry (accounting.posting)."""
@@ -2756,26 +2756,26 @@ class Cheque(models.Model):
     def get_notes_receivable_account():
         """1180 - أوراق قبض (حافظة الشيكات)"""
         from apps.tenant.core.management.commands.setup_chart_of_accounts import ensure_system_account
-        return ensure_system_account('1180')
+        return ensure_system_account('1180', 'حافظة شيكات القبض')
 
     @staticmethod
     def get_under_collection_account():
         """1185 - شيكات برسم التحصيل (الحساب الوسيط بالبنك)"""
         from apps.tenant.core.management.commands.setup_chart_of_accounts import ensure_system_account
-        return ensure_system_account('1185')
+        return ensure_system_account('1185', 'شيك برسم التحصيل')
 
     @staticmethod
     def get_notes_payable_account():
         """2170 - أوراق دفع (شيكات صادرة برسم السداد)"""
         from apps.tenant.core.management.commands.setup_chart_of_accounts import ensure_system_account
-        return ensure_system_account('2170')
+        return ensure_system_account('2170', 'شيك دفع صادر')
 
     @staticmethod
     def get_bank_expense_account():
         """5305 - عمولات ماكينات الدفع والمحافظ والبنوك (تحت 5300 - مصاريف إدارية وعمولات بنكية)"""
         from apps.tenant.core.management.commands.setup_chart_of_accounts import ensure_system_account
         from apps.tenant.services.journal_service import PAYMENT_FEES_CODE
-        return ensure_system_account(PAYMENT_FEES_CODE)
+        return ensure_system_account(PAYMENT_FEES_CODE, 'عمولة بنك / ماكينة دفع')
 
     def get_partner_account(self):
         """The partner's OWN account (receivable for a customer's cheque, payable for a supplier's) — never the
@@ -4222,6 +4222,26 @@ class TaxType(models.Model):
             s = TaxIntegrationSettings.objects.first()
             return ((s.wht_subtype if s else '') or TaxIntegrationSettings._meta.get_field('wht_subtype').default)
         return ''
+
+
+class AccountReactivation(models.Model):
+    """A stopped system account the system turned back on because an operation posts to it
+    (setup_chart_of_accounts.ensure_system_account). A line in the audit log says it, and the accounting dashboard
+    shows it until someone marks it seen."""
+    account = models.ForeignKey('Account', on_delete=models.CASCADE, related_name='+', verbose_name='الحساب')
+    operation = models.CharField(max_length=200, verbose_name='العملية')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='اتفعّل')
+    seen_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+                                verbose_name='شافه')
+    seen_at = models.DateTimeField(null=True, blank=True, db_index=True, verbose_name='وقت المشاهدة')
+
+    class Meta:
+        ordering = ['-created_at']
+        verbose_name = 'حساب اتفعّل تلقائيًا'
+        verbose_name_plural = 'حسابات اتفعّلت تلقائيًا'
+
+    def __str__(self):
+        return f'{self.account} — {self.operation}'
 
 
 class StockValueAlert(models.Model):

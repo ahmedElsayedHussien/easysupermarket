@@ -19,7 +19,7 @@ ZERO = Decimal('0')
 def _system_account(code):
     """A system account (its mapping first), created from the default chart when missing."""
     from apps.tenant.core.management.commands.setup_chart_of_accounts import ensure_system_account
-    return ensure_system_account(code)
+    return ensure_system_account(code, 'تأجير المعدات')
 
 
 def _rental_document_lines(rental):

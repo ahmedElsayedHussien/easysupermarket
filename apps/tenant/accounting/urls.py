@@ -40,6 +40,8 @@ urlpatterns = [
     
     # Treasuries
     path('dashboard/', accounting_dashboard_views.accounting_dashboard, name='accounting_dashboard'),
+    path('dashboard/reactivated-seen/', accounting_dashboard_views.account_reactivations_seen,
+         name='account_reactivations_seen'),
     path('liquidity/', liquidity_views.liquidity_dashboard, name='liquidity_dashboard'),
     path('treasuries/', views.TreasuryListView.as_view(), name='treasury_list'),
     path('treasuries/create/', views.TreasuryCreateView.as_view(), name='treasury_create'),

@@ -171,28 +171,48 @@ def _create_from_chart(code):
     return _get_or_create(code, defaults)[0]
 
 
-def ensure_system_account(code):
+def ensure_system_account(code, operation=''):
     """A system account, made when missing: the account the admin mapped the operation to (ربط الحسابات), else the
-    one on its code (reactivated: the system posts to it), else created from the default chart's own definition
-    (CHART — its name, type and parent, the parent made first). Raises ValueError for a code not in the chart."""
+    one on its code, else created from the default chart's own definition (CHART — its name, type and parent, the
+    parent made first). A stopped one (or a stopped chart parent of it) is turned back on — the system posts to
+    it — with a line in the audit log and a notice on the accounting dashboard (``operation``: what posts to it).
+    Raises ValueError for a code not in the chart."""
     from apps.tenant.services.journal_service import find_system_account
     code = str(code)
-    if chart_entry(code) is None:
+    row = chart_entry(code)
+    if row is None:
         raise ValueError(f'الكود {code} مش من حسابات النظام.')
+    operation = operation or f'{code} {row[1]}'
+    if row[3]:
+        parent = Account.objects.filter(code=row[3]).first()
+        if parent is not None and not parent.is_active:
+            ensure_system_account(row[3], operation)            # its group back on first
     acc = find_system_account(code)
     if acc is None and code in LEGACY_CODES:
         acc = Account.objects.filter(code=LEGACY_CODES[code]).first()
         if acc is not None:
-            parent = ensure_system_account(chart_entry(code)[3])
+            parent = ensure_system_account(row[3], operation)
             if acc.parent_id != parent.pk:
                 acc.parent = parent
                 acc.save()
     if acc is None:
         acc = Account.objects.filter(code=code).first() or _create_from_chart(code)
     if acc is not None and not acc.is_active:
-        acc.is_active = True
-        acc.save(update_fields=['is_active'])
+        reactivate(acc, operation)
     return acc
+
+
+def reactivate(acc, operation):
+    """Turn a stopped system account back on: one line in the audit log saying why (not the generic «is_active»
+    one — the update skips the signal) and a notice on the accounting dashboard until someone sees it."""
+    from apps.tenant.accounting.models import AccountReactivation
+    from apps.tenant.core.audit import _write
+    Account.objects.filter(pk=acc.pk).update(is_active=True)
+    acc.is_active = True
+    why = f'اتفعّل تلقائيًا لأن النظام بيرحّل عليه: {operation}'
+    _write('UPDATE', acc, changes={'نشط': ['لا', 'نعم'], 'السبب': ['', why]})
+    AccountReactivation.objects.create(account=acc, operation=operation)
+    logger.warning('system account %s reactivated — %s', acc.code, operation)
 
 
 def setup_chart_of_accounts_data():

@@ -20,6 +20,7 @@ from django.contrib.auth.decorators import login_required
 from django.db.models import Count, DecimalField, Q, Sum, Value
 from django.db.models.functions import Coalesce, TruncMonth
 from django.shortcuts import redirect, render
+from django.views.decorators.http import require_POST
 
 ZERO = Decimal('0')
 MONEY = DecimalField(max_digits=20, decimal_places=4)
@@ -73,7 +74,7 @@ def accounting_dashboard(request):
         return redirect('core:main_screen')
 
     from apps.tenant.core.settings_helpers import accounting_lock_date
-    from .models import (Account, AssetDepreciationLog, Cheque, ChequeStatus, ChequeType, Expense,
+    from .models import (Account, AccountReactivation, AssetDepreciationLog, Cheque, ChequeStatus, ChequeType, Expense,
                          FixedAsset, InternalTransfer, JournalEntry, JournalItem, LoanInstallment, StockValueAlert, Voucher)
     from .views import scope_expenses, scope_transfers, scope_vouchers
 
@@ -197,5 +198,19 @@ def accounting_dashboard(request):
         'misplaced_partner_accounts': __import__('apps.tenant.accounting.partner_accounts', fromlist=['x']).misplaced(),
         # stored encrypted values the key in .env does not open (core.crypto) — the red card
         'unreadable_values': __import__('apps.tenant.core.crypto', fromlist=['x']).check_encryption_keys(),
+        # stopped system accounts the system turned back on (ensure_system_account) — until someone saw them
+        'reactivated_accounts': list(AccountReactivation.objects.filter(seen_at__isnull=True)
+                                     .select_related('account')[:20]),
     }
     return render(request, 'accounting/accounting_dashboard.html', context)
+
+
+@login_required
+@require_POST
+def account_reactivations_seen(request):
+    """«شفته»: the reactivated-accounts notice leaves the dashboard (who saw it, and when, kept)."""
+    if not _can_view(request.user):
+        return redirect('core:main_screen')
+    from .models import AccountReactivation
+    AccountReactivation.objects.filter(seen_at__isnull=True).update(seen_by=request.user, seen_at=timezone.now())
+    return redirect('accounting:accounting_dashboard')

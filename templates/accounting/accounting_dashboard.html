@@ -85,6 +85,18 @@
     <a class="lq-alert st-serious{% if not stock_value_alerts %} is-zero{% endif %}" href="{% url 'accounting:stock_value_alerts' %}">
       <div class="k">⚠️ فروق قيمة مخزون محتاجة مراجعة</div><div class="v">{{ stock_value_alerts }}</div><div class="s">عملية</div></a>
     {% endif %}
+    {% if reactivated_accounts %}
+    <div class="lq-alert st-warning" id="reactivated-accounts">
+      <div class="k">🔁 حسابات كانت موقوفة واتفعّلت تلقائيًا</div><div class="v">{{ reactivated_accounts|length }}</div>
+      <ul style="margin: .4rem 0; padding-inline-start: 1.2rem;">
+        {% for r in reactivated_accounts %}<li>{{ r.account.code }} {{ r.account.name }} — لأن النظام بيرحّل عليه: {{ r.operation }} ({{ r.created_at|date:"Y-m-d H:i" }})</li>{% endfor %}
+      </ul>
+      <form method="post" action="{% url 'accounting:account_reactivations_seen' %}">{% csrf_token %}
+        <button type="submit" class="lq-btn">👁 شفته</button>
+        <span class="s">التفاصيل في سجل التعديلات.</span>
+      </form>
+    </div>
+    {% endif %}
     {% if unclassified_accounts %}
     <a class="lq-alert st-serious" href="{% url 'advanced_reports:statements' %}#unclassified">
       <div class="k">⚠️ حسابات عليها حركة ومش متصنّفة للقوايم</div><div class="v">{{ unclassified_accounts }}</div><div class="s">حساب — بيظهر في «غير مصنّف»</div></a>
