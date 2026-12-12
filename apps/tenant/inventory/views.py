@@ -1875,6 +1875,14 @@ def api_products(request):
             .values_list('product_id', 'sale_price')
         )
 
+    # ?for_sale=1 (the point of sale): what may be sold — expired batches out, the serials in — and whether it may go
+    # below zero, by the one rule (inventory.availability); other screens keep the whole stock on hand
+    for_sale = request.GET.get('for_sale') == '1'
+    if for_sale:
+        from .availability import available_map, global_negative_stock_allowed, negative_allowed
+        stock_map = available_map(products_list, wh) if wh else {}
+        negative_ok = global_negative_stock_allowed()
+
     products_data = []
     for p in products_list:
         sp = branch_price_map.get(p.id, p.sale_price)
@@ -1888,7 +1896,7 @@ def api_products(request):
             'barcode': p.barcode or '',
             'product_type': p.product_type or 'PRODUCT',
             'is_open_price': getattr(p, 'is_open_price', False),
-            'allow_negative_stock': p.allow_negative_stock,
+            'allow_negative_stock': negative_allowed(p, negative_ok) if for_sale else p.allow_negative_stock,
             'sale_price': float(sp),
             'avg_cost': float(avg_cost),
             'last_purchase_price': float(lp),

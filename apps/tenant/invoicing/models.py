@@ -732,15 +732,10 @@ class InvoiceLine(_TaxDisplay, models.Model):
         try:
             if self.invoice_id and self.product_id and self.quantity:
                 if self.invoice.invoice_type in [Invoice.SALE, Invoice.RETURN_PURCHASE]:
-                    from apps.tenant.core.models import SystemSetting
-                    # Master Lock: Global setting strictly governs negative stock
-                    allow_negative = (
-                        getattr(SystemSetting.get_settings(), 'allow_negative_stock', False)
-                        or getattr(self.product, 'allow_negative_stock', False)
-                        or getattr(self.product, 'product_type', None) == 'SERVICE'
-                    )
-                    if not allow_negative:
-                        available = self.product.get_stock(self.invoice.warehouse)
+                    from apps.tenant.inventory.availability import available_qty, negative_allowed
+                    if not negative_allowed(self.product):       # the one rule (inventory.availability)
+                        # the whole stock: whether expired batches may be sold is judged when posting
+                        available = available_qty(self.product, self.invoice.warehouse, exclude_expired=False)
                         if self.base_quantity > available:       # stock is kept in base units
                             from apps.tenant.core.decorators import is_admin_user
                             is_manager = bool(self.invoice.cashier) and is_admin_user(self.invoice.cashier)

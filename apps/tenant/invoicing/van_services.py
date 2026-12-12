@@ -236,18 +236,18 @@ def _free(warehouse, product_ids=None):
 def sellable_van_stock(rep, product_ids=None):
     """What the rep can still sell = min(the unexpired stock, the whole stock − what open (PENDING) unloading
     requests hold in the van). 10 in the van, 4 of them expired and held for unloading -> 6 can be sold. His
-    «توالف العربية» is another warehouse and never counts. receive_unloading still checks the real stock."""
+    «توالف العربية» is another warehouse and never counts. receive_unloading still checks the real stock.
+    The one rule: inventory.availability (exclude_expired, minus_reserved)."""
+    from apps.tenant.inventory.availability import available_map
+    from apps.tenant.inventory.models import Product
     if not rep.van_warehouse_id:
         return {}
-    good = van_stock(rep.van_warehouse, product_ids, sellable=True)
-    whole = van_stock(rep.van_warehouse, list(good), sellable=False) if good else {}
-    held = held_by_unloading(rep, list(good)) if good else {}
-    out = {}
-    for pid, q in good.items():
-        free = min(q, (whole.get(pid) or ZERO) - (held.get(pid) or ZERO))
-        if free > 0:
-            out[pid] = free
-    return out
+    ids = list(van_stock(rep.van_warehouse, product_ids))
+    if not ids:
+        return {}
+    have = available_map(list(Product.objects.filter(pk__in=ids)), rep.van_warehouse, exclude_expired=True,
+                         minus_reserved=True)
+    return {pid: q for pid, q in have.items() if q > 0}
 
 
 def unloadable_van_stock(rep, product_ids=None):
@@ -263,10 +263,13 @@ def unloadable_damaged_stock(rep, product_ids=None):
 
 def _check_stock(warehouse, needed, label, sellable=False, have=None):
     """needed: {product: base qty}. Raises when the warehouse (or the given ``have``) doesn't have it."""
+    from apps.tenant.inventory.availability import available_map
     if have is None:
-        have = van_stock(warehouse, [p.id for p in needed], sellable=sellable)
+        have = available_map(list(needed), warehouse, exclude_expired=sellable)
+    # a service has no stock (inventory.availability); goods move only out of what is really there — a van or a
+    # warehouse never goes below zero, whatever «البيع بالسالب» says
     short = [f'"{p.name}" (المطلوب {q.normalize():f} — المتاح {(have.get(p.id) or ZERO).normalize():f})'
-             for p, q in needed.items() if q > (have.get(p.id) or ZERO)]
+             for p, q in needed.items() if p.product_type != 'SERVICE' and q > (have.get(p.id) or ZERO)]
     if short:
         raise ValidationError(f'{label}: ' + '، '.join(short))
 

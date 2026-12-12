@@ -1223,6 +1223,7 @@ def get_product_by_barcode(request):
                 'factor': float(puom.conversion_factor or 1.0)
             })
             
+        from apps.tenant.inventory.availability import available_qty, negative_allowed
         current_branch = get_branch_scope(request)
         current_warehouse = None
         if warehouse_id and str(warehouse_id).isdigit():
@@ -1279,8 +1280,9 @@ def get_product_by_barcode(request):
                 'pricing_badge_text': pricing_info['badge_text'],
                 'pricing_badge_color': pricing_info['badge_color'],
                 'tax_rate': str(product.add_rate),                 # display; the invoice's are the engine's
-                'available_stock': str(product.get_stock(warehouse=current_warehouse) if current_warehouse else Decimal('0')),
-                'allow_negative_stock': product.allow_negative_stock,
+                # the one stock rule (inventory.availability): expired batches can't be sold
+                'available_stock': str(available_qty(product, current_warehouse) if current_warehouse else Decimal('0')),
+                'allow_negative_stock': negative_allowed(product),
                 'uoms': uoms,
                 'selected_uom_id': selected_uom_id
             }

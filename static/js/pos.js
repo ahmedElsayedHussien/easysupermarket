@@ -856,7 +856,8 @@ const POS = {
             const params = new URLSearchParams({
                 q: q,
                 warehouse_id: this.currentWarehouseId || '',
-                branch_id: this.currentBranchId || ''
+                branch_id: this.currentBranchId || '',
+                for_sale: '1'                 // the sellable stock (inventory.availability)
             });
 
             fetch(`/inventory/api/products/?${params}`)
@@ -2953,7 +2954,8 @@ const POS = {
         // This method is available for AJAX refresh if needed
         const params = new URLSearchParams({
             warehouse_id: this.currentWarehouseId || '',
-            branch_id: this.currentBranchId || ''
+            branch_id: this.currentBranchId || '',
+            for_sale: '1'
         });
 
         fetch(`/inventory/api/products/?${params}`)

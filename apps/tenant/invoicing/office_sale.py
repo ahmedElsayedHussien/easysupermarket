@@ -282,9 +282,8 @@ def _office_bonus(lines, warehouse, partner, date, asked=None, kept=None):
     (None for a new invoice) — it never grows by itself (a promotion missing from it gives 0; «↺ المستحق» asks for
     more), but it is LOWERED by itself, with a note, when the quantities went down and less is earned now.
     Returns ([{promotion, product, qty, max, earned, price, stock}], notes)."""
-    from apps.tenant.core.models import SystemSetting
+    from apps.tenant.inventory.availability import available_map, global_negative_stock_allowed, negative_allowed
     from apps.tenant.pricing.promotions import OFFICE, compute_bonus
-    from apps.tenant.services.invoice_service import _stock_map
     from .sale_rules import unit_price_for
     sold, paid_price = {}, {}
     for l in lines:
@@ -300,8 +299,8 @@ def _office_bonus(lines, warehouse, partner, date, asked=None, kept=None):
             raise ValidationError('مينفعش تزوّد بونص الفاتورة مش مستحقاه — راجع الأصناف.')
     if not earned:
         return [], []
-    stock = _stock_map([e['free_product'] for e in earned], warehouse)
-    negative_ok = bool(getattr(SystemSetting.get_settings(), 'allow_negative_stock', False))
+    stock = available_map([e['free_product'] for e in earned], warehouse)
+    negative_ok = global_negative_stock_allowed()
     used = dict(sold)
     out, notes = [], []
     for e in earned:
@@ -309,7 +308,7 @@ def _office_bonus(lines, warehouse, partner, date, asked=None, kept=None):
         if product.product_type == 'SERIALIZED':
             notes.append(f'بونص «{promo.name}» صنف بالسيريال ({product.name}) — مبيتعملش من الشاشة دي.')
             top = ZERO
-        elif product.product_type == 'SERVICE' or negative_ok or product.allow_negative_stock:
+        elif negative_allowed(product, negative_ok):
             top = e['free_qty']
         else:
             room = max((stock.get(product.pk) or ZERO) - used.get(product.pk, ZERO), ZERO)
@@ -503,7 +502,7 @@ def quote_office_sale(data, user):
     """What the screen shows, from the very rules of save_office_sale, nothing saved: per row (in the order sent)
     the price, discount, net, tax and total, the base quantity and the warehouse stock; the invoice totals. The
     figures the saved invoice will have, to the piaster."""
-    from apps.tenant.services.invoice_service import _stock_map
+    from apps.tenant.inventory.availability import available_map, global_negative_stock_allowed, negative_allowed
     _check_perm(user)
     payment = data.get('payment') or Invoice.CASH
     warehouse = _warehouse(user, data.get('warehouse_id'))
@@ -520,7 +519,8 @@ def quote_office_sale(data, user):
                    quoting=True)
     bonus, bonus_notes = _office_bonus(lines, warehouse, partner, date, data.get('bonus'), data.get('bonus_kept'))
     products = {l['product'].pk: l['product'] for l in lines}
-    stock = _stock_map(list(products.values()), warehouse)
+    stock = available_map(list(products.values()), warehouse)          # expired batches left out
+    negative_ok = global_negative_stock_allowed()
     rows, t = {}, {k: ZERO for k in ('gross', 'discount', 'subtotal', 'tax', 'wht')}
     needed = {}
     for l in lines:
@@ -543,12 +543,11 @@ def quote_office_sale(data, user):
         p = products[r['product_id']]
         r['service'] = p.product_type == 'SERVICE'
         r['stock'] = stock.get(p.pk, ZERO)
-        r['short'] = not r['service'] and needed.get(p.pk, ZERO) > r['stock'] and not p.allow_negative_stock
+        r['short'] = needed.get(p.pk, ZERO) > r['stock'] and not negative_allowed(p, negative_ok)
     bonus_rows = []
     for b in bonus:
         p = b['product']
-        short = (p.product_type not in ('SERVICE',) and not p.allow_negative_stock
-                 and needed.get(p.pk, ZERO) > b['stock'])
+        short = needed.get(p.pk, ZERO) > b['stock'] and not negative_allowed(p, negative_ok)
         bonus_rows.append({'promotion_id': b['promotion'].pk, 'name': b['promotion'].name, 'product_id': p.pk,
                            'product_name': p.name, 'qty': b['qty'], 'max': b['max'], 'earned': b['earned'],
                            'price': b['price'], 'stock': b['stock'], 'short': short})

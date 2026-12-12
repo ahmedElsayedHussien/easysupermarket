@@ -28,17 +28,9 @@ class InsufficientStockError(ValueError):
     """Not enough (sellable) stock for a consumption or a transfer."""
 
 
-def global_negative_stock_allowed() -> bool:
-    """The SystemSetting flag — read it ONCE per document and pass it down (allow_negative=…)."""
-    from apps.tenant.core.models import SystemSetting
-    return bool(getattr(SystemSetting.get_settings(), 'allow_negative_stock', False))
-
-
-def _negative_stock_allowed(product, allow_global=None) -> bool:
-    """Global SystemSetting OR the product's own allow_negative_stock flag."""
-    if allow_global is None:
-        allow_global = global_negative_stock_allowed()
-    return bool(allow_global or getattr(product, 'allow_negative_stock', False))
+# the rule lives in inventory.availability (one place for every screen and service)
+from apps.tenant.inventory.availability import global_negative_stock_allowed  # noqa: E402,F401
+from apps.tenant.inventory.availability import negative_allowed as _negative_stock_allowed  # noqa: E402
 
 
 def lock_order(items, key=lambda x: x.product_id):

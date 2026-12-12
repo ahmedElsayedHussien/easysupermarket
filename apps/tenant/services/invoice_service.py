@@ -193,24 +193,6 @@ def _serial_movement(serial, warehouse, movement_type, reference, notes=''):
                                  notes=notes or f'سيريال {serial.serial_number}')
 
 
-def _stock_map(products, warehouse):
-    """{product_id: stock in ``warehouse``} like Product.get_stock(), for many products in
-    2 queries (batches summed for normal items, unsold serials counted for serialized)."""
-    from django.db.models import Count, Sum
-    from apps.tenant.inventory.models import InventoryBatch, SerialItem
-    serial_ids = {p.id for p in products if p.product_type == 'SERIALIZED'}
-    other_ids = {p.id for p in products if p.product_type not in ('SERIALIZED', 'SERVICE')}
-    out = {}
-    if other_ids:
-        out.update(InventoryBatch.objects.filter(product_id__in=other_ids, warehouse=warehouse)
-                   .values('product_id').annotate(t=Sum('quantity_remaining')).values_list('product_id', 't'))
-    if serial_ids:
-        out.update((pid, Decimal(n)) for pid, n in SerialItem.objects.filter(
-            product_id__in=serial_ids, warehouse=warehouse, is_sold=False)
-            .values('product_id').annotate(n=Count('id')).values_list('product_id', 'n'))
-    return {pid: (v or Decimal('0')) for pid, v in out.items()}
-
-
 def _process_sale_invoice(invoice, lines):
     """
     Internal handler for SALE invoice confirmation.
@@ -231,14 +213,16 @@ def _process_sale_invoice(invoice, lines):
         if not shortage:
             raise ValidationError(f'مينفعش البيع من مخزن التوالف "{invoice.warehouse.name}".')
 
-    from apps.tenant.core.models import SystemSetting
-    system_setting = SystemSetting.get_settings()
-    allow_negative_global = getattr(system_setting, 'allow_negative_stock', False)
+    from apps.tenant.inventory.availability import available_map as stock_available, global_negative_stock_allowed
+    from apps.tenant.inventory.availability import negative_allowed
+    allow_negative_global = global_negative_stock_allowed()
 
     # --- Pre-validate all stock before consuming anything ---
-    # (stock of every line's product in 2 queries, not one per line; quantities of the
-    #  same product on several lines are added together before comparing)
-    available_map = _stock_map([line.product for line in lines], invoice.warehouse)
+    # (inventory.availability: every line's product in a few queries; quantities of the same product on several
+    #  lines are added together before comparing; expired batches count only where they may be sold)
+    sell_expired = invoice.invoice_type == Invoice.RETURN_PURCHASE or _may_sell_expired(invoice)
+    available_map = stock_available([line.product for line in lines], invoice.warehouse,
+                                    exclude_expired=not sell_expired)
     needed = {}
     for line in lines:
         if line.product.product_type == 'SERVICE':
@@ -247,12 +231,15 @@ def _process_sale_invoice(invoice, lines):
         needed[line.product_id] = needed.get(line.product_id, Decimal('0')) + base_quantity
         base_quantity = needed[line.product_id]
         available = available_map.get(line.product_id, Decimal('0'))
-        # Master Lock: Global setting or individual product setting governs negative stock
-        allow_negative = allow_negative_global or getattr(line.product, 'allow_negative_stock', False)
-        if available < base_quantity and not allow_negative:
+        if available < base_quantity and not negative_allowed(line.product, allow_negative_global):
+            from apps.tenant.inventory.availability import available_qty
+            expired = (Decimal('0') if sell_expired else
+                       available_qty(line.product, invoice.warehouse, exclude_expired=False) - available)
+            extra = (f' — ومنه {expired.normalize():f} منتهي الصلاحية مينفعش يتباع '
+                     '(اعمله تسوية هالك، أو محتاج صلاحية «بيع دفعات منتهية»)') if expired > 0 else ''
             raise ValueError(
                 f'المخزون غير كافٍ للمنتج "{line.product.name}". '
-                f'المتاح: {available}, المطلوب: {base_quantity}'
+                f'المتاح: {available}, المطلوب: {base_quantity}{extra}'
             )
 
     # --- Consume stock FIFO and calculate COGS ---
