@@ -65,8 +65,10 @@ class AccountingDashboardTests(TestCase):
         self.assertEqual(login(self.client, self.w.cashier).get('/accounting/dashboard/').status_code, 302)
 
     def test_sidebar_single_accounting_link(self):
+        """The sidebar by use (core.navigation): the accounting dashboard, the cheques and the entries — each
+        link once (the dashboard no longer replaces them)."""
         html = self._get().content.decode()
-        self.assertIn('لوحة المحاسبة', html)
-        for old in ('/accounting/expenses/" class="nav-link', '/accounting/cheques/" class="nav-link',
-                    '/accounting/journals/" class="nav-link'):
-            self.assertNotIn(old, html)
+        aside = html[html.find('<aside'):html.find('</aside>')]
+        self.assertIn('لوحة المحاسبة', aside)
+        for url in ('/accounting/dashboard/', '/accounting/cheques/', '/accounting/journals/'):
+            self.assertEqual(aside.count(f'href="{url}"'), 1, url)

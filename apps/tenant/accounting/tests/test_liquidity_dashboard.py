@@ -85,6 +85,9 @@ class LiquidityDashboardTests(TestCase):
     def test_sidebar_has_single_liquidity_link(self):
         c = login(self.client, self.w.admin)
         html = c.get('/accounting/liquidity/').content.decode()
-        self.assertIn('إدارة السيولة', html)
-        for old_link in ('/accounting/treasuries/', '/accounting/bank-accounts/', '/accounting/ewallets/'):
-            self.assertNotIn(f'href="{old_link}" class="nav-link', html)
+        aside = html[html.find('<aside'):html.find('</aside>')]
+        self.assertIn('إدارة السيولة', aside)
+        # the sidebar by use (core.navigation): one link for the treasuries, banks and wallets together
+        self.assertEqual(aside.count('href="/accounting/treasuries/"'), 1)
+        for old_link in ('/accounting/bank-accounts/', '/accounting/ewallets/'):
+            self.assertNotIn(f'href="{old_link}"', aside)
