@@ -14,6 +14,8 @@ from django.utils import timezone
 import datetime
 from decimal import Decimal
 
+from apps.tenant.core.money import money
+
 from django.contrib.auth.decorators import login_required
 from django.db.models import Count, DecimalField, Q, Sum, Value
 from django.db.models.functions import Coalesce, TruncMonth
@@ -89,7 +91,7 @@ def accounting_dashboard(request):
         'revenue': [float(pl.get(m, {}).get('revenue', 0)) for m in months],
         'expenses': [float(pl.get(m, {}).get('expenses', 0)) for m in months],
     }
-    trend['net'] = [round(r - e, 2) for r, e in zip(trend['revenue'], trend['expenses'])]
+    trend['net'] = [float(money(Decimal(str(r)) - Decimal(str(e)))) for r, e in zip(trend['revenue'], trend['expenses'])]
 
     # --- expense breakdown this month (by account) ---
     exp_rows = list(posted_items.filter(entry__date__gte=month_start, account__account_type=Account.EXPENSE)

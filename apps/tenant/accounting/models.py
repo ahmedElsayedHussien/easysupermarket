@@ -3708,7 +3708,7 @@ class Loan(models.Model):
         if years <= Decimal('0.00'):
             years = Decimal('1.0')
         rate = (self.total_interest_amount / (self.principal_amount * years)) * Decimal('100.0')
-        return round(rate, 2)
+        return money(rate)
 
     @staticmethod
     def with_totals(queryset):

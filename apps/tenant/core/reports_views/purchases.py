@@ -4,6 +4,8 @@ from django.views.generic import View, ListView
 from django.db.models import Sum, Count, F, Q
 from django.db.models.functions import TruncDay, TruncMonth
 from decimal import Decimal
+
+from apps.tenant.core.money import money
 from apps.tenant.core.mixins import CustomPermissionRequiredMixin
 from apps.tenant.invoicing.models import Invoice, InvoiceLine
 from apps.tenant.partners.models import Partner
@@ -339,11 +341,11 @@ class PurchasePriceVariationReportView(CsvExportMixin, CustomPermissionRequiredM
                 'product__barcode': item['product__barcode'],
                 'product__name': item['product__name'],
                 'unit_name': item['unit_name'],
-                'min_price': round(min_p, 2),
-                'max_price': round(max_p, 2),
-                'avg_price': round(avg_p, 2),
-                'last_price': round(last_p, 2),
-                'variation_percent': round(var_percent, 2),
+                'min_price': money(min_p),
+                'max_price': money(max_p),
+                'avg_price': money(avg_p),
+                'last_price': money(last_p),
+                'variation_percent': money(var_percent),
             })
             
         # Sort by highest variation first
