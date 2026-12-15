@@ -48,7 +48,8 @@ class RepDashboardTests(_VisitsBase):
         day = self.client.get(reverse('invoicing:rep_app_day')).context
         self.assertEqual(c['collected'], day['collected'])
         self.assertEqual((c['sales_cash'], c['sales_credit'], c['collected'], c['credit_used'], c['credit_pct']),
-                         (D('100'), D('100'), D('40'), D('60'), D('6')))
+                         (D('100'), D('100'), D('40'), D('100'), D('10')))   # the 40 waits to be settled
+        self.assertEqual((c['unsettled'], home['due']['on_account']), (D('40'), D('40')))
         self.assertIsNotNone(c['last_activity'])
         login(self.client, self.w.admin)
         r = self.client.get(reverse('invoicing:rep_dashboard'))
@@ -244,14 +245,16 @@ class RepDashboardPastDayCreditTests(_VisitsBase):
         from apps.tenant.core.tests.factories import make_invoice
         yesterday = self.today - datetime.timedelta(days=1)
         make_invoice(self.w, invoice_type='PURCHASE', lines=[(self.w.product, 5, 1)], payment_type='CREDIT')
-        make_invoice(self.w, lines=[(self.w.product, 1, 100)], payment_type='CREDIT', partner=self.cs[0],
-                     sales_rep=self.rep, date=yesterday, due_date=yesterday - datetime.timedelta(days=3))
-        self.collect(self.cs[0], '100')                                  # paid today, allocated to it
+        sale = make_invoice(self.w, lines=[(self.w.product, 1, 100)], payment_type='CREDIT', partner=self.cs[0],
+                            sales_rep=self.rep, date=yesterday, due_date=yesterday - datetime.timedelta(days=3))
+        from apps.tenant.accounting.allocation_services import allocate
+        allocate(self.collect(self.cs[0], '100'), {sale.pk: D('100')}, self.w.admin)        # paid and settled today
         reps = SalesRep.objects.filter(pk=self.rep.pk).select_related('treasury')
         past = rep_dashboard(reps, yesterday)['cards'][0]
         now = rep_dashboard(reps, self.today)['cards'][0]
         self.assertEqual((past['credit_used'], past['overdue'], past['oldest_late']), (D('100'), D('100'), 3))
         self.assertEqual((now['credit_used'], now['overdue'], now['oldest_late']), (D('0'), D('0'), 0))
+        self.assertEqual((past['unsettled'], now['unsettled']), (D('0'), D('0')))
         assertInventoryMatchesLedger(self)
 
     def test_pending_orders_say_now_on_a_past_day_only(self):
