@@ -216,7 +216,7 @@ def post_end_of_service(emp, termination_date, reason, severance, leave_days, tr
 @custom_permission_required('hr.add_endofservice', redirect_url='core:main_screen')
 def end_of_service(request, pk):
     from apps.tenant.accounting.forms import scoped_treasuries
-    from apps.tenant.accounting.models import BankAccount
+    from apps.tenant.accounting.money_access import payable_banks
     from .payroll_payments import parse_source
     emp = get_object_or_404(_employees(request), pk=pk)
     if EndOfService.objects.filter(employee=emp).exists():
@@ -243,7 +243,7 @@ def end_of_service(request, pk):
             messages.error(request, 'بيانات غير صالحة.')
     return render(request, 'hr/end_of_service.html', {
         'title': f'نهاية خدمة {_employee_name(emp)}', 'emp': emp, 'name': _employee_name(emp), 'p': preview,
-        'term': term, 'treasuries': scoped_treasuries(request.user), 'banks': BankAccount.objects.all(),
+        'term': term, 'treasuries': scoped_treasuries(request.user), 'banks': payable_banks(request.user),
     })
 
 

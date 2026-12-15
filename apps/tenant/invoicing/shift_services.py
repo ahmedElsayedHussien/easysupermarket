@@ -403,6 +403,9 @@ def deposit_drawer_cash(session, dest_type, dest_id, amount, user=None):
         raise ValidationError('جهة التوريد غير موجودة.')
     if dest_type == InternalTransfer.TREASURY and dest.pk == session.treasury_id:
         raise ValidationError('لا يمكن التوريد إلى نفس خزينة الوردية.')
+    if dest_type != InternalTransfer.TREASURY:                 # another branch's treasury = a two-step transfer
+        from apps.tenant.accounting.money_access import assert_can_use_box
+        assert_can_use_box(user, dest)
     field = {InternalTransfer.TREASURY: 'to_treasury', InternalTransfer.BANK: 'to_bank_account',
              InternalTransfer.EWALLET: 'to_ewallet'}[dest_type]
     tr = InternalTransfer.objects.create(

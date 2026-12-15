@@ -273,6 +273,9 @@ def book_asset_acquisition(asset, source, treasury=None, bank_account=None, supp
         raise ValidationError('مصدر تكلفة الأصل غير صالح.')
     if credit_acc is None:
         raise ValidationError('حساب الدفع مش مربوط بالشجرة.')
+    if source in ('TREASURY', 'BANK'):
+        from .money_access import assert_can_pay_from
+        assert_can_pay_from(user, credit_acc)
 
     def _book():
         entry = JournalEntry.objects.create(

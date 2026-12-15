@@ -17,7 +17,8 @@ from apps.tenant.core.models import Employee
 
 from . import custody_services as svc
 from .forms import scoped_treasuries
-from .models import BankAccount, Custody
+from .money_access import payable_banks
+from .models import Custody
 from apps.tenant.core.idempotency import idempotent_post
 
 
@@ -142,7 +143,7 @@ def tax_settlement_view(request):
     return render(request, 'accounting/tax_settlement.html', {
         'title': 'التسوية الضريبية', 'pos': tax.position(today), 'last_month_end': last_month_end,
         'history': TaxSettlement.objects.select_related('journal_entry', 'treasury', 'bank_account')[:50],
-        'treasuries': scoped_treasuries(request.user), 'banks': BankAccount.objects.all(),
+        'treasuries': scoped_treasuries(request.user), 'banks': payable_banks(request.user),
         'can_add': request.user.has_perm('accounting.add_taxsettlement'),
     })
 

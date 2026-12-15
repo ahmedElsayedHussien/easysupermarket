@@ -605,6 +605,8 @@ class JournalEntry(models.Model):
                 source_type, source_branch = resolve_source(self, document)
                 check_resolved(self, source_type, document)
             self.source_type = source_type
+            from .money_access import check_entry
+            check_entry(self, user)            # the branch's money boxes; out of the company's bank = the admin
             self.branch_id = branch if branch is not None else source_branch
             self.status = self.POSTED
             self.posted_at = timezone.now()
@@ -1158,6 +1160,8 @@ class Expense(models.Model):
                 raise ValidationError(self.PAYMENT_ACCOUNT_MSG)
             from apps.tenant.invoicing.shift_services import guard_other_shift_drawer
             guard_other_shift_drawer(account=self.payment_account_id, user=user or self.created_by)
+            from .money_access import assert_can_pay_from
+            assert_can_pay_from(user, self.payment_account_id)
 
             from apps.tenant.services.journal_service import _get_system_account, delete_orphan_entries, unique_reference
 
@@ -2470,6 +2474,8 @@ class InternalTransfer(models.Model):
                 raise ValidationError("يجب تحديد حساب شجرة الحسابات المرتبط بالجهة المحول إليها.")
             if src_acc == dst_acc:
                 raise ValidationError("غير مسموح بالتحويل من وإلى نفس الحساب المحاسبي.")
+            from .money_access import assert_can_pay_from
+            assert_can_pay_from(user, self.source_object)
 
             # Lock the source ledger account row: concurrent transfers out of the same
             # treasury/bank/wallet are serialized, so the balance check below can't be raced.
@@ -3064,6 +3070,8 @@ class Cheque(models.Model):
                 raise ValidationError("هذا الإجراء مخصص لشيكات الصرف فقط.")
             if not self.bank_account:
                 raise ValidationError("يجب تحديد حساب بنك الشركة المسحوب منه الشيك.")
+            from .money_access import assert_can_pay_from
+            assert_can_pay_from(user, self.bank_account)   # its entry touches no bank yet: said here
 
             supplier_acc = self.get_partner_account()
             notes_pay_acc = self.get_notes_payable_account()

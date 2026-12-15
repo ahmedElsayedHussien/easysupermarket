@@ -243,7 +243,7 @@ def payroll_list(request):
     )
     periods = list(scoped.order_by('-year', '-month').values_list('year', 'month').distinct()[:24])
     from apps.tenant.accounting.forms import scoped_treasuries
-    from apps.tenant.accounting.models import BankAccount
+    from apps.tenant.accounting.money_access import payable_banks
     from . import payroll_payments as pay
     from .models import PayrollPayment
     month_qs = scoped.filter(year=year, month=month)
@@ -265,7 +265,7 @@ def payroll_list(request):
         'gov_total': gov_insurance + gov_tax,
         'payments': pay.scope_payments(PayrollPayment.objects.filter(year=year, month=month), request.user).select_related(
             'treasury', 'bank_account', 'journal_entry', 'created_by').distinct(),
-        'treasuries': scoped_treasuries(request.user), 'banks': BankAccount.objects.all(),
+        'treasuries': scoped_treasuries(request.user), 'banks': payable_banks(request.user),
         'can_pay': request.user.has_perm('hr.add_payrollpayment'),
         'can_revert': request.user.has_perm('hr.revert_payroll'),
         **_period_choices(year),

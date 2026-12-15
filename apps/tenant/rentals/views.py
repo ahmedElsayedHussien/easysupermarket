@@ -2,10 +2,11 @@ from django.utils import timezone
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse_lazy
 from django.contrib import messages
+from django.core.exceptions import ValidationError
 from django.views.generic import ListView, CreateView, UpdateView, View, DetailView
 from django.contrib.auth.decorators import login_required
 from django.db.models import Q
-from apps.tenant.core.access import get_employee, is_tenant_admin, own_or_shared
+from apps.tenant.core.access import get_employee, is_tenant_admin
 from apps.tenant.core.mixins import CustomPermissionRequiredMixin
 from apps.tenant.core.decorators import custom_permission_required
 from .models import Equipment, Rental
@@ -44,13 +45,15 @@ class EquipmentCreateView(CustomPermissionRequiredMixin, CreateView):
     permission_required = 'rentals.add_equipment'
     model = Equipment
     form_class = EquipmentForm
+
+    def get_form_kwargs(self):
+        return {**super().get_form_kwargs(), 'user': self.request.user}
     template_name = 'rentals/equipment_form.html'
     success_url = reverse_lazy('rentals:equipment_list')
 
     def form_valid(self, form):
         """The equipment and its fixed asset (rental equipment 1215, depreciation) in one transaction — booked by its
         cost source; a refusal keeps nothing and shows on the form."""
-        from django.core.exceptions import ValidationError
         from django.db import transaction
         from django.utils import timezone
         from apps.tenant.accounting.asset_services import book_asset_acquisition
@@ -85,6 +88,9 @@ class EquipmentUpdateView(CustomPermissionRequiredMixin, UpdateView):
     permission_required = 'rentals.change_equipment'
     model = Equipment
     form_class = EquipmentForm
+
+    def get_form_kwargs(self):
+        return {**super().get_form_kwargs(), 'user': self.request.user}
     template_name = 'rentals/equipment_form.html'
     success_url = reverse_lazy('rentals:equipment_list')
 
@@ -143,9 +149,10 @@ class RentalDetailView(CustomPermissionRequiredMixin, View):
 def _refund_boxes(user):
     """(treasuries, e-wallets) this user may refund a rental from."""
     from apps.tenant.accounting.forms import document_treasuries
-    from apps.tenant.accounting.models import EWallet, Treasury
+    from apps.tenant.accounting.models import Treasury
+    from apps.tenant.accounting.money_access import scoped_wallets
     return (document_treasuries(user).filter(pk__in=Treasury.objects.business().values('pk')),
-            own_or_shared(EWallet.objects.all(), user))
+            scoped_wallets(user))
 
 
 class RentalReturnView(CustomPermissionRequiredMixin, View):
@@ -184,7 +191,7 @@ class RentalReturnView(CustomPermissionRequiredMixin, View):
             messages.success(request, 'تم تسجيل عودة المعدة بنجاح وأصبحت متاحة للإيجار.')
             return redirect('rentals:rental_list')
         except Exception as e:
-            messages.error(request, f'خطأ: {str(e)}')
+            messages.error(request, 'خطأ: ' + (' '.join(e.messages) if isinstance(e, ValidationError) else str(e)))
             return redirect('rentals:rental_return', pk=pk)
 
 from django.db.models import Sum, Count

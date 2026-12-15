@@ -148,8 +148,8 @@ def ticket_detail(request, pk):
     products = Product.objects.filter(is_active=True).exclude(product_type='SERVICE').order_by('name')
     warehouses = Warehouse.objects.filter(is_active=True, is_damaged=False)     # parts never from damaged goods
     treasuries = Treasury.objects.business()
-    bank_accounts = BankAccount.objects.all()
-    ewallets = EWallet.objects.all()
+    from apps.tenant.accounting.money_access import scoped_banks, scoped_wallets
+    bank_accounts, ewallets = scoped_banks(request.user), scoped_wallets(request.user)
 
     branch = ticket.branch  # parts/payments come from the ticket's own branch
     if branch:
@@ -341,8 +341,8 @@ def deliver_ticket(request, pk):
         treasury_qs = scoped_treasuries(request.user).business()
         if ticket.branch_id:
             treasury_qs = treasury_qs.filter(branch=ticket.branch)
-        bank_qs = BankAccount.objects.none() if is_branch_unassigned(request) else BankAccount.objects.all()
-        ewallet_qs = EWallet.objects.none() if is_branch_unassigned(request) else EWallet.objects.all()
+        from apps.tenant.accounting.money_access import scoped_banks, scoped_wallets
+        bank_qs, ewallet_qs = scoped_banks(request.user), scoped_wallets(request.user)
 
         treasury = None
         bank_account = None

@@ -20,15 +20,16 @@ ZERO = Decimal('0')
 def parse_source(value, user):
     """'t:<id>' -> treasury, 'b:<id>' -> bank account (the user's scope only)."""
     from apps.tenant.accounting.forms import scoped_treasuries
-    from apps.tenant.accounting.models import BankAccount
+    from apps.tenant.accounting.money_access import assert_can_pay_from, scoped_banks
     kind, _, pk = (value or '').partition(':')
     if kind == 't' and pk.isdigit():
         t = scoped_treasuries(user).filter(pk=int(pk)).first()
         if t:
             return t, None
     if kind == 'b' and pk.isdigit():
-        b = BankAccount.objects.filter(pk=int(pk)).first()
+        b = scoped_banks(user).filter(pk=int(pk)).first()
         if b:
+            assert_can_pay_from(user, b)
             return None, b
     raise ValidationError('اختار الخزينة أو الحساب البنكي اللي هيتصرف منه.')
 

@@ -14,8 +14,9 @@ class EquipmentForm(forms.ModelForm):
     useful_life_years = forms.DecimalField(required=False, initial=5, label='العمر الإنتاجي (سنين)',
                                            widget=forms.NumberInput(attrs={'class': 'form-control bg-dark-glass text-white', 'step': '0.5'}))
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, user=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self.user = user
         from apps.tenant.accounting.asset_services import ACQUISITION_SOURCES
         from apps.tenant.accounting.models import BankAccount, Treasury
         from apps.tenant.partners.models import Partner
@@ -23,6 +24,9 @@ class EquipmentForm(forms.ModelForm):
         self.fields['treasury'].queryset = Treasury.objects.business()
         self.fields['bank_account'].queryset = BankAccount.objects.all()
         self.fields['supplier'].queryset = Partner.objects.filter(partner_type__in=['SUPPLIER', 'BOTH'], is_active=True)
+        from apps.tenant.accounting.money_access import limit_money_fields
+        limit_money_fields(self, user, pays=('treasury', 'bank_account'))
+        self.fields['treasury'].queryset = self.fields['treasury'].queryset.filter(pk__in=Treasury.objects.business().values('pk'))
         for name in ('cost_source', 'treasury', 'bank_account', 'supplier'):
             self.fields[name].widget.attrs['class'] = 'form-select bg-dark-glass text-white'
         if self.instance.pk:                         # the cost and its source are booked: the card only
@@ -30,6 +34,12 @@ class EquipmentForm(forms.ModelForm):
                          'opening_balance_date'):
                 self.fields.pop(name, None)
             self.fields['purchase_cost'].disabled = True
+
+    def clean(self):
+        data = super().clean()
+        from apps.tenant.accounting.money_access import check_pays
+        check_pays(self, self.user, *{'TREASURY': ('treasury',), 'BANK': ('bank_account',)}.get(data.get('cost_source'), ()))
+        return data
 
     class Meta:
         model = Equipment

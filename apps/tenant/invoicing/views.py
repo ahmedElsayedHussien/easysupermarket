@@ -143,10 +143,11 @@ def pos_view(request):
         ewallets = EWallet.objects.all()
         branches = Branch.objects.filter(is_active=True)
     else:
-        # Non-admin sees only their branch's data
+        # Non-admin sees only their branch's data (and the company's banks / wallets)
+        from apps.tenant.accounting.money_access import scoped_banks, scoped_wallets
         treasuries = Treasury.objects.business().filter(branch=current_branch) if current_branch else Treasury.objects.none()
-        bank_accounts = BankAccount.objects.all()
-        ewallets = EWallet.objects.all()
+        bank_accounts = scoped_banks(request.user)
+        ewallets = scoped_wallets(request.user)
         branches = Branch.objects.filter(id=current_branch.id) if current_branch else Branch.objects.none()
 
     last_sale_qs = Invoice.objects.filter(
@@ -431,7 +432,7 @@ def pos_close_shift(request):
         **summary,
         'draft_invoices': Invoice.objects.filter(pos_session=open_session, status=Invoice.DRAFT).order_by('id'),
         'can_charge_cashier': is_admin_user(request.user),
-        **_deposit_targets(open_session),
+        **_deposit_targets(open_session, request.user),
     }
     return render(request, 'pos/close_shift.html', context)
 
@@ -454,15 +455,16 @@ def pos_shift_charge_cashier(request, pk):
     return redirect('core:report_shift_detail', pk=pk)
 
 
-def _deposit_targets(session):
+def _deposit_targets(session, user):
     """Where the drawer cash can be dropped at close: other treasuries (any branch —
     another branch makes it a two-step transfer), bank accounts and e-wallets."""
-    from apps.tenant.accounting.models import BankAccount, EWallet, Treasury
+    from apps.tenant.accounting.models import Treasury
+    from apps.tenant.accounting.money_access import scoped_banks, scoped_wallets
     treasuries = Treasury.objects.business().exclude(pk=session.treasury_id).select_related('branch').order_by('branch__name', 'name')
     return {
         'deposit_treasuries': treasuries,
-        'deposit_banks': BankAccount.objects.all().order_by('pk'),
-        'deposit_ewallets': EWallet.objects.all().order_by('pk'),
+        'deposit_banks': scoped_banks(user).order_by('pk'),
+        'deposit_ewallets': scoped_wallets(user).order_by('pk'),
     }
 
 @login_required
@@ -530,9 +532,10 @@ def purchase_invoice_view(request):
 
     
     from apps.tenant.accounting.models import Treasury, BankAccount, EWallet
+    from apps.tenant.accounting.money_access import assert_can_pay_from, payable_banks, payable_wallets
     treasuries = Treasury.objects.business()
-    bank_accounts = BankAccount.objects.all()
-    ewallets = EWallet.objects.all()
+    bank_accounts = payable_banks(request.user)
+    ewallets = payable_wallets(request.user)
     # the expiry column shows when tracking is on, or as soon as one product needs its expiry date
     from apps.tenant.accounting.taxes import active_types
     deduct_taxes = active_types('DEDUCT')                 # «الخصم والإضافة»: the active «تُخصم» types
@@ -665,6 +668,9 @@ def purchase_invoice_view(request):
                         bank_account_id = _box(BankAccount, bank_account_id, 'bank_account', 'حساب البنك')
                     elif payment_type == 'EWALLET':
                         ewallet_id = _box(EWallet, ewallet_id, 'ewallet', 'المحفظة')
+                    if invoice_type == Invoice.PURCHASE:         # (a return brings money in)
+                        for model, chosen in ((Treasury, treasury_id), (BankAccount, bank_account_id), (EWallet, ewallet_id)):
+                            assert_can_pay_from(request.user, model.objects.filter(pk=chosen).first() if chosen else None)
                 except _VE as e:
                     raise ValueError(' '.join(e.messages))
 
@@ -1013,6 +1019,10 @@ def invoice_detail(request, invoice_id):
     # Return refunds: treasuries of the current branch only; with an open shift the
     # cash comes out of the shift's drawer (enforced again by process_invoice_return).
     from apps.tenant.accounting.forms import scoped_treasuries
+    from apps.tenant.accounting.money_access import payable_banks, payable_wallets, scoped_banks, scoped_wallets
+    # a purchase return brings money in; a sales return pays it out
+    money_in = invoice.invoice_type == Invoice.PURCHASE
+    refund_banks, refund_wallets = (scoped_banks, scoped_wallets) if money_in else (payable_banks, payable_wallets)
     return_treasuries = scoped_treasuries(request.user)
     open_session = POSSession.objects.filter(user=request.user, status=POSSession.OPEN).select_related('treasury').first()
     money_allowance = None
@@ -1036,8 +1046,8 @@ def invoice_detail(request, invoice_id):
         'treasuries': return_treasuries,
         'return_shift_treasury': open_session.treasury if open_session else None,
         'money_refund_allowance': money_allowance,
-        'bank_accounts': BankAccount.objects.all(),
-        'ewallets': EWallet.objects.all(),
+        'bank_accounts': refund_banks(request.user),
+        'ewallets': refund_wallets(request.user),
         'partners': partners,
         'title': f'تفاصيل فاتورة رقم {invoice.invoice_number}',
         'credit_status': _invoice_credit_status(invoice),
@@ -1195,14 +1205,14 @@ def closed_shift_payment_correction(request, invoice_id):
     transfer — or the other way round."""
     from django.core.exceptions import ValidationError as _VE
     from django.shortcuts import get_object_or_404, redirect, render
-    from apps.tenant.accounting.models import BankAccount, EWallet
+    from apps.tenant.accounting.money_access import scoped_banks, scoped_wallets
     from apps.tenant.invoicing.closed_shift_correction import correct_payment, recorded_legs
     from apps.tenant.invoicing.models import ClosedShiftPaymentCorrection
     invoice = get_object_or_404(_scope_by_allowed_branches(Invoice.objects.select_related('pos_session'), request),
                                 id=invoice_id)
     if request.method == 'POST':
-        bank = BankAccount.objects.filter(pk=request.POST.get('bank_account') or 0).first()
-        wallet = EWallet.objects.filter(pk=request.POST.get('ewallet') or 0).first()
+        bank = scoped_banks(request.user).filter(pk=request.POST.get('bank_account') or 0).first()
+        wallet = scoped_wallets(request.user).filter(pk=request.POST.get('ewallet') or 0).first()
         try:
             c = correct_payment(invoice, request.POST.get('method', ''), request.user, request.POST.get('reason', ''),
                                 bank_account=bank, ewallet=wallet, amount=request.POST.get('amount') or None,
@@ -1225,7 +1235,7 @@ def closed_shift_payment_correction(request, invoice_id):
         'title': 'تصحيح طريقة سداد لوردية مقفولة', 'invoice': invoice, 'methods': methods,
         'cash_leg': legs.get(C.CASH), 'non_cash_legs': non_cash_legs,
         'is_split': invoice.payment_type == 'SPLIT',
-        'banks': BankAccount.objects.order_by('name'), 'ewallets': EWallet.objects.order_by('name'),
+        'banks': scoped_banks(request.user).order_by('name'), 'ewallets': scoped_wallets(request.user).order_by('name'),
         'existing': ClosedShiftPaymentCorrection.objects.filter(invoice=invoice).first(),
     })
 
@@ -1376,7 +1386,8 @@ class _SaleAbort(Exception):
 
 def _resolve_money_account(model, obj_id, branch, label):
     """A treasury / bank account / e-wallet id from a request: it must exist, be linked to an active ledger account
-    and — for a treasury (the only branch-bound box; banks and wallets are company-wide) — belong to ``branch``.
+    and — for a treasury (the only branch-bound box; banks and wallets are company-wide) — belong to ``branch``. (Who may
+    pay out of the company's: accounting.money_access.)
     Returns its pk (None for no id); else ValidationError with a clear message."""
     from django.core.exceptions import ValidationError
     if obj_id in (None, '', 0, '0'):
@@ -2127,6 +2138,11 @@ def process_invoice_return(request, invoice_id):
             insta_bank_account_id = _resolve_money_account(BankAccount, insta_bank_account_id, refund_branch,
                                                            'حساب إنستاباي') if req_bank > 0 else None
             ewallet_id = _box(EWallet, ewallet_id, 'ewallet', 'المحفظة', req_ewallet > 0)
+            if return_type == Invoice.RETURN_SALE:            # money out of the box: never the company's
+                from apps.tenant.accounting.money_access import assert_can_pay_from
+                for model, chosen in ((BankAccount, bank_account_id), (BankAccount, insta_bank_account_id),
+                                      (EWallet, ewallet_id)):
+                    assert_can_pay_from(request.user, model.objects.filter(pk=chosen).first() if chosen else None)
         except _VE as e:
             return JsonResponse({'status': 'error', 'message': ' '.join(e.messages)})
 
@@ -2285,6 +2301,7 @@ def sales_return_no_invoice(request):
     from django.db import transaction
     from apps.tenant.accounting.forms import scoped_treasuries
     from apps.tenant.accounting.models import BankAccount, EWallet
+    from apps.tenant.accounting.money_access import assert_can_pay_from, payable_banks, payable_wallets
     from apps.tenant.core.access import filter_by_branch
     from apps.tenant.inventory.models import ProductUoM, SerialItem
     from apps.tenant.services.invoice_service import confirm_invoice
@@ -2321,6 +2338,7 @@ def sales_return_no_invoice(request):
                 ewallet = EWallet.objects.filter(pk=_resolve_money_account(
                     EWallet, request.POST.get('ewallet_id'), branch, 'المحفظة')).first() \
                     if payment_type == Invoice.EWALLET else None
+                assert_can_pay_from(request.user, bank_account or ewallet)
                 own_shift = POSSession.objects.filter(user=request.user, status=POSSession.OPEN).first()
                 treasury = None
                 if payment_type == Invoice.CASH:
@@ -2458,8 +2476,8 @@ def sales_return_no_invoice(request):
                      .select_related('default_deduct_tax'),
         'warehouses': warehouses,
         'treasuries': scoped_treasuries(request.user),
-        'bank_accounts': BankAccount.objects.all(),
-        'ewallets': EWallet.objects.all(),
+        'bank_accounts': payable_banks(request.user),
+        'ewallets': payable_wallets(request.user),
         'products': products,
         'settings': SystemSetting.get_settings(),
         'return_reasons': reasons.choices(reasons.RETURN),

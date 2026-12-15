@@ -20,6 +20,7 @@ GUARDS=(
   apps.tenant.core.tests.test_branch_guards                # a branch user never reaches another branch's document, every URL with an id
   apps.tenant.accounting.tests.test_cheque_branches        # cheques by branch on every screen; the liquidity dashboard
   apps.tenant.core.tests.test_company_level_records        # a bank / wallet / asset / loan of no branch: a branch user sees it, the admin acts on it
+  apps.tenant.accounting.tests.test_money_access           # whose treasury / bank; out of the company's bank = the admin, in post() itself
 )
 
 python manage.py test "${GUARDS[@]}" "$@" --settings=config.settings.test_pg --keepdb --noinput

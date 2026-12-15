@@ -18,7 +18,8 @@ from django.shortcuts import redirect, render
 
 from apps.tenant.core.decorators import custom_permission_required
 
-from .models import BankAccount, IntermediaryCompany, IntermediarySettlement, JournalEntry, JournalItem
+from .money_access import scoped_banks
+from .models import IntermediaryCompany, IntermediarySettlement, JournalEntry, JournalItem
 from apps.tenant.core.money import money
 
 ZERO = Decimal('0')
@@ -103,7 +104,7 @@ def intermediaries(request):
                 c.save(update_fields=['is_active'])
             elif action == 'settle' and request.user.has_perm('accounting.add_intermediarysettlement'):
                 c = IntermediaryCompany.objects.get(pk=request.POST.get('company'))
-                bank = BankAccount.objects.filter(pk=request.POST.get('bank') or 0).first()
+                bank = scoped_banks(request.user).filter(pk=request.POST.get('bank') or 0).first()
                 s = settle(c, request.POST.get('gross'), request.POST.get('fee'), bank, request.user,
                            request.POST.get('reference', ''), vat=request.POST.get('vat'),
                            vat_recoverable=bool(request.POST.get('vat_recoverable')))
@@ -130,7 +131,7 @@ def intermediaries(request):
         'settlements': IntermediarySettlement.objects.select_related('company', 'bank_account', 'created_by')[:30],
         'handovers': RepCashHandover.objects.filter(intermediary__isnull=False)
         .select_related('intermediary', 'rep__employee__user').order_by('-id')[:30],
-        'banks': BankAccount.objects.all(),
+        'banks': scoped_banks(request.user),
         'vat_registered': bool((getattr(__import__('apps.tenant.core.models', fromlist=['SystemSetting'])
                                         .SystemSetting.get_settings(), 'tax_number', '') or '').strip()),
         'vat_rate': VAT_RATE,

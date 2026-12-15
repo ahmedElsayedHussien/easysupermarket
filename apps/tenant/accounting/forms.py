@@ -86,11 +86,13 @@ def scoped_banks(user, shared=True):
     """Bank accounts this user may pick for a cheque: an admin every one; the others their branch's — and, with
     ``shared``, the ones of no branch (company accounts). ``shared=False`` for the bank a cheque is DRAWN on: a cheque
     of a bank without a branch belongs to the all-branches users only (allocation_services.scope_cheques)."""
-    from apps.tenant.core.access import filter_by_user_branch, own_or_shared
-    qs = BankAccount.objects.all()
-    if user is None:
-        return qs
-    return own_or_shared(qs, user) if shared else filter_by_user_branch(qs, user)
+    from . import money_access
+    return money_access.scoped_banks(user) if shared else money_access.payable_banks(user)
+
+
+def scoped_wallets(user):
+    from . import money_access
+    return money_access.scoped_wallets(user)
 
 
 def destination_treasuries(user):
@@ -123,6 +125,7 @@ class HeldBranchMixin:
     def __init__(self, *args, user=None, **kwargs):
         super().__init__(*args, **kwargs)
         from apps.tenant.core.access import get_employee, is_tenant_admin
+        self.user = user
         self.held = user is not None and not is_tenant_admin(user)
         if self.held:
             self.fields.pop('branch')
@@ -295,8 +298,9 @@ class ExpenseForm(OpenPeriodDateMixin, BaseGlassForm):
         # Filter payment accounts to show ONLY active Treasuries, Bank Accounts, and EWallets
         # (non-admin users only see their own branch's treasuries)
         treasury_account_ids = list(scoped_treasuries(self.user).filter(account__isnull=False).values_list('account_id', flat=True))
-        bank_account_ids = list(BankAccount.objects.filter(account__isnull=False).values_list('account_id', flat=True))
-        ewallet_account_ids = list(EWallet.objects.filter(account__isnull=False).values_list('account_id', flat=True))
+        from .money_access import payable_banks, payable_wallets
+        bank_account_ids = list(payable_banks(self.user).filter(account__isnull=False).values_list('account_id', flat=True))
+        ewallet_account_ids = list(payable_wallets(self.user).filter(account__isnull=False).values_list('account_id', flat=True))
         allowed_account_ids = set(treasury_account_ids + bank_account_ids + ewallet_account_ids)
 
         self.fields['payment_account'].queryset = Account.objects.filter(
@@ -453,6 +457,9 @@ class VoucherForm(OpenPeriodDateMixin, BaseGlassForm):
 
         # Non-admin users can only collect into / pay from their own branch's treasuries
         self.fields['treasury'].queryset = scoped_treasuries(self.user)
+        self.fields['bank_account'].queryset = scoped_banks(self.user)
+        self.fields['transfer_bank_account'].queryset = scoped_banks(self.user)
+        self.fields['ewallet'].queryset = scoped_wallets(self.user)
         self.fields['treasury'].label = "خزينة السداد / التحصيل"
         self.fields['treasury'].empty_label = "--- اختر خزينة السداد / التحصيل ---"
         self.fields['bank_account'].label = "ماكينة الفيزا / الحساب البنكي"
@@ -480,20 +487,20 @@ class VoucherForm(OpenPeriodDateMixin, BaseGlassForm):
 
             if defaults['bank_account']:
                 self.fields['bank_account'].initial = defaults['bank_account']
-            elif BankAccount.objects.count() == 1:
-                self.fields['bank_account'].initial = BankAccount.objects.first()
+            elif scoped_banks(self.user).count() == 1:
+                self.fields['bank_account'].initial = scoped_banks(self.user).first()
 
             if defaults['instapay_account']:
                 self.fields['transfer_bank_account'].initial = defaults['instapay_account']
             elif defaults['bank_account']:
                 self.fields['transfer_bank_account'].initial = defaults['bank_account']
-            elif BankAccount.objects.count() == 1:
-                self.fields['transfer_bank_account'].initial = BankAccount.objects.first()
+            elif scoped_banks(self.user).count() == 1:
+                self.fields['transfer_bank_account'].initial = scoped_banks(self.user).first()
 
             if defaults['ewallet']:
                 self.fields['ewallet'].initial = defaults['ewallet']
-            elif EWallet.objects.count() == 1:
-                self.fields['ewallet'].initial = EWallet.objects.first()
+            elif scoped_wallets(self.user).count() == 1:
+                self.fields['ewallet'].initial = scoped_wallets(self.user).first()
 
     def clean_amount(self):
         amount = self.cleaned_data.get('amount')
@@ -525,6 +532,14 @@ class VoucherForm(OpenPeriodDateMixin, BaseGlassForm):
         restricted, _ = _branch_scope(self.user)
         if restricted and treasury and not scoped_treasuries(self.user).filter(pk=treasury.pk).exists():
             self.add_error('treasury', 'لا يمكن استخدام خزينة تابعة لفرع آخر.')
+        if getattr(self, 'voucher_type', None) == Voucher.PAYMENT:
+            from .money_access import check_pays
+            method = cleaned_data.get('payment_method')
+            paid = lambda name: method == Voucher.SPLIT and (cleaned_data.get(name) or 0) > 0
+            check_pays(self, self.user, *(n for n, used in (
+                ('bank_account', method in (Voucher.CARD, Voucher.BANK_TRANSFER) or paid('paid_card')),
+                ('transfer_bank_account', method == Voucher.BANK_TRANSFER or paid('paid_bank')),
+                ('ewallet', method == Voucher.EWALLET or paid('paid_ewallet'))) if used))
         return cleaned_data
 
     def _clean_voucher(self):
@@ -608,8 +623,8 @@ class VoucherForm(OpenPeriodDateMixin, BaseGlassForm):
                 elif payment_method == Voucher.BANK_TRANSFER and defaults['bank_account']:
                     cleaned_data['bank_account'] = defaults['bank_account']
                     cleaned_data['transfer_bank_account'] = defaults['bank_account']
-                elif BankAccount.objects.count() == 1:
-                    first_bank = BankAccount.objects.first()
+                elif scoped_banks(self.user).count() == 1:
+                    first_bank = scoped_banks(self.user).first()
                     cleaned_data['bank_account'] = first_bank
                     if payment_method == Voucher.BANK_TRANSFER:
                         cleaned_data['transfer_bank_account'] = first_bank
@@ -624,8 +639,8 @@ class VoucherForm(OpenPeriodDateMixin, BaseGlassForm):
                 defaults = pos_defaults_for(self.user)
                 if defaults['ewallet']:
                     cleaned_data['ewallet'] = defaults['ewallet']
-                elif EWallet.objects.count() == 1:
-                    cleaned_data['ewallet'] = EWallet.objects.first()
+                elif scoped_wallets(self.user).count() == 1:
+                    cleaned_data['ewallet'] = scoped_wallets(self.user).first()
                 else:
                     self.add_error('ewallet', 'برجاء اختيار المحفظة الإلكترونية.')
 
@@ -661,16 +676,16 @@ class VoucherForm(OpenPeriodDateMixin, BaseGlassForm):
             if paid_card > 0 and not bank_account:
                 if defaults['bank_account']:
                     cleaned_data['bank_account'] = defaults['bank_account']
-                elif BankAccount.objects.count() == 1:
-                    cleaned_data['bank_account'] = BankAccount.objects.first()
+                elif scoped_banks(self.user).count() == 1:
+                    cleaned_data['bank_account'] = scoped_banks(self.user).first()
                 else:
                     self.add_error('bank_account', 'برجاء اختيار ماكينة الفيزا / الحساب البنكي لجزء البطاقة.')
 
             if paid_ewallet > 0 and not ewallet:
                 if defaults['ewallet']:
                     cleaned_data['ewallet'] = defaults['ewallet']
-                elif EWallet.objects.count() == 1:
-                    cleaned_data['ewallet'] = EWallet.objects.first()
+                elif scoped_wallets(self.user).count() == 1:
+                    cleaned_data['ewallet'] = scoped_wallets(self.user).first()
                 else:
                     self.add_error('ewallet', 'برجاء اختيار المحفظة الإلكترونية لجزء المحفظة.')
 
@@ -680,8 +695,8 @@ class VoucherForm(OpenPeriodDateMixin, BaseGlassForm):
                     cleaned_data['transfer_bank_account'] = defaults['instapay_account']
                 elif defaults['bank_account']:
                     cleaned_data['transfer_bank_account'] = defaults['bank_account']
-                elif BankAccount.objects.count() == 1:
-                    cleaned_data['transfer_bank_account'] = BankAccount.objects.first()
+                elif scoped_banks(self.user).count() == 1:
+                    cleaned_data['transfer_bank_account'] = scoped_banks(self.user).first()
                 else:
                     self.add_error('transfer_bank_account', 'برجاء اختيار حساب إنستاباي / التحويل البنكي لجزء التحويل.')
 
@@ -810,12 +825,8 @@ class InternalTransferForm(OpenPeriodDateMixin, BaseGlassForm):
         # money boxes get their ledger account at creation / fill_money_accounts (after migrate) — not on every form
 
         self.fields['from_treasury'].queryset = scoped_treasuries(self.user)  # own branch only for non-admins
-        self.fields['from_bank_account'].queryset = BankAccount.objects.all()
-        self.fields['from_ewallet'].queryset = EWallet.objects.all()
 
         self.fields['to_treasury'].queryset = destination_treasuries(self.user)  # admins: any branch (inter-branch transfer)
-        self.fields['to_bank_account'].queryset = BankAccount.objects.all()
-        self.fields['to_ewallet'].queryset = EWallet.objects.all()
 
         def make_balance_label(obj):
             bal = getattr(obj, 'current_balance', Decimal('0.00'))
@@ -824,7 +835,9 @@ class InternalTransferForm(OpenPeriodDateMixin, BaseGlassForm):
         for f in ['from_treasury', 'from_bank_account', 'from_ewallet', 'to_treasury', 'to_bank_account', 'to_ewallet']:
             self.fields[f].required = False
             self.fields[f].label_from_instance = make_balance_label
-
+        from .money_access import limit_money_fields
+        limit_money_fields(self, self.user, pays=('from_bank_account', 'from_ewallet'),
+                           receives=('to_bank_account', 'to_ewallet'))
 
     def clean(self):
         cleaned_data = super().clean()
@@ -868,6 +881,9 @@ class InternalTransferForm(OpenPeriodDateMixin, BaseGlassForm):
         # Prevent converting to same account
         if src_obj and dst_obj and type(src_obj) == type(dst_obj) and src_obj.id == dst_obj.id:
             raise forms.ValidationError('غير مسموح بالتحويل من وإلى نفس الحساب.')
+
+        from .money_access import assert_can_pay_from
+        assert_can_pay_from(self.user, src_obj)
 
         # Check insufficient balance
         if src_obj and amount:
@@ -971,6 +987,9 @@ class PayableChequeForm(BaseGlassForm):
         banks = scoped_banks(user, shared=False)
         self.fields['bank_account'].queryset = banks
         self.fields['bank_account'].label = 'حساب بنك الشركة المسحوب منه'
+        from .money_access import limit_money_fields
+        limit_money_fields(self, user, pays=('bank_account',))
+        self.user = user
         self.fields['cheque_book'].queryset = ChequeBook.objects.filter(is_active=True, bank_account__in=banks)
         from apps.tenant.core.access import is_tenant_admin
         if user is not None and not is_tenant_admin(user):
@@ -980,6 +999,12 @@ class PayableChequeForm(BaseGlassForm):
         self.fields['due_date'].label = 'تاريخ الاستحقاق'
         if not self.initial.get('received_date'):
             self.initial['received_date'] = timezone.localdate()
+
+    def clean(self):
+        data = super().clean()
+        from .money_access import check_pays
+        check_pays(self, self.user, 'bank_account')
+        return data
 
     def clean_amount(self):
         amount = self.cleaned_data.get('amount')
@@ -1158,6 +1183,9 @@ class FixedAssetForm(HeldBranchMixin, BaseGlassForm):
                     self.fields[name].disabled = True
                     self.fields[name].help_text = 'مقفول: الأصل عليه قيد شراء أو افتتاحي أو إهلاك.'
 
+        from .money_access import limit_money_fields
+        limit_money_fields(self, self.user, pays=('treasury', 'bank_account'))
+
         # Limit account choices to active leaves
         self.fields['asset_account'].queryset = Account.objects.filter(account_type=Account.ASSET, is_active=True)
         self.fields['accumulated_depreciation_account'].queryset = Account.objects.filter(account_type=Account.ASSET, is_active=True)
@@ -1188,6 +1216,8 @@ class FixedAssetForm(HeldBranchMixin, BaseGlassForm):
                 self.add_error('bank_account', 'برجاء تحديد الحساب البنكي المسدد منه قيمة الشراء.')
             elif pay_type == 'SUPPLIER' and not cleaned_data.get('supplier'):
                 self.add_error('supplier', 'برجاء تحديد المورد الدائن لقيد الشراء الآجل.')
+            from .money_access import check_pays
+            check_pays(self, self.user, *{'TREASURY': ('treasury',), 'BANK': ('bank_account',)}.get(pay_type, ()))
 
         return cleaned_data
 
@@ -1234,6 +1264,12 @@ class FixedAssetDisposalForm(forms.Form):
         required=False,
         widget=forms.Textarea(attrs={'class': 'form-control bg-dark text-white border-secondary', 'rows': 2, 'placeholder': 'تفاصيل عملية البيع أو سبب الاستبعاد...'})
     )
+
+    def __init__(self, *args, user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.user = user
+        from .money_access import limit_money_fields
+        limit_money_fields(self, user, receives=('treasury', 'bank_account'))
 
     def clean(self):
         cleaned_data = super().clean()
@@ -1382,6 +1418,8 @@ class LoanForm(HeldBranchMixin, BaseGlassForm):
             d = min(today.day, 28)
             self.fields['first_due_date'].initial = datetime.date(y, m, d)
 
+        from .money_access import limit_money_fields
+        limit_money_fields(self, self.user, receives=('treasury', 'bank_account'))
         self.fields['loan_account'].queryset = Account.objects.filter(account_type=Account.LIABILITY, is_active=True)
         self.fields['interest_expense_account'].queryset = Account.objects.filter(account_type=Account.EXPENSE, is_active=True)
 
@@ -1443,6 +1481,12 @@ class LoanInstallmentPayForm(forms.Form):
         widget=forms.TextInput(attrs={'class': 'form-control bg-dark text-white border-secondary', 'placeholder': 'رقم التحويل أو الشيك أو الإيصال...'})
     )
 
+    def __init__(self, *args, user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.user = user
+        from .money_access import limit_money_fields
+        limit_money_fields(self, user, pays=('treasury', 'bank_account'))
+
     def clean(self):
         cleaned_data = super().clean()
         dest = cleaned_data.get('payment_destination')
@@ -1450,6 +1494,8 @@ class LoanInstallmentPayForm(forms.Form):
             raise forms.ValidationError({'bank_account': 'برجاء اختيار الحساب البنكي المسدد منه القسط.'})
         if dest == 'TREASURY' and not cleaned_data.get('treasury'):
             raise forms.ValidationError({'treasury': 'برجاء اختيار الخزينة المسدد منها القسط.'})
+        from .money_access import check_pays
+        check_pays(self, self.user, 'bank_account' if dest == 'BANK' else 'treasury')
         return cleaned_data
 
 

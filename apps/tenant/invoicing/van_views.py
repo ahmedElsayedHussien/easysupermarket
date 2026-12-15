@@ -226,7 +226,8 @@ def condition_changes(request):
 @custom_permission_required('invoicing.view_repcashhandover', redirect_url='core:main_screen')
 @idempotent_post
 def handover_list(request):
-    from apps.tenant.accounting.models import BankAccount, Treasury
+    from apps.tenant.accounting.models import Treasury
+    from apps.tenant.accounting.money_access import scoped_banks
     reps = list(filter_by_branch(SalesRep.objects.select_related('employee__user', 'treasury__account'), request,
                                  'employee__branch')
                 .filter(is_active=True).exclude(treasury=None))
@@ -240,7 +241,7 @@ def handover_list(request):
         if dest.startswith('t:') and dest[2:].isdigit():
             treasury = filter_by_branch(Treasury.objects.all(), request).filter(pk=int(dest[2:])).first()
         elif dest.startswith('b:') and dest[2:].isdigit():
-            bank = BankAccount.objects.filter(pk=int(dest[2:])).first()
+            bank = scoped_banks(request.user).filter(pk=int(dest[2:])).first()
         inter = None
         if dest.startswith('i:') and dest[2:].isdigit():
             from apps.tenant.accounting.models import IntermediaryCompany
@@ -272,7 +273,7 @@ def handover_list(request):
         'title': 'توريدات المناديب', 'balances': balances, 'handovers': page, 'page_obj': page, 'rep_id': rep_id,
         'treasuries': filter_by_branch(Treasury.objects.all(), request).exclude(
             Q(pk__in=rep_treasuries) | Q(sales_reps__isnull=False)).distinct(),
-        'banks': BankAccount.objects.all(),
+        'banks': scoped_banks(request.user),
         'intermediaries': __import__('apps.tenant.accounting.models', fromlist=['IntermediaryCompany'])
         .IntermediaryCompany.objects.filter(is_active=True),
         'can_add': request.user.has_perm('invoicing.add_repcashhandover'),

@@ -33,6 +33,7 @@ from apps.tenant.core.access import (
     COMPANY_LEVEL_MESSAGE, filter_by_user_branch, is_company_level, own_or_shared, require_company_admin,
 )
 from .allocation_services import scope_cheques
+from .money_access import payable_banks, payable_wallets, scoped_banks, scoped_wallets
 
 
 # ---------------------------------------------------------------------------
@@ -916,8 +917,8 @@ class VoucherCreateView(CustomPermissionRequiredMixin, CreateView):
         if not form.instance.bank_account and form.instance.payment_method == Voucher.CARD:
             if defaults['bank_account']:
                 form.instance.bank_account = defaults['bank_account']
-            elif BankAccount.objects.count() == 1:
-                form.instance.bank_account = BankAccount.objects.first()
+            elif scoped_banks(self.request.user).count() == 1:
+                form.instance.bank_account = scoped_banks(self.request.user).first()
 
         if form.instance.payment_method == Voucher.BANK_TRANSFER:
             if not form.instance.bank_account and form.instance.transfer_bank_account:
@@ -932,16 +933,16 @@ class VoucherCreateView(CustomPermissionRequiredMixin, CreateView):
                 elif defaults['bank_account']:
                     form.instance.bank_account = defaults['bank_account']
                     form.instance.transfer_bank_account = defaults['bank_account']
-                elif BankAccount.objects.count() == 1:
-                    first_bank = BankAccount.objects.first()
+                elif scoped_banks(self.request.user).count() == 1:
+                    first_bank = scoped_banks(self.request.user).first()
                     form.instance.bank_account = first_bank
                     form.instance.transfer_bank_account = first_bank
 
         if not form.instance.ewallet and form.instance.payment_method == Voucher.EWALLET:
             if defaults['ewallet']:
                 form.instance.ewallet = defaults['ewallet']
-            elif EWallet.objects.count() == 1:
-                form.instance.ewallet = EWallet.objects.first()
+            elif scoped_wallets(self.request.user).count() == 1:
+                form.instance.ewallet = scoped_wallets(self.request.user).first()
 
         if form.instance.payment_method == Voucher.SPLIT:
             if form.instance.paid_cash > 0 and not form.instance.treasury:
@@ -953,22 +954,22 @@ class VoucherCreateView(CustomPermissionRequiredMixin, CreateView):
             if form.instance.paid_card > 0 and not form.instance.bank_account:
                 if defaults['bank_account']:
                     form.instance.bank_account = defaults['bank_account']
-                elif BankAccount.objects.count() == 1:
-                    form.instance.bank_account = BankAccount.objects.first()
+                elif scoped_banks(self.request.user).count() == 1:
+                    form.instance.bank_account = scoped_banks(self.request.user).first()
 
             if form.instance.paid_ewallet > 0 and not form.instance.ewallet:
                 if defaults['ewallet']:
                     form.instance.ewallet = defaults['ewallet']
-                elif EWallet.objects.count() == 1:
-                    form.instance.ewallet = EWallet.objects.first()
+                elif scoped_wallets(self.request.user).count() == 1:
+                    form.instance.ewallet = scoped_wallets(self.request.user).first()
 
             if form.instance.paid_bank > 0 and not form.instance.transfer_bank_account:
                 if defaults['instapay_account']:
                     form.instance.transfer_bank_account = defaults['instapay_account']
                 elif defaults['bank_account']:
                     form.instance.transfer_bank_account = defaults['bank_account']
-                elif BankAccount.objects.count() == 1:
-                    form.instance.transfer_bank_account = BankAccount.objects.first()
+                elif scoped_banks(self.request.user).count() == 1:
+                    form.instance.transfer_bank_account = scoped_banks(self.request.user).first()
 
         # Branch scoping: non-admins may only use their own branch's treasuries (the defaults above
         # may point to another branch's treasury) and the voucher is attributed to their branch.
@@ -1119,8 +1120,8 @@ class VoucherConfirmView(CustomPermissionRequiredMixin, View):
                     if defaults['bank_account']:
                         voucher.bank_account = defaults['bank_account']
                         voucher.save(update_fields=['bank_account'])
-                    elif BankAccount.objects.count() == 1:
-                        voucher.bank_account = BankAccount.objects.first()
+                    elif scoped_banks(request.user).count() == 1:
+                        voucher.bank_account = scoped_banks(request.user).first()
                         voucher.save(update_fields=['bank_account'])
 
                 if voucher.payment_method == Voucher.BANK_TRANSFER:
@@ -1140,8 +1141,8 @@ class VoucherConfirmView(CustomPermissionRequiredMixin, View):
                             voucher.bank_account = defaults['bank_account']
                             voucher.transfer_bank_account = defaults['bank_account']
                             voucher.save(update_fields=['bank_account', 'transfer_bank_account'])
-                        elif BankAccount.objects.count() == 1:
-                            first_bank = BankAccount.objects.first()
+                        elif scoped_banks(request.user).count() == 1:
+                            first_bank = scoped_banks(request.user).first()
                             voucher.bank_account = first_bank
                             voucher.transfer_bank_account = first_bank
                             voucher.save(update_fields=['bank_account', 'transfer_bank_account'])
@@ -1150,8 +1151,8 @@ class VoucherConfirmView(CustomPermissionRequiredMixin, View):
                     if defaults['ewallet']:
                         voucher.ewallet = defaults['ewallet']
                         voucher.save(update_fields=['ewallet'])
-                    elif EWallet.objects.count() == 1:
-                        voucher.ewallet = EWallet.objects.first()
+                    elif scoped_wallets(request.user).count() == 1:
+                        voucher.ewallet = scoped_wallets(request.user).first()
                         voucher.save(update_fields=['ewallet'])
 
                 if voucher.payment_method == Voucher.SPLIT:
@@ -1170,16 +1171,16 @@ class VoucherConfirmView(CustomPermissionRequiredMixin, View):
                         if defaults['bank_account']:
                             voucher.bank_account = defaults['bank_account']
                             updated_fields.append('bank_account')
-                        elif BankAccount.objects.count() == 1:
-                            voucher.bank_account = BankAccount.objects.first()
+                        elif scoped_banks(request.user).count() == 1:
+                            voucher.bank_account = scoped_banks(request.user).first()
                             updated_fields.append('bank_account')
 
                     if voucher.paid_ewallet > 0 and not voucher.ewallet:
                         if defaults['ewallet']:
                             voucher.ewallet = defaults['ewallet']
                             updated_fields.append('ewallet')
-                        elif EWallet.objects.count() == 1:
-                            voucher.ewallet = EWallet.objects.first()
+                        elif scoped_wallets(request.user).count() == 1:
+                            voucher.ewallet = scoped_wallets(request.user).first()
                             updated_fields.append('ewallet')
 
                     if voucher.paid_bank > 0 and not voucher.transfer_bank_account:
@@ -1189,8 +1190,8 @@ class VoucherConfirmView(CustomPermissionRequiredMixin, View):
                         elif defaults['bank_account']:
                             voucher.transfer_bank_account = defaults['bank_account']
                             updated_fields.append('transfer_bank_account')
-                        elif BankAccount.objects.count() == 1:
-                            voucher.transfer_bank_account = BankAccount.objects.first()
+                        elif scoped_banks(request.user).count() == 1:
+                            voucher.transfer_bank_account = scoped_banks(request.user).first()
                             updated_fields.append('transfer_bank_account')
 
                     if updated_fields:
@@ -1487,7 +1488,7 @@ def eservice_center(request):
     from apps.tenant.services.journal_service import with_balances
     machines = POSMachine.objects.filter(is_active=True).select_related('branch', 'account')
     machines = machines.filter(branch=working_branch) if working_branch else machines.none()
-    ewallets = EWallet.objects.all()
+    ewallets = scoped_wallets(request.user)
     treasuries = scope_treasuries(Treasury.objects.all(), request.user)
     shift = _open_shift(request.user)
     if shift is not None:
@@ -1561,7 +1562,7 @@ def eservice_center(request):
                     if source_type == 'MACHINE':
                         txn.pos_machine = machines.get(id=pos_machine_id)
                     else:
-                        txn.ewallet = EWallet.objects.get(id=ewallet_id)
+                        txn.ewallet = ewallets.get(id=ewallet_id)
                     if transaction_type == EServiceTransaction.MERCHANT_RECHARGE:
                         if agent_id:
                             txn.agent = agents.get(id=agent_id)
@@ -1943,13 +1944,13 @@ class InternalTransferCreateView(CustomPermissionRequiredMixin, CreateView):
         context['idempotency_key'] = new_form_key(self.request)      # double-click on save = one transfer
 
         # Prepare live balance data for frontend display (read-only GET).
-        from apps.tenant.accounting.models import Treasury, BankAccount, EWallet
+        from apps.tenant.accounting.models import Treasury
 
         # one balance batch for all three lists, reused by the JSON and the template
         from apps.tenant.services.journal_service import with_balances
         treasuries = with_balances(scope_treasuries(Treasury.objects.select_related('account'), self.request.user))
-        banks = with_balances(BankAccount.objects.select_related('account'))
-        ewallets = with_balances(EWallet.objects.select_related('account'))
+        banks = with_balances(scoped_banks(self.request.user).select_related('account'))
+        ewallets = with_balances(scoped_wallets(self.request.user).select_related('account'))
         accounts_data = {
             'TREASURY': {str(t.id): {'name': t.name, 'balance': str(t.current_balance)} for t in treasuries},
             'BANK': {str(b.id): {'name': b.name, 'balance': str(b.current_balance)} for b in banks},
@@ -1957,8 +1958,10 @@ class InternalTransferCreateView(CustomPermissionRequiredMixin, CreateView):
         }
         context['accounts_data'] = accounts_data
         context['treasuries_list'] = treasuries
-        context['banks_list'] = banks
-        context['ewallets_list'] = ewallets
+        # the lists of the SOURCE side: what he may pay from
+        may = {*payable_banks(self.request.user)}, {*payable_wallets(self.request.user)}
+        context['banks_list'] = [b for b in banks if b in may[0]]
+        context['ewallets_list'] = [w for w in ewallets if w in may[1]]
         return context
 
     def form_valid(self, form):
@@ -2678,7 +2681,7 @@ class FixedAssetDetailView(CustomPermissionRequiredMixin, DetailView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['title'] = f"الأصل: {self.object.name}"
-        context['disposal_form'] = FixedAssetDisposalForm()
+        context['disposal_form'] = FixedAssetDisposalForm(user=self.request.user)
         context['company_level'] = is_company_level(self.object, self.request.user)
         context['logs'] = self.object.depreciation_logs.all().select_related('entry')
         return context
@@ -2705,7 +2708,7 @@ class FixedAssetDisposalView(CustomPermissionRequiredMixin, View):
             messages.error(request, 'هذا الأصل تم استبعاده دفترياً بالفعل مسبقاً.')
             return redirect('accounting:fixed_asset_detail', pk=asset.pk)
 
-        form = FixedAssetDisposalForm(request.POST)
+        form = FixedAssetDisposalForm(request.POST, user=request.user)
         if not form.is_valid():
             for error_list in form.errors.values():
                 for error in error_list:
@@ -3158,7 +3161,7 @@ class LoanDetailView(CustomPermissionRequiredMixin, DetailView):
         context = super().get_context_data(**kwargs)
         context['title'] = f"تفاصيل القرض: {self.object.name}"
         context['installments'] = self.object.installments.all().order_by('installment_number')
-        context['pay_form'] = LoanInstallmentPayForm()
+        context['pay_form'] = LoanInstallmentPayForm(user=self.request.user)
         context['company_level'] = is_company_level(self.object, self.request.user)
         return context
 
@@ -3186,7 +3189,7 @@ class LoanInstallmentPayView(CustomPermissionRequiredMixin, View):
             messages.warning(request, f"القسط #{installment.installment_number} مسدد بالفعل مسبقاً.")
             return redirect('accounting:loan_detail', pk=loan.pk)
 
-        form = LoanInstallmentPayForm(request.POST)
+        form = LoanInstallmentPayForm(request.POST, user=request.user)
         if not form.is_valid():
             for error_list in form.errors.values():
                 for error in error_list:
