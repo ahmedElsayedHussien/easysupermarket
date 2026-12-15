@@ -141,33 +141,19 @@ class CreditLimitAtSaleTests(VanBase):
         self.assertEqual(self.exposure()['used'], D('100000'))
         assertInventoryMatchesLedger(self)
 
-    def test_a_collection_frees_room_for_more_credit(self):
-        self.sell(80000)
+    def test_a_collection_frees_room_once_it_is_settled(self):
+        from apps.tenant.accounting.allocation_services import allocate
+        mine = self.sell(80000)
         self.sell(20000, partner=self.c2)
-        van.rep_collect(self.rep, self.rep_user, self.c1, D('25000'))
+        v = van.rep_collect(self.rep, self.rep_user, self.c1, D('25000'))
+        self.assertEqual(self.exposure()['available'], D('0'))                           # on account: not settled yet
+        with self.assertRaisesMessage(ValidationError, 'تحصيلات مستنية تسوية 25,000.00'):
+            self.sell(25000, partner=self.c2)
+        allocate(v, {mine.id: D('25000')}, self.w.admin)
         self.assertEqual(self.exposure()['available'], D('25000'))
         self.sell(25000, partner=self.c2)
         self.assertEqual(self.exposure()['available'], D('0'))
         assertInventoryMatchesLedger(self)
-
-    def test_his_collection_pays_his_invoice_not_an_older_shop_invoice(self):
-        import datetime
-        from apps.tenant.accounting.allocation_services import open_invoices
-        make_invoice(self.w, invoice_type='PURCHASE', lines=[(self.w.product, 100, 1)], payment_type='CREDIT')
-        shop = make_invoice(self.w, lines=[(self.w.product, 100, 100)], payment_type='CREDIT', partner=self.c1,
-                            date=datetime.date.today() - datetime.timedelta(days=30))
-        mine = self.sell(10000)
-        v = van.rep_collect(self.rep, self.rep_user, self.c1, D('10000'))
-        self.assertEqual([(a.invoice_id, a.amount) for a in v.allocations.all()], [(mine.id, D('10000'))])
-        self.assertEqual(self.exposure()['used'], D('0'))
-        still_open = {r['invoice'].id: r['outstanding'] for r in open_invoices([self.c1], 'SALE')[self.c1.id]['rows']}
-        self.assertEqual(still_open, {shop.id: D('10000')})
-        assertInventoryMatchesLedger(self)
-
-    def test_more_than_his_invoices_leaves_the_rest_unallocated(self):
-        mine = self.sell(10000)
-        v = van.rep_collect(self.rep, self.rep_user, self.c1, D('12000'))
-        self.assertEqual([(a.invoice_id, a.amount) for a in v.allocations.all()], [(mine.id, D('10000'))])
 
     def test_split_counts_only_its_credit_part(self):
         self.sell(80000)

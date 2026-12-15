@@ -288,12 +288,13 @@ def record_no_sale(rep, partner, date, reason, note='', user=None):
     return visit
 
 
-def todays_visits(rep, date, open_rows=None):
+def todays_visits(rep, date, open_rows=None, unsettled=None):
     """The page «زيارات النهارده»: today's route in order and, below, the customers sold to / collected from today
     who are not on it — each with his status and what he owes on the rep's invoices (rep_open_rows, the source of
-    «مستحق التحصيل»). A fixed number of queries."""
+    «مستحق التحصيل») and his collections from him waiting to be settled. A fixed number of queries."""
     from apps.tenant.partners.models import Partner
-    from .rep_services import rep_open_rows
+    from .rep_services import rep_open_rows, rep_unsettled_collections
+    waiting = (unsettled if unsettled is not None else rep_unsettled_collections([rep]))[rep.pk]['customers']
     stops = list(RouteStop.objects.filter(rep=rep, weekday=route_weekday(date), partner__is_active=True)
                  .select_related('partner').order_by('sequence', 'id'))          # a stopped customer is not planned
     route_ids = [s.partner_id for s in stops]
@@ -304,9 +305,10 @@ def todays_visits(rep, date, open_rows=None):
     owed = {}
     for row in (open_rows if open_rows is not None else rep_open_rows([rep]))[rep.pk]:   # reuse rows already read
         owed[row['partner'].pk] = owed.get(row['partner'].pk, ZERO) + row['outstanding']
-    planned = [{'partner': s.partner, 'stop': s, **status[s.partner_id], 'owed': owed.get(s.partner_id, ZERO)}
-               for s in stops]
-    outside = [{'partner': p, **status[p.pk], 'owed': owed.get(p.pk, ZERO)} for p in off]
+    planned = [{'partner': s.partner, 'stop': s, **status[s.partner_id], 'owed': owed.get(s.partner_id, ZERO),
+                'on_account': waiting.get(s.partner_id, ZERO)} for s in stops]
+    outside = [{'partner': p, **status[p.pk], 'owed': owed.get(p.pk, ZERO),
+                'on_account': waiting.get(p.pk, ZERO)} for p in off]
     done = sum(1 for r in planned if r['status'] != NOT_VISITED)
     return {'planned': planned, 'outside': outside, 'done': done, 'total': len(planned),
             'weekday_name': dict(RouteStop.WEEKDAY_CHOICES)[route_weekday(date)]}

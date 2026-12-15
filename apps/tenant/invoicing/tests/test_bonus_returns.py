@@ -168,8 +168,9 @@ class RepReturnBonusTests(VanBase):
         self.assertTrue(sale.lines.filter(is_bonus=True).exists())
         rows = [{'product_id': self.w.product.id, 'qty': 5}]
         with self.assertRaisesMessage(ValidationError, 'العميل مش معاه البونص'):
-            van.rep_return(self.rep, self.rep_user, rows, self.customer, customer_has_bonus=False, reason=test_reason('RETURN'))
-        ret = van.rep_return(self.rep, self.rep_user, rows, self.customer, reason=test_reason('RETURN'))
+            van.rep_return(self.rep, self.rep_user, rows, self.customer, invoice=sale, customer_has_bonus=False,
+                           reason=test_reason('RETURN'))
+        ret = van.rep_return(self.rep, self.rep_user, rows, self.customer, invoice=sale, reason=test_reason('RETURN'))
         self.assertEqual(sorted((l.is_bonus, l.quantity) for l in ret.lines.all()), [(False, D('5')), (True, D('1'))])
         with self.assertRaisesMessage(ValidationError, 'رجّعه على الفاتورة'):     # without invoice: refused
             sale2 = van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 10}],

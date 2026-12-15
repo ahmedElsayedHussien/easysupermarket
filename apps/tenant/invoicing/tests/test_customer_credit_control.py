@@ -157,10 +157,15 @@ class DueForCollectionTests(VanBase):
     def test_a_collection_takes_it_off_the_page(self):
         from apps.tenant.invoicing import van_services as van
         a = make_partner('عميل التحصيل')
-        self.sell(a, 3, days_late=10)
-        van.rep_collect(self.rep, self.rep_user, a, D('300'))
+        sale = self.sell(a, 3, days_late=10)
+        from apps.tenant.accounting.allocation_services import allocate
+        v = van.rep_collect(self.rep, self.rep_user, a, D('300'))
+        page = self.client.get(reverse('invoicing:rep_app_due'))
+        self.assertEqual([(x['total'], x['on_account']) for x in page.context['due']['rows']], [(D('300'), D('300'))])
+        self.assertContains(page, 'تحصيلات مستنية تسوية')                       # still open, but he sees he has it
+        allocate(v, {sale.id: D('300')}, self.w.admin)                            # the accountant settles it
         due = self.client.get(reverse('invoicing:rep_app_due')).context['due']
-        self.assertEqual((due['total'], due['rows']), (D('0'), []))
+        self.assertEqual((due['total'], due['rows'], due['on_account']), (D('0'), [], D('0')))
         assertInventoryMatchesLedger(self)
 
     def test_the_customer_screen_lists_his_open_invoices(self):

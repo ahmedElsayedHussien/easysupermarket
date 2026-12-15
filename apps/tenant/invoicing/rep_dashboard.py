@@ -32,7 +32,7 @@ def rep_dashboard(reps, date, now=None, alerts_only=False):
     now = timezone.localtime(now) if now is not None else timezone.localtime()
     settings = SystemSetting.get_settings()
     from apps.tenant.accounting.models import Voucher
-    from .rep_services import rep_credit_exposure, rep_open_rows
+    from .rep_services import rep_credit_exposure, rep_open_rows, rep_unsettled_collections
     from .route_services import rep_visits_report
     from .van_services import cash_balances
 
@@ -57,6 +57,7 @@ def rep_dashboard(reps, date, now=None, alerts_only=False):
     cash = cash_balances(reps, as_of=date if past else None)          # a past day: at the end of it
     open_rows = rep_open_rows(reps, as_of=date if past else None)     # a past day: credit at the end of it
     exposure = rep_credit_exposure(reps, open_rows=open_rows)
+    unsettled = rep_unsettled_collections(reps, as_of=date if past else None)
     loading = dict(LoadingOrder.objects.filter(rep_id__in=ids, status__in=[LoadingOrder.PENDING, LoadingOrder.APPROVED])
                    .order_by().values('rep_id').annotate(n=Count('id')).values_list('rep_id', 'n'))
     unloading = dict(UnloadingOrder.objects.filter(rep_id__in=ids, status=UnloadingOrder.PENDING)
@@ -75,6 +76,7 @@ def rep_dashboard(reps, date, now=None, alerts_only=False):
             'sales_credit': money(s.get('credit') or ZERO), 'collected': money(c.get('total') or ZERO),
             'cash': cash.get(rep.pk, ZERO), 'credit_limit': e['limit'], 'credit_used': e['used'],
             'credit_available': e['available'], 'credit_pct': pct,
+            'unsettled': money(unsettled[rep.pk]['total']),                  # «تحصيلات مستنية تسوية»
             'overdue': money(sum((r['outstanding'] for r in open_rows[rep.pk] if r['days_overdue'] > 0), ZERO)),
             'pending_loading': loading.get(rep.pk, 0), 'pending_unloading': unloading.get(rep.pk, 0),
             'last_activity': max(times) if times else None,
@@ -119,7 +121,7 @@ def card_alerts(card, settings, now, is_today=True):
 
 def _totals(cards):
     keys = ('planned', 'visited', 'sales_n', 'sales_cash', 'sales_credit', 'collected', 'cash', 'credit_used',
-            'overdue', 'pending_loading', 'pending_unloading')
+            'unsettled', 'overdue', 'pending_loading', 'pending_unloading')
     return {k: sum((c[k] for c in cards), ZERO if k not in ('planned', 'visited', 'sales_n', 'pending_loading',
                                                              'pending_unloading') else 0) for k in keys}
 

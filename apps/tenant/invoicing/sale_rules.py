@@ -55,11 +55,49 @@ def unit_price_for(product, puom, partner, branch, quantity):
     return unit(price), unit(min_price)
 
 
+def normal_unit_price(product, puom, branch):
+    """«السعر العادي» of ONE ``puom`` (None = the base unit): the branch's price, else the product's — no price list."""
+    factor = Decimal(str(puom.conversion_factor or 1)) if puom else Decimal('1')
+    return unit(Decimal(str(product.get_price_for_branch(branch) or 0)) * factor)
+
+
+def return_unit_price(product, puom, partner, branch, quantity=None, original_line=None, already=None):
+    """THE price of goods a customer gives back: (unit_price, discount_fixed, discount_pct) of the return line.
+
+    - From an invoice (``original_line``): the line's own price with its discounts (the line's and its share of the
+      invoice's) — never today's price. A fixed discount goes back pro rata to ``quantity``; it is worked out on what
+      was returned before (``already``, default the line's returned_quantity), so the parts add up to the line exactly.
+    - Without an invoice: the last net price (after the discounts, before tax) this customer bought the product at, in
+      ``puom``; never bought: the normal price. Never above the normal price."""
+    if original_line is not None:
+        pct = original_line.discount_pct or Decimal('0')
+        sold = original_line.quantity or Decimal('0')
+        if original_line.discount_fixed is None or not sold:
+            return original_line.unit_price, None, pct
+        from apps.tenant.core.money import money
+        before = original_line.returned_quantity if already is None else already
+        quantity = sold - before if quantity is None else quantity
+        net = money(original_line.subtotal * (before + quantity) / sold) - money(original_line.subtotal * before / sold)
+        return original_line.unit_price, unit(max(quantity * original_line.unit_price - net, Decimal('0'))), pct
+    from .models import Invoice, InvoiceLine
+    normal = normal_unit_price(product, puom, branch)
+    last = None
+    if not is_generic_cash_customer(partner):
+        last = (InvoiceLine.objects.filter(invoice__partner=partner, invoice__status=Invoice.POSTED,
+                                           invoice__invoice_type=Invoice.SALE, product=product, is_bonus=False,
+                                           quantity__gt=0)
+                .select_related('uom').order_by('-invoice__date', '-invoice_id', '-id').first())
+    if last is None:
+        return normal, None, Decimal('0')
+    factor = Decimal(str(puom.conversion_factor or 1)) if puom else Decimal('1')
+    return min(unit(last.subtotal / last.base_quantity * factor), normal), None, Decimal('0')
+
+
 def shortage_unit_price(product, branch):
     """The price of ONE base unit on a rep's shortage invoice (REP_SHORTAGE): the rep's branch price, else the
     product's — never a price list (customer, sector or general): an offer for the customers is not the rep's.
     The shortage invoice prices with this only (rep_shortage)."""
-    return unit(Decimal(str(product.get_price_for_branch(branch) or 0)))
+    return normal_unit_price(product, None, branch)
 
 
 def is_generic_cash_customer(partner):

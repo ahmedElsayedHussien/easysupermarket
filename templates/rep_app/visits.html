@@ -14,7 +14,7 @@
 <div class="card visit" data-status="{{ r.status }}">
     <div class="row" style="align-items:center;">
         <div class="grow"><div class="t">{{ forloop.counter }}. {{ r.partner.name }}</div>
-            <div class="muted"><span class="tag">{{ r.label }}</span>{% if r.visit.note %} — {{ r.visit.note }}{% endif %}{% if r.owed %} — عليه {{ r.owed|floatformat:"2g" }}{% endif %}</div></div>
+            <div class="muted"><span class="tag">{{ r.label }}</span>{% if r.visit.note %} — {{ r.visit.note }}{% endif %}{% if r.owed %} — عليه {{ r.owed|floatformat:"2g" }}{% endif %}{% if r.on_account %} — <span class="ok">تحصيلات مستنية تسوية {{ r.on_account|floatformat:"2g" }}</span>{% endif %}</div></div>
     </div>
     <div class="row" style="gap:.4rem; margin-top:.4rem; flex-wrap:wrap;">
         <a class="btn sm" href="{% url 'invoicing:rep_app_sell' %}?customer={{ r.partner.id }}">🛒 بيع</a>
@@ -34,7 +34,7 @@
 {% if v.outside %}
 <div class="card" id="outside">
     <h2>📍 زيارات خارج الخط</h2>
-    <div class="list">{% for r in v.outside %}<a class="item" href="{% url 'invoicing:rep_app_customer' r.partner.id %}"><div class="grow"><div class="t">{{ r.partner.name }}</div><div class="muted">{{ r.label }}{% if r.owed %} — عليه {{ r.owed|floatformat:"2g" }}{% endif %}</div></div></a>{% endfor %}</div>
+    <div class="list">{% for r in v.outside %}<a class="item" href="{% url 'invoicing:rep_app_customer' r.partner.id %}"><div class="grow"><div class="t">{{ r.partner.name }}</div><div class="muted">{{ r.label }}{% if r.owed %} — عليه {{ r.owed|floatformat:"2g" }}{% endif %}{% if r.on_account %} — <span class="ok">تحصيلات مستنية تسوية {{ r.on_account|floatformat:"2g" }}</span>{% endif %}</div></div></a>{% endfor %}</div>
 </div>
 {% endif %}
 {% endblock %}

@@ -17,7 +17,7 @@ from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import F, Sum
 from django.utils import timezone
 
 from .models import (Invoice, InvoiceLine, LoadingOrder, LoadingOrderLine, RepCashHandover, SalesRep,
@@ -591,13 +591,13 @@ def _cash_customer():
     return Partner.cash_customer()
 
 
-def price_cart(rep, user, rows, partner=None, invoice_disc=ZERO, invoice_disc_type='pct', returning=False, bonus=None):
+def price_cart(rep, user, rows, partner=None, invoice_disc=ZERO, invoice_disc_type='pct', bonus=None):
     """Server prices for the cart — used by the on-screen quote AND by saving, so both always agree.
 
     Discounts may be a % or a fixed amount (EGP), per line and on the whole invoice. Everything is turned
     into one exact discount AMOUNT per line (InvoiceLine.discount_fixed); a fixed invoice discount is spread
     over the lines by their value (the last line takes the rounding rest, so the sum is exact). VAT per line
-    from the product; withholding tax (خصم وإضافة) when the customer is subject to it."""
+    from the product; withholding tax (خصم وإضافة) when the customer is subject to it. (A return: price_return.)"""
     from apps.tenant.core.models import SystemSetting
     from .sale_rules import max_discount_pct_for, unit_price_for
     Q4, HUNDRED = Decimal('0.0001'), Decimal('100')
@@ -621,8 +621,6 @@ def price_cart(rep, user, rows, partner=None, invoice_disc=ZERO, invoice_disc_ty
         i['list_price'] = i['price']
         asked = i.get('asked_price')
         if asked is not None and can_edit_price and asked != i['price']:      # the rep typed his own price
-            if returning and asked > i['price']:
-                raise ValidationError(f'"{p.name}": في المرتجع السعر ميزيدش عن {i["price"]:.2f}.')
             if margin > 0 and i['price'] > 0 and abs(asked - i['price']) * HUNDRED / i['price'] > margin + Decimal('0.01'):
                 raise ValidationError(f'"{p.name}": السعر ({asked:.2f}) خارج الهامش المسموح '
                                       f'(±{margin.normalize():f}% من {i["price"]:.2f}).')
@@ -665,7 +663,7 @@ def price_cart(rep, user, rows, partner=None, invoice_disc=ZERO, invoice_disc_ty
         a = line_amounts(i['qty'], i['price'], discount_fixed=disc)
         disc, sub = a['discount'], a['subtotal']
         from .line_taxes import engine_amounts
-        rate, tax, wht_rate, wht = engine_amounts(p, customer, 'RETURN_SALE' if returning else 'SALE', sub)
+        rate, tax, wht_rate, wht = engine_amounts(p, customer, 'SALE', sub)
         if (i['min_price'] > 0 and i['qty'] and sub / i['qty'] < i['min_price'] - Decimal('0.005')
                 and not user.has_perm('inventory.sell_below_min_price')):
             raise ValidationError(f'"{p.name}": السعر بعد الخصم أقل من أدنى سعر بيع ({i["min_price"]:.2f}).')
@@ -675,7 +673,7 @@ def price_cart(rep, user, rows, partner=None, invoice_disc=ZERO, invoice_disc_ty
             t[k] += v
         if rate:
             taxes[rate] = taxes.get(rate, ZERO) + tax
-    bonus_lines, bonus_notes = ([], []) if returning else _cart_bonus(rep, items, customer, branch, bonus)
+    bonus_lines, bonus_notes = _cart_bonus(rep, items, customer, branch, bonus)
     return {'lines': lines, **t, 'taxes': sorted(taxes.items()), 'with_wht': with_wht,
             'total': t['subtotal'] + t['tax'] - t['wht'],             # sums of 2-place figures: exact
             'invoice_disc': invoice_disc if invoice_disc_type == 'pct' else ZERO,
@@ -727,9 +725,10 @@ def _cart_bonus(rep, items, customer, branch, asked=None):
 
 
 def returnable_for(partner, product_ids=None, rep=None):
-    """{product_id: base qty the customer can still return} = bought − already returned.
+    """{product_id: base qty the customer can still return} = bought − already returned. For display (and before a
+    rep cancels a sale); a return itself is judged line by line (return_rules).
     With ``rep``: only that rep's own invoices (never POS or another rep's sales). Goods only."""
-    from django.db.models import Case, DecimalField, F, When
+    from django.db.models import Case, DecimalField, When
     from django.db.models.functions import Coalesce
     qs = InvoiceLine.objects.filter(is_bonus=False, invoice__partner=partner, invoice__status=Invoice.POSTED,
                                     invoice__invoice_type__in=[Invoice.SALE, Invoice.RETURN_SALE]).exclude(
@@ -747,8 +746,118 @@ def returnable_for(partner, product_ids=None, rep=None):
     return {r['product_id']: max(r['sold'] - r['back'], ZERO) for r in rows if r['sold'] - r['back'] > 0}
 
 
+def returnable_invoices(rep, partner):
+    """The rep's own posted sales to this customer that still have something to give back, newest first: [{'invoice',
+    'lines': [InvoiceLine with .left]}] — what he picks the invoice of a return from. Goods only; a bonus goes back
+    by itself with its goods."""
+    from .return_rules import left_to_return
+    lines = (InvoiceLine.objects.filter(invoice__sales_rep=rep, invoice__partner=partner, invoice__status=Invoice.POSTED,
+                                        invoice__invoice_type=Invoice.SALE, is_bonus=False,
+                                        quantity__gt=F('returned_quantity'))
+             .exclude(product__product_type__in=['SERVICE', 'SERIALIZED'])
+             .select_related('invoice', 'product__category', 'uom__uom').order_by('-invoice__date', '-invoice_id', 'id'))
+    out = OrderedDict()
+    for line in lines:
+        line.left = left_to_return(line)
+        out.setdefault(line.invoice_id, {'invoice': line.invoice, 'lines': []})['lines'].append(line)
+    return list(out.values())
+
+
+def _return_invoice(rep, partner, invoice):
+    """The invoice the rep chose (an Invoice or its id): his own posted sale to this customer, or refused."""
+    pk = getattr(invoice, 'pk', invoice)
+    if not str(pk or '').isdigit():
+        raise ValidationError('اختار الفاتورة اللي العميل بيرجّع منها، أو «بدون فاتورة».')
+    found = Invoice.objects.filter(pk=int(pk), sales_rep=rep, partner=partner, invoice_type=Invoice.SALE,
+                                   status=Invoice.POSTED).first()
+    if found is None:
+        raise ValidationError('الفاتورة دي مش من فواتيرك المرحّلة للعميل ده.')
+    return found
+
+
+def _invoice_return_items(rows, invoice):
+    """The cart rows matched to the lines of ``invoice``: each row by its 'line_id', or by its product when the invoice
+    has one line of it in that unit. A product that is not in the invoice is refused. Quantities are in the line's own
+    unit (as the office return); the same line and condition twice is one row."""
+    from .return_rules import check_left_to_return
+    own = list(invoice.lines.filter(is_bonus=False).select_related('product', 'uom'))
+    by_id = {str(ln.pk): ln for ln in own}
+    items, asked = OrderedDict(), {}
+    for r in rows:
+        if r.get('line_id'):
+            line = by_id.get(str(r['line_id']))
+        else:
+            mine = [ln for ln in own if str(ln.product_id) == str(r.get('product_id') or '')]
+            unit_id = str(r.get('uom_id') or '')
+            same = [ln for ln in mine if (str(ln.uom_id) == unit_id if unit_id else ln.factor == 1)]
+            if mine and len(same) != 1:
+                raise ValidationError(f'"{mine[0].product.name}": اختار سطر الفاتورة اللي بيرجع منه.')
+            line = same[0] if same else None
+        if line is None:
+            raise ValidationError('الصنف ده مش في الفاتورة دي — اختار فاتورة تانية أو مرتجع بدون فاتورة.')
+        if line.product.product_type == 'SERVICE':
+            raise ValidationError('الخدمات مالهاش مرتجع.')
+        if line.product.product_type == 'SERIALIZED':
+            raise ValidationError('الأصناف بالسيريال مرتجعها من الإدارة.')
+        qty = _dec(r.get('qty'), line.product.name)
+        if qty <= 0:
+            continue
+        condition = InvoiceLine.DAMAGED if r.get('condition') == 'DAMAGED' else InvoiceLine.SOUND
+        before = asked.get(line.pk, line.returned_quantity)
+        check_left_to_return(line, qty, already=before)
+        asked[line.pk] = before + qty
+        key = (line.pk, condition)
+        if key in items:
+            items[key]['qty'] += qty
+        else:
+            items[key] = {'original_line': line, 'product': line.product, 'uom': line.uom, 'factor': line.factor,
+                          'qty': qty, 'condition': condition}
+    return list(items.values())
+
+
+def price_return(rep, rows, partner, invoice=None):
+    """Server prices of what a customer gives back to the rep — the on-screen quote AND the saving. ``invoice``: the
+    one chosen (each row against its line, at the line's price and taxes); None = without invoice. Every price is
+    sale_rules.return_unit_price: a price or a discount sent by the phone is ignored."""
+    from .line_taxes import engine_amounts
+    from .sale_rules import return_unit_price
+    branch = rep.van_warehouse.branch if rep.van_warehouse_id else None
+    customer = partner or _cash_customer()
+    if invoice is not None:
+        items = _invoice_return_items(rows, invoice)
+    else:
+        items = list(_product_rows(rows, allow_service=True).values()) if rows else []
+    if not items:
+        raise ValidationError('ضيف صنف واحد على الأقل بكمية.')
+    lines, t, taxes, given = [], {k: ZERO for k in ('gross', 'discount', 'subtotal', 'tax', 'wht')}, {}, {}
+    for i in items:
+        line, before = i.get('original_line'), None
+        if line is not None:
+            before = given.get(line.pk, line.returned_quantity)
+            given[line.pk] = before + i['qty']
+        price, fixed, pct = return_unit_price(i['product'], i['uom'], customer, branch, i['qty'], original_line=line,
+                                              already=before)
+        a = line_amounts(i['qty'], price, discount_pct=pct, discount_fixed=fixed)
+        sub = a['subtotal']
+        rate, tax, wht_rate, wht = engine_amounts(i['product'], customer, 'RETURN_SALE', sub, original_line=line)
+        lines.append({**i, 'base_qty': i['qty'] * i['factor'], 'price': price, 'list_price': price, 'gross': a['gross'],
+                      'disc_amount': a['discount'],
+                      'disc_pct': unit(a['discount'] * 100 / a['gross']) if a['gross'] else ZERO,
+                      'discount': a['discount'], 'subtotal': sub, 'tax_rate': rate, 'tax': tax, 'wht_rate': wht_rate,
+                      'wht': wht, 'total': sub + tax - wht})
+        for k, v in (('gross', a['gross']), ('discount', a['discount']), ('subtotal', sub), ('tax', tax), ('wht', wht)):
+            t[k] += v
+        if rate:
+            taxes[rate] = taxes.get(rate, ZERO) + tax
+    return {'lines': lines, **t, 'taxes': sorted(taxes.items()), 'total': t['subtotal'] + t['tax'] - t['wht'],
+            'invoice_disc': invoice.discount_percentage if invoice is not None else ZERO, 'bonus': [], 'bonus_notes': []}
+
+
 def _new_invoice(rep, user, kind, partner, cart, notes, **extra):
+    """A draft of the rep app with its lines and taxes. A return's rows carrying their invoice line go through
+    return_rules.add_return_line — the office return's own function."""
     from apps.tenant.services.invoice_service import confirm_invoice
+    from .return_rules import add_return_line
     invoice = Invoice.objects.create(
         source=Invoice.SOURCE_REP_APP,                        # the rep app: sales and returns (with or without invoice)
         invoice_type=kind, branch=rep.van_warehouse.branch, warehouse=rep.van_warehouse, partner=partner,
@@ -758,6 +867,9 @@ def _new_invoice(rep, user, kind, partner, cart, notes, **extra):
     from apps.tenant.core import reasons
     reason_above = reasons.discount_threshold()
     for l in cart['lines']:
+        if l.get('original_line') is not None:
+            add_return_line(invoice, l['original_line'].pk, l['qty'], l.get('condition'))
+            continue
         discount_reason = None
         if kind == Invoice.SALE and reasons.discount_needs_reason(l['disc_pct'], reason_above):   # أسباب الحركات
             discount_reason = reasons.required(reasons.DISCOUNT, l.get('reason_id'),
@@ -886,11 +998,15 @@ def rep_sale(rep, user, rows, partner=None, payment='CASH', paid_amount=None, di
     return obj
 
 
-def rep_return(rep, user, rows, partner, refund='CREDIT', discount_pct=ZERO, notes='', discount_type='pct',
-               without_invoice=False, idempotency_key=None, customer_has_bonus=True, reason=None):
-    """A customer gives goods back to the rep: they go back into the van. Only a registered customer,
-    never more than he bought (net of earlier returns), at today's server price; refund in cash from the
-    rep's cash box (if it holds enough) or off the customer's balance."""
+def rep_return(rep, user, rows, partner, refund='CREDIT', notes='', invoice=None, without_invoice=False,
+               idempotency_key=None, customer_has_bonus=True, reason=None):
+    """A customer gives goods back to the rep: they go back into the van. Only a registered customer.
+
+    ``invoice``: the rep's own posted sale to him that the goods come back from (never picked by itself): each line
+    against its invoice line, never more than what is left on it, at the invoice's price and taxes — the office
+    return's rules (return_rules.add_return_line). Or ``without_invoice`` (when the setting allows it): at the last
+    price he bought at. The refund: in cash from the rep's box (if it holds enough, and never more than what was paid
+    on the invoice) or off the customer's balance."""
     from apps.tenant.core.idempotency import find_by_idempotency_key, parse_idempotency_key, run_idempotent
     from .sale_rules import is_generic_cash_customer
     parsed_key = parse_idempotency_key(idempotency_key)
@@ -903,19 +1019,14 @@ def rep_return(rep, user, rows, partner, refund='CREDIT', discount_pct=ZERO, not
         raise ValidationError('المرتجع لازم يكون لعميل مسجّل.')
     if refund not in ('CASH', 'CREDIT'):
         raise ValidationError('طريقة الرد غير معروفة.')
-    cart = price_cart(rep, user, rows, partner, discount_pct, discount_type, returning=True)
-    if not cart['lines']:
-        raise ValidationError('ضيف صنف واحد على الأقل بكمية.')
+    parent = None if without_invoice else _return_invoice(rep, partner, invoice)
+    cart = price_return(rep, rows, partner, parent)
     if any(l['product'].product_type == 'SERVICE' for l in cart['lines']):
         raise ValidationError('الخدمات مالهاش مرتجع.')
-    need = _by_product(cart['lines'])
-    if any(p.product_type == 'SERIALIZED' for p in need):
-        raise ValidationError('الأصناف بالسيريال مرتجعها من الإدارة.')
     if any(l.get('condition') == 'DAMAGED' for l in cart['lines']) and not rep.van_damaged_warehouse_id:
         raise ValidationError('المندوب مالوش «توالف عربية» للمرتجع التالف — كلّم الإدارة تفتح شاشة المندوب وتحفظها.')
     if without_invoice:
-        # no original invoice to prove it is his: another rep's customer is refused (with an invoice,
-        # returnable_for already keeps to this rep's own invoices)
+        # no original invoice to prove it is his: another rep's customer is refused (with an invoice, it is his own)
         check_rep_customer(rep, partner, 'return')
         from apps.tenant.core.models import SystemSetting
         setting = SystemSetting.get_settings()
@@ -925,55 +1036,38 @@ def rep_return(rep, user, rows, partner, refund='CREDIT', discount_pct=ZERO, not
         if cap > 0 and cart['total'] > cap:
             raise ValidationError(f'المرتجع بدون فاتورة حده الأقصى {cap:.2f} — ده {cart["total"]:.2f}.')
         notes = ('مرتجع بدون فاتورة — ' + (notes or '').strip()).strip(' —')
-    else:
-        can = returnable_for(partner, [p.id for p in need], rep=rep)
-        over = [f'"{p.name}" (اشتراه منك ومتبقي {(can.get(p.id) or ZERO).normalize():f} — طالب {q.normalize():f})'
-                for p, q in need.items() if q > (can.get(p.id) or ZERO)]
-        if over:
-            raise ValidationError('الكمية أكبر من اللي العميل اشتراه منك: ' + '، '.join(over))
     if refund == 'CASH' and cash_balance(rep) < cart['total']:
         raise ValidationError(f'خزنتك فيها {cash_balance(rep):.2f} بس — مش كفاية ترد {cart["total"]:.2f} نقدي. '
                               'اختار «خصم من حساب العميل».')
 
     def _create_return(idem_key):
         with transaction.atomic():
-            parent = None if without_invoice else (
-                Invoice.objects.filter(partner=partner, sales_rep=rep, invoice_type=Invoice.SALE, status=Invoice.POSTED,
-                                       lines__product__in=list(need)).order_by('-date', '-id').first())
-            invoice, confirm = _new_invoice(rep, user, Invoice.RETURN_SALE, partner, cart, notes, payment_type=refund,
-                                            treasury=rep.treasury if refund == 'CASH' else None, parent_invoice=parent,
-                                            idempotency_key=idem_key, return_reason=reason)
+            if parent is not None:                  # returns of one invoice wait for each other (as the office's)
+                locked = Invoice.objects.select_for_update(of=('self',)).get(pk=parent.pk)
+                if locked.status != Invoice.POSTED:
+                    raise ValidationError('الفاتورة الأصلية لم تعد مرحّلة.')
+                if refund == 'CASH':
+                    from .return_rules import money_refund_allowance
+                    allowed = money_refund_allowance(locked)
+                    if cart['total'] > allowed + Decimal('0.01'):
+                        raise ValidationError(f'المدفوع على الفاتورة دي والمتاح يترد نقدي {allowed:.2f} بس — '
+                                              'اختار «خصم من حساب العميل».')
+            ret, confirm = _new_invoice(rep, user, Invoice.RETURN_SALE, partner, cart, notes, payment_type=refund,
+                                        treasury=rep.treasury if refund == 'CASH' else None, parent_invoice=parent,
+                                        idempotency_key=idem_key, return_reason=reason)
             from .bonus import add_required_bonus_returns       # the bonus that must come back with it
-            add_required_bonus_returns(invoice, customer_has_bonus=customer_has_bonus)
+            add_required_bonus_returns(ret, customer_has_bonus=customer_has_bonus)
             from .line_taxes import apply_invoice_taxes
-            apply_invoice_taxes(invoice)
-            return confirm(invoice.id)
+            apply_invoice_taxes(ret)
+            return confirm(ret.id)
 
     obj, _ = run_idempotent(Invoice, parsed_key, _create_return)
     return obj
 
 
-def _allocate_to_rep_invoices(voucher, rep, user=None):
-    """A rep's collection settles HIS open credit invoices of that customer, oldest first (allocate — logged with
-    who did it) — so it always frees his own credit limit, even when the customer also owes older shop invoices.
-    What is left over the rep's invoices stays «تحت الحساب» until someone settles it."""
-    from apps.tenant.accounting.allocation_services import allocate, open_invoices
-    rows = open_invoices([voucher.partner], 'SALE')[voucher.partner_id]['rows']
-    left, amounts = voucher.amount, {}
-    for row in rows:                                           # oldest first
-        if left <= 0:
-            break
-        if row['invoice'].sales_rep_id != rep.pk or row['outstanding'] <= 0:
-            continue
-        take = min(row['outstanding'], left)
-        amounts[row['invoice'].id] = take
-        left -= take
-    if amounts:
-        allocate(voucher, amounts, user, confirm_closed=True)
-
-
 def rep_collect(rep, user, partner, amount, notes='', idempotency_key=None):
-    """Cash collected from a customer by the rep (receipt voucher into the rep's cash box)."""
+    """Cash collected from a customer by the rep (receipt voucher into the rep's cash box). Nothing is settled by
+    itself: the voucher stays «تحت الحساب» until the accountant settles it (التسويات المعلّقة)."""
     from apps.tenant.accounting.models import Voucher
     from apps.tenant.core.idempotency import find_by_idempotency_key, parse_idempotency_key, run_idempotent
     parsed_key = parse_idempotency_key(idempotency_key)
@@ -997,7 +1091,6 @@ def rep_collect(rep, user, partner, amount, notes='', idempotency_key=None):
                 date=timezone.localdate(), idempotency_key=idem_key,
                 description=(f'تحصيل المندوب {rep_name(rep)} من {partner.name}' + (f' — {notes}' if notes else ''))[:500])
             v.confirm_voucher()
-            _allocate_to_rep_invoices(v, rep, user)
             return v
 
     obj, _ = run_idempotent(Voucher, parsed_key, _create_voucher)

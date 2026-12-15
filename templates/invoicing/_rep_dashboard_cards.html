@@ -8,6 +8,7 @@
         <div>التحصيل<b>{{ totals.collected|floatformat:"2g" }}</b></div>
         <div>الفلوس مع المناديب<b>{{ totals.cash|floatformat:"2g" }}</b></div>
         <div>الآجل المستخدم<b>{{ totals.credit_used|floatformat:"2g" }}</b></div>
+        <div>تحصيلات مستنية تسوية<b>{{ totals.unsettled|floatformat:"2g" }}</b></div>
         <div>منه متأخر<b>{{ totals.overdue|floatformat:"2g" }}</b></div>
     </div>
 </div>
@@ -21,6 +22,7 @@
         <div class="kv"><span>💰 التحصيل</span><b>{{ c.collected|floatformat:"2g" }}</b></div>
         <div class="kv"><span>💵 الفلوس معاه</span><b>{{ c.cash|floatformat:"2g" }}</b></div>
         <div class="kv"><span>📒 الآجل</span><b>{{ c.credit_used|floatformat:"2g" }}{% if c.credit_limit is not None %} / {{ c.credit_limit|floatformat:"2g" }} ({{ c.credit_pct }}%){% else %} — مفيش حد{% endif %}</b></div>
+        {% if c.unsettled %}<div class="kv"><span>🧮 تحصيلات مستنية تسوية</span><b>{{ c.unsettled|floatformat:"2g" }}</b></div>{% endif %}
         <div class="kv"><span>⏳ منه متأخر</span><b>{{ c.overdue|floatformat:"2g" }}</b></div>
         <div class="kv"><span>📋 طلبات مستنية{% if not is_today %} (دلوقتي){% endif %}</span><b>تحميل {{ c.pending_loading }} · تفريغ {{ c.pending_unloading }}</b></div>
         <div class="kv"><span>🕒 آخر حركة</span><b>{% if c.last_activity %}{{ c.last_activity|time:"H:i" }}{% else %}—{% endif %}</b></div>

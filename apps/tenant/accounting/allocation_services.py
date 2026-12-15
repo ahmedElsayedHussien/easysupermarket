@@ -220,11 +220,12 @@ def invoice_state(invoice):
     return next((r for r in data['rows'] if r['invoice'].pk == invoice.pk), None)
 
 
-def unallocated_sources(kind=None, partner_ids=None, as_of=None, branch_ids=None):
+def unallocated_sources(kind=None, partner_ids=None, as_of=None, branch_ids=None, treasury_ids=None):
     """Posted vouchers (receipt / payment), live cheques and posted returns (a linked one: its excess over its own
     invoice) whose amount is not all settled: [{'source', 'type' ('voucher' | 'return' | 'cheque'), 'kind',
     'partner_id', 'branch', 'date', 'total', 'allocated', 'unallocated'}], oldest first. The pending settlements and
-    «تحت الحساب» read this. A cheque's branch is its treasury's (none = outside a branch-limited reading)."""
+    «تحت الحساب» read this. A cheque's branch is its treasury's (none = outside a branch-limited reading).
+    ``treasury_ids``: only the vouchers of these cash boxes (a rep's collections)."""
     from apps.tenant.invoicing.models import Invoice
     from .models import Cheque, DocumentAllocation, Voucher
     kinds = [kind] if kind else list(RETURN_OF)
@@ -251,6 +252,9 @@ def unallocated_sources(kind=None, partner_ids=None, as_of=None, branch_ids=None
         vouchers = vouchers.filter(branch_id__in=list(branch_ids))
         returns = returns.filter(branch_id__in=list(branch_ids))
         cheques = cheques.filter(treasury__branch_id__in=list(branch_ids))
+    if treasury_ids is not None:
+        vouchers = vouchers.filter(treasury_id__in=list(treasury_ids))
+        returns, cheques = returns.none(), cheques.none()
     vouchers = vouchers.annotate(net=Coalesce(Subquery(net_v, output_field=MONEY), Value(ZERO), output_field=MONEY),
                                  left=F('amount') - F('net')).filter(left__gt=0).select_related('partner', 'branch')
     cheques = (cheques.annotate(net=Coalesce(Subquery(net_c, output_field=MONEY), Value(ZERO), output_field=MONEY))

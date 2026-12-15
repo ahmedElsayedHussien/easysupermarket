@@ -129,8 +129,10 @@ def rep_list(request):
     reps = list(_reps(request))
     perf = svc.month_performance(reps, year, month)
     credit = svc.rep_credit_exposure(reps)                  # حد الآجل: one call for the whole list
+    unsettled = svc.rep_unsettled_collections(reps)
     for r in perf.values():
         r['credit'] = credit.get(r['rep'].pk)
+        r['unsettled'] = unsettled[r['rep'].pk]['total']
     rows = sorted(perf.values(), key=lambda r: -r['net'])
     totals = {k: sum((r[k] for r in rows), Decimal('0')) for k in ('net', 'target', 'commission')}
     return render(request, 'invoicing/rep_list.html', {
@@ -191,6 +193,7 @@ def rep_detail(request, pk):
     return render(request, 'invoicing/rep_detail.html', {
         'title': f'المندوب {rep}', 'rep': rep, 'perf': perf, 'year': year, 'month': month,
         'credit': svc.rep_credit_exposure([rep])[rep.pk],
+        'unsettled': svc.rep_unsettled_collections([rep])[rep.pk]['total'],
         'cash': van.cash_balance(rep), 'source_wh': van.default_source_warehouse(rep),
         'treasuries': filter_by_branch(Treasury.objects.all(), request),
         'loadings': LoadingOrder.objects.filter(rep=rep).order_by('-id')[:8],
@@ -268,12 +271,13 @@ def rep_credit_limits(request):
         return redirect('core:rep_credit_limits')
 
     exposure = svc.rep_credit_exposure(reps)
+    unsettled = svc.rep_unsettled_collections(reps)
     rows = []
     for rep in reps:
         e = exposure[rep.pk]
         pct, level = _usage_level(e)
         rows.append({'rep': rep, 'limit': e['limit'], 'used': e['used'], 'available': e['available'],
-                     'pct': pct, 'level': level})
+                     'unsettled': unsettled[rep.pk]['total'], 'pct': pct, 'level': level})
     return render(request, 'invoicing/rep_credit_limits.html', {'title': 'حدود آجل المناديب', 'rows': rows})
 
 

@@ -376,7 +376,12 @@ class RepSellScreenTests(TestCase):
         self.url = __import__('django.urls', fromlist=['reverse']).reverse('invoicing:rep_app_sell')
 
     def post(self, **data):
+        """A return says which invoice (the screen's choice): here the rep's last sale to the customer, unless given."""
         import json
+        if data.get('mode') == 'return' and not data.get('no_invoice') and 'invoice_id' not in data:
+            last = Invoice.objects.filter(sales_rep=self.rep, partner_id=data.get('partner_id') or 0,
+                                          invoice_type=Invoice.SALE).order_by('-id').first()
+            data['invoice_id'] = last.pk if last else None
         return self.client.post(self.url, json.dumps(data), content_type='application/json')
 
     def test_quote_equals_saved_invoice_with_line_and_invoice_discounts(self):
@@ -403,7 +408,7 @@ class RepSellScreenTests(TestCase):
         items = self.client.get(self.url, {'returnable': cust.id}).json()['items']
         self.assertEqual((items[0]['id'], items[0]['qty']), (self.w.product.id, '8'))
         r = self.post(mode='return', cart=[{'product_id': self.w.product.id, 'qty': '9'}], partner_id=cust.id)
-        self.assertIn('أكبر من اللي العميل اشتراه', r.json()['error'])             # bought 8 only
+        self.assertIn('تتجاوز الكمية المسموحة', r.json()['error'])                 # bought 8 only
         r = self.post(mode='return', cart=[{'product_id': self.w.product.id, 'qty': '3'}], partner_id=cust.id,
                       refund='CASH')
         self.assertIn('مش كفاية', r.json()['error'])                              # empty cash box
@@ -523,16 +528,22 @@ class RepSellScreenTests(TestCase):
         self.assertIn('أدنى سعر', self.post(cart=cart, quote=True).json()['error'])
         self.assertTrue(self.client.get(self.url).context['can_edit_price'])
 
-    def test_return_price_can_only_go_down(self):
+    def test_a_price_or_discount_from_the_phone_is_ignored_in_a_return(self):
         self.w.settings.rep_allow_price_edit = True
         self.w.settings.save()
         cust = self.w.customer
         self.post(cart=[{'product_id': self.w.product.id, 'qty': '5'}], partner_id=cust.id, payment='CREDIT')
         r = self.post(mode='return', partner_id=cust.id, cart=[{'product_id': self.w.product.id, 'qty': '1', 'price': '12'}],
                       quote=True)
-        self.assertIn('ميزيدش', r.json()['error'])
-        r = self.post(mode='return', partner_id=cust.id, cart=[{'product_id': self.w.product.id, 'qty': '1', 'price': '9'}]).json()
-        self.assertEqual(Invoice.objects.get(pk=r['invoice_id']).lines.get().unit_price, D('9'))
+        self.assertEqual(r.json()['lines'][0]['price'], '10.00')
+        r = self.post(mode='return', partner_id=cust.id, discount_pct='50',
+                      cart=[{'product_id': self.w.product.id, 'qty': '1', 'price': '9', 'disc': '20'}]).json()
+        line = Invoice.objects.get(pk=r['invoice_id']).lines.get()
+        self.assertEqual((line.unit_price, line.subtotal), (D('10'), D('10')))
+        r = self.post(mode='return', partner_id=cust.id, no_invoice=True, discount_pct='50',
+                      cart=[{'product_id': self.w.product.id, 'qty': '1', 'price': '9', 'disc': '20'}]).json()
+        line = Invoice.objects.get(pk=r['invoice_id']).lines.get()
+        self.assertEqual((line.unit_price, line.subtotal), (D('10'), D('10')))
 
     def test_all_customers_listed_mine_first(self):
         from django.urls import reverse
@@ -554,10 +565,11 @@ class RepSellScreenTests(TestCase):
     def test_day_screen_figures_and_badges(self):
         from django.urls import reverse
         cust = self.w.customer
-        self.post(cart=[{'product_id': self.w.product.id, 'qty': '10'}], partner_id=cust.id, payment='CASH')      # +114
+        paid = self.post(cart=[{'product_id': self.w.product.id, 'qty': '10'}], partner_id=cust.id,
+                         payment='CASH').json()['invoice_id']                                                    # +114
         self.post(cart=[{'product_id': self.w.product.id, 'qty': '5'}], partner_id=cust.id, payment='CREDIT')      # 57 credit
         self.post(mode='return', cart=[{'product_id': self.w.product.id, 'qty': '1'}], partner_id=cust.id,
-                  refund='CASH')                                                                                 # −11.40
+                  invoice_id=paid, refund='CASH')                                                                                 # −11.40
         van.rep_collect(self.rep, self.rep_user, cust, '20')                                                     # +20
         main = make_treasury(self.w.branch, 'خزنة التوريد')
         van.post_handover(self.rep, '100', self.w.admin, treasury=main)                                          # −100
@@ -582,10 +594,13 @@ class RepSellScreenTests(TestCase):
         from apps.tenant.core.tests.factories import make_invoice
         cust = self.w.customer
         stock_in(self.w.product, self.w.warehouse, 20, D('5'))
-        make_invoice(self.w, lines=[(self.w.product, 10, D('10'))], partner=cust)              # a POS sale
+        shop = make_invoice(self.w, lines=[(self.w.product, 10, D('10'))], partner=cust)       # a POS sale
         self.assertEqual(self.client.get(self.url, {'returnable': cust.id}).json()['items'], [])
         r = self.post(mode='return', cart=[{'product_id': self.w.product.id, 'qty': '1'}], partner_id=cust.id)
-        self.assertIn('اشتراه منك', r.json()['error'])
+        self.assertIn('اختار الفاتورة', r.json()['error'])                                      # nothing of his to pick
+        r = self.post(mode='return', cart=[{'product_id': self.w.product.id, 'qty': '1'}], partner_id=cust.id,
+                      invoice_id=shop.pk)
+        self.assertIn('مش من فواتيرك', r.json()['error'])
         self.post(cart=[{'product_id': self.w.product.id, 'qty': '3'}], partner_id=cust.id, payment='CREDIT')
         items = self.client.get(self.url, {'returnable': cust.id}).json()['items']
         self.assertEqual(items[0]['qty'], '3')                                                  # his 3, not POS's 10

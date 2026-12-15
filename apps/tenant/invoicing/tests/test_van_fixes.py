@@ -337,7 +337,8 @@ class DamagedCustomerReturnTests(VanBase):
             rows.append({'product_id': self.w.product.id, 'qty': sound, 'condition': 'SOUND'})
         if damaged:
             rows.append({'product_id': self.w.product.id, 'qty': damaged, 'condition': 'DAMAGED'})
-        return van.rep_return(self.rep, self.rep_user, rows, self.w.customer, refund='CREDIT', reason=test_reason('RETURN'))
+        return van.rep_return(self.rep, self.rep_user, rows, self.w.customer, refund='CREDIT', invoice=self.sale,
+                              reason=test_reason('RETURN'))
 
     def balance(self):
         from apps.tenant.partners.balances import ledger_balance_map
@@ -410,10 +411,11 @@ class UnloadingDamagedFromVanStoreTests(VanBase):
     def test_damaged_return_unloaded_then_cancel_is_refused(self):
         from apps.tenant.core.tests.factories import cancel_invoice
         self.load(10)
-        van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 4}],
-                     partner=self.w.customer, payment='CREDIT')
+        sale = van.rep_sale(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 4}],
+                            partner=self.w.customer, payment='CREDIT')
         ret = van.rep_return(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': 2,
-                                                        'condition': 'DAMAGED'}], self.w.customer, refund='CREDIT', reason=test_reason('RETURN'))
+                                                        'condition': 'DAMAGED'}], self.w.customer, refund='CREDIT',
+                             invoice=sale, reason=test_reason('RETURN'))
         order = van.create_unloading_request(self.rep, [{'product_id': self.w.product.id, 'damaged': 2}],
                                              self.rep_user)
         van.receive_unloading(order, {}, self.w.admin, damaged_warehouse=self.damaged_wh)

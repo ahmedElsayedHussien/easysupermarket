@@ -54,7 +54,7 @@
                     <td><strong>{{ r.net|floatformat:"2g" }}</strong>{% if r.returns %}<span class="sub">مرتجع {{ r.returns|floatformat:"2g" }}</span>{% endif %}</td>
                     <td>{% if r.target %}{{ r.target|floatformat:"2g" }}<div class="bar"><i style="width: {% if r.achievement > 100 %}100{% else %}{{ r.achievement }}{% endif %}%;"></i></div><span class="sub">{{ r.achievement }}%</span>{% else %}—{% endif %}</td>
                     <td>{{ r.commission|floatformat:"2g" }}{% if r.approved %}<span class="sub ok">✔ معتمدة {{ r.approved.amount|floatformat:"2g" }}</span>{% endif %}</td>
-                    <td class="credit-cell">{% if r.credit.limit is None %}{{ r.credit.used|floatformat:"2g" }}<span class="sub">مفيش حد</span>{% else %}{{ r.credit.used|floatformat:"2g" }} / {{ r.credit.limit|floatformat:"2g" }}<span class="sub">المتاح {{ r.credit.available|floatformat:"2g" }}</span>{% endif %}</td></tr>
+                    <td class="credit-cell">{% if r.credit.limit is None %}{{ r.credit.used|floatformat:"2g" }}<span class="sub">مفيش حد</span>{% else %}{{ r.credit.used|floatformat:"2g" }} / {{ r.credit.limit|floatformat:"2g" }}<span class="sub">المتاح {{ r.credit.available|floatformat:"2g" }}</span>{% endif %}{% if r.unsettled %}<span class="sub">تحصيلات مستنية تسوية {{ r.unsettled|floatformat:"2g" }}</span>{% endif %}</td></tr>
                 {% endfor %}
             </tbody>
             <tfoot><tr><td colspan="4"><strong>الإجمالي</strong></td><td><strong>{{ totals.net|floatformat:"2g" }}</strong></td><td>{{ totals.target|floatformat:"2g" }}</td><td>{{ totals.commission|floatformat:"2g" }}</td><td></td></tr></tfoot>

@@ -20,9 +20,9 @@ def rep_credit_exposure(reps, open_rows=None):
     """{rep_id: {'limit', 'used', 'available'}} for a list of reps at once.
 
     used = what the rep's posted credit sales still owe: open_invoices() of every customer the reps sold to on
-    credit, keeping the rows whose invoice is the rep's — returns, allocated receipts and (oldest first) the
-    customer's unallocated payments already taken off. available = max(limit - used, 0); None when the rep has no
-    limit. A fixed number of queries whatever the number of reps or customers (rep shortage invoices are cash, so
+    credit, keeping the rows whose invoice is the rep's — returns and settled receipts already taken off (a collection
+    not settled yet is not: rep_unsettled_collections shows it beside). available = max(limit - used, 0); None when
+    the rep has no limit. A fixed number of queries whatever the number of reps or customers (rep shortage invoices are cash, so
     they never count)."""
     reps = list(reps)
     if not reps:
@@ -39,8 +39,7 @@ def rep_credit_exposure(reps, open_rows=None):
 
 def rep_open_rows(reps, as_of=None):
     """{rep_id: [open_invoices() rows of the rep's credit sales still owed]} — ONE open_invoices() call for all the
-    customers the reps sold to on credit (returns, allocated receipts and the customer's unallocated payments,
-    oldest first, already taken off). Each row also carries 'partner'. The one source of «what the rep's credit
+    customers the reps sold to on credit (returns and settled receipts already taken off). Each row also carries 'partner'. The one source of «what the rep's credit
     sales still owe»: the credit limit, «مستحق التحصيل» and the reps' aging all read it."""
     from apps.tenant.accounting.allocation_services import open_invoices
     from apps.tenant.partners.models import Partner
@@ -60,9 +59,28 @@ def rep_open_rows(reps, as_of=None):
     return out
 
 
-def rep_receivables(rep, open_rows=None):
+def rep_unsettled_collections(reps, as_of=None):
+    """«تحصيلات مستنية تسوية»: {rep_id: {'total', 'customers': {partner_id: amount}}} — what is still «تحت الحساب» of
+    the receipts in each rep's cash box. Shown beside what a customer owes, so that the rep does not collect twice, and
+    to the supervisor, so that the accountant knows there is something to settle. One query for all the reps."""
+    from apps.tenant.accounting.allocation_services import unallocated_sources
+    reps = list(reps)
+    out = {r.pk: {'total': ZERO, 'customers': {}} for r in reps}
+    rep_of_box = {r.treasury_id: r.pk for r in reps if r.treasury_id}
+    if not rep_of_box:
+        return out
+    for s in unallocated_sources('SALE', as_of=as_of, treasury_ids=list(rep_of_box)):
+        mine = out[rep_of_box[s['source'].treasury_id]]
+        mine['total'] += s['unallocated']
+        mine['customers'][s['partner_id']] = mine['customers'].get(s['partner_id'], ZERO) + s['unallocated']
+    return out
+
+
+def rep_receivables(rep, open_rows=None, unsettled=None):
     """«مستحق التحصيل»: per customer of the rep — open total, overdue part, oldest delay (days) — most overdue first,
-    and the totals. Everything from rep_open_rows (one open_invoices call; pass ``open_rows`` to reuse it)."""
+    and the totals; beside it his «تحصيلات مستنية تسوية» of that customer (on_account). From rep_open_rows and
+    rep_unsettled_collections (pass ``open_rows`` / ``unsettled`` to reuse them)."""
+    waiting = (unsettled if unsettled is not None else rep_unsettled_collections([rep]))[rep.pk]
     by_customer = {}
     rows = open_rows if open_rows is not None else rep_open_rows([rep])
     for row in rows[rep.pk]:
@@ -76,7 +94,8 @@ def rep_receivables(rep, open_rows=None):
     rows = sorted(by_customer.values(), key=lambda c: (-c['days'], -c['overdue'], -c['total'], c['partner'].name))
     for c in rows:
         c['total'], c['overdue'] = money(c['total']), money(c['overdue'])
-    return {'rows': rows, 'total': money(sum((c['total'] for c in rows), ZERO)),
+        c['on_account'] = waiting['customers'].get(c['partner'].pk, ZERO)
+    return {'rows': rows, 'on_account': waiting['total'], 'total': money(sum((c['total'] for c in rows), ZERO)),
             'overdue': money(sum((c['overdue'] for c in rows), ZERO))}
 
 
@@ -138,8 +157,10 @@ def check_rep_credit(rep, new_credit):
         return
     e = rep_credit_exposure([rep])[rep.pk]
     if e['used'] + new_credit > e['limit']:
+        waiting = rep_unsettled_collections([rep])[rep.pk]['total']
         raise ValidationError(f'حد الآجل {e["limit"]:,.2f} — المستخدم {e["used"]:,.2f} — المتاح '
-                              f'{e["available"]:,.2f}. حصّل من العملاء الأول.')
+                              f'{e["available"]:,.2f}. ' + (f'فيه تحصيلات مستنية تسوية {waiting:,.2f} — كلّم الحسابات تسوّيها.'
+                                                            if waiting > 0 else 'حصّل من العملاء الأول.'))
 
 
 def rep_for_user(user):

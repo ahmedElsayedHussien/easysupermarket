@@ -159,9 +159,11 @@ def apply_quotation_taxes(quotation, deduct_tax=DEFAULT):
     return quotation
 
 
-def engine_amounts(product, partner, doc_kind, net, pos_vat_choice=None, deduct_tax=DEFAULT):
-    """(add rate, add amount, deduct rate, deduct amount) of a line — what a screen shows before saving."""
-    rows = compute_line_taxes(product, partner, doc_kind, net, pos_vat_choice=pos_vat_choice, deduct_tax=deduct_tax)
+def engine_amounts(product, partner, doc_kind, net, pos_vat_choice=None, deduct_tax=DEFAULT, original_line=None):
+    """(add rate, add amount, deduct rate, deduct amount) of a line — what a screen shows before saving.
+    ``original_line``: a return of it — its own taxes, as apply_invoice_taxes copies them."""
+    rows = (_copied(original_line, net) if original_line is not None else
+            compute_line_taxes(product, partner, doc_kind, net, pos_vat_choice=pos_vat_choice, deduct_tax=deduct_tax))
     add = [r for r in rows if r.kind == 'ADD']
     ded = [r for r in rows if r.kind == 'DEDUCT']
     return (sum((r.rate for r in add), ZERO), sum((r.amount for r in add), ZERO),

@@ -29,6 +29,7 @@ from apps.tenant.core.settings_helpers import get_pos_defaults, round_cash, sett
 
 from apps.tenant.core.money import money  # noqa: E402
 from .sale_rules import (DISCOUNT_CAP_TOLERANCE, discount_cap_error, is_generic_cash_customer,  # noqa: E402
+                         return_unit_price,
                          max_discount_pct_for, unit_price_for)
 
 logger = logging.getLogger(__name__)
@@ -2032,8 +2033,6 @@ RECEIPT_TITLES = {
 }
 
 
-@login_required
-@require_POST
 def return_branch_refusal(request, invoice):
     """Why ``invoice`` may not be returned here, or None: a return is made in the invoice's own branch — the
     branch of the user's open shift, else his working branch. (An admin may still do it, logged.)"""
@@ -2044,6 +2043,8 @@ def return_branch_refusal(request, invoice):
     return f'الفاتورة دي من فرع «{invoice.branch}» — المرتجع من نفس الفرع بس.'
 
 
+@login_required
+@require_POST
 def process_invoice_return(request, invoice_id):
     """Return items of a posted invoice — THE way to make a return: a sales return needs
     invoicing.add_sales_return, a purchase return invoicing.add_purchase_invoice."""
@@ -2178,43 +2179,16 @@ def process_invoice_return(request, invoice_id):
                 return_reason=return_reason,
             )
             
+            from .return_rules import add_return_line
             for item in items:
                 line_id = item.get('line_id')
                 return_qty = Decimal(str(item.get('quantity', 0)))
-                serial_id = item.get('serial_id')
                 
                 if return_qty <= 0:
                     continue
 
-                original_line = InvoiceLine.objects.select_for_update(of=('self',)).filter(
-                    id=line_id, invoice=original_invoice
-                ).select_related('product').first()
-                if not original_line:
-                    raise Exception('سطر الفاتورة المحدد غير موجود.')
-                    
-                available_to_return = original_line.quantity - original_line.returned_quantity
-                if return_qty > available_to_return:
-                    raise Exception(f'الكمية المرتجعة للسطر {original_line.product.name} تتجاوز الكمية المسموحة.')
-                    
-                # Update original line
-                original_line.returned_quantity += return_qty
-                original_line.save(update_fields=['returned_quantity'])
-                
-                # Create return line
-                InvoiceLine.objects.create(
-                    invoice=return_invoice,
-                    original_line=original_line,
-                    product=original_line.product,
-                    serial_item=original_line.serial_item,
-                    quantity=return_qty,
-                    unit_price=original_line.unit_price,
-                    discount_pct=original_line.discount_pct,
-                    uom=original_line.uom,
-                    # SOUND goes back to be sold; DAMAGED to the damaged-goods warehouse (invoice_service)
-                    return_condition=(InvoiceLine.DAMAGED if item.get('condition') == 'DAMAGED'
-                                      and return_type == Invoice.RETURN_SALE else InvoiceLine.SOUND),
-                )
-            
+                add_return_line(return_invoice, line_id, return_qty, item.get('condition'))   # the rep's returns too
+
             # the bonus the customer must give back with this return (added by itself; refused if he has it no more)
             if return_type == Invoice.RETURN_SALE:
                 from .bonus import add_required_bonus_returns
@@ -2283,7 +2257,7 @@ def process_invoice_return(request, invoice_id):
             return JsonResponse({'status': 'success', 'invoice_id': confirmed_return.id})
             
     except Exception as e:
-        return JsonResponse({'status': 'error', 'message': str(e)})
+        return JsonResponse({'status': 'error', 'message': ' '.join(getattr(e, 'messages', None) or [str(e)])})
 
 @login_required
 def shift_report(request):
@@ -2377,7 +2351,6 @@ def sales_return_no_invoice(request):
             if not product_ids:
                 raise ValueError('يرجى إضافة صنف واحد على الأقل للمرتجع.')
             products = Product.objects.in_bulk([int(p) for p in product_ids if str(p).isdigit()])
-            branch_prices = Product.branch_price_map(products.keys(), branch)
             apply_vat = request.POST.get('apply_vat') in ['true', 'on', '1']
             apply_wht = request.POST.get('apply_wht') in ['true', 'on', '1']
 
@@ -2410,11 +2383,11 @@ def sales_return_no_invoice(request):
                     uom_obj = ProductUoM.objects.filter(id=uom_id, product=prod).first() if uom_id else None
                     if not uom_obj:
                         uom_obj = prod.uoms.filter(is_base=True).first()   # empty = base unit
-                    factor = (uom_obj.conversion_factor if uom_obj and uom_obj.conversion_factor else Decimal('1'))
-                    ceiling = money(Decimal(branch_prices.get(prod.id, prod.sale_price) or 0) * factor)
+                    # the shared rule: the last net price he bought it at, else the normal price — never above it
+                    ceiling = return_unit_price(prod, uom_obj, partner, branch)[0]
                     if price > ceiling + Decimal('0.005'):
-                        raise ValueError(f'سعر "{prod.name}" ({price}) أعلى من سعر البيع الحالي ({ceiling}). '
-                                         'المرتجع بدون فاتورة ميزيدش عن سعر البيع.')
+                        raise ValueError(f'سعر "{prod.name}" ({price}) أعلى من سعر المرتجع ({money(ceiling)}): آخر سعر '
+                                         'اشترى بيه العميل، ومن غير شراء قبل كده سعر البيع الحالي.')
 
                     if prod.product_type == 'SERIALIZED':
                         imei_1_list = request.POST.getlist(f'imei_1_line_{idx}[]')

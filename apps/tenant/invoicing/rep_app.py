@@ -24,7 +24,8 @@ from apps.tenant.inventory.models import Product
 
 from . import van_services as van
 from .models import Invoice, InvoiceLine, LoadingOrder, RepCashHandover, UnloadingOrder
-from .rep_services import rep_credit_exposure, rep_for_user, rep_open_rows, rep_receivables
+from .rep_services import (rep_credit_exposure, rep_for_user, rep_open_rows, rep_receivables,
+                           rep_unsettled_collections)
 from apps.tenant.core.money import money
 
 ZERO = Decimal('0')
@@ -103,7 +104,8 @@ def home(request):
     stock = van.van_stock(rep.van_warehouse)
     open_rows = rep_open_rows([rep])
     from . import route_services as routes
-    visits_today = routes.todays_visits(rep, today, open_rows=open_rows)
+    unsettled = rep_unsettled_collections([rep])
+    visits_today = routes.todays_visits(rep, today, open_rows=open_rows, unsettled=unsettled)
     return render(request, 'rep_app/home.html', _ctx(
         request, 'home', title='الرئيسية', day=day, cash=van.cash_balance(rep), items_in_van=len(stock),
         pending_loading=LoadingOrder.objects.filter(rep=rep, status__in=[LoadingOrder.PENDING, LoadingOrder.APPROVED]).count(),
@@ -114,7 +116,7 @@ def home(request):
         handovers=RepCashHandover.objects.filter(rep=rep).order_by('-id')[:3],
         ready=bool(rep.van_warehouse_id and rep.treasury_id), visits=visits_today,
         # one open_invoices read for both cards (حد الآجل and مستحق التحصيل)
-        credit=rep_credit_exposure([rep], open_rows=open_rows)[rep.pk], due=rep_receivables(rep, open_rows=open_rows)))
+        credit=rep_credit_exposure([rep], open_rows=open_rows)[rep.pk], due=rep_receivables(rep, open_rows=open_rows, unsettled=unsettled)))
 
 
 # ---------------------------------------------------------------------------
@@ -149,7 +151,7 @@ def _customer_info(p):
 
 
 def _cart_rows(data):
-    return [{'product_id': r.get('product_id'), 'uom_id': r.get('uom_id'), 'qty': r.get('qty'),
+    return [{'line_id': r.get('line_id') or None, 'product_id': r.get('product_id'), 'uom_id': r.get('uom_id'), 'qty': r.get('qty'),
              'disc': r.get('disc') or 0, 'disc_type': r.get('disc_type') or 'pct', 'price': r.get('price'),
              'condition': 'DAMAGED' if r.get('condition') == 'DAMAGED' else 'SOUND',
              'reason_id': r.get('reason_id') or None}
@@ -165,7 +167,9 @@ def sell(request):
     if request.method == 'GET' and request.GET.get('returnable'):
         partner = _partner(request, request.GET.get('returnable'))
         can = van.returnable_for(partner, rep=rep) if partner else {}
-        return JsonResponse({'items': _product_list(list(can), can)})
+        return JsonResponse({'items': _product_list(list(can), can),
+                             'invoices': [_return_invoice_json(i) for i in van.returnable_invoices(rep, partner)]
+                             if partner else []})
     if request.method == 'GET' and request.GET.get('catalog'):
         if not _no_invoice_allowed():
             return JsonResponse({'items': []})
@@ -183,8 +187,11 @@ def sell(request):
             disc = data.get('discount_pct') or 0
             dtype = 'amt' if data.get('discount_type') == 'amt' else 'pct'
             if data.get('quote'):
-                cart = van.price_cart(rep, request.user, rows, partner, disc, dtype, returning=mode == 'return',
-                                      bonus=data.get('bonus') or None)
+                if mode == 'return':
+                    parent = None if data.get('no_invoice') else van._return_invoice(rep, partner, data.get('invoice_id'))
+                    cart = van.price_return(rep, rows, partner, parent)
+                else:
+                    cart = van.price_cart(rep, request.user, rows, partner, disc, dtype, bonus=data.get('bonus') or None)
                 return JsonResponse({'success': True, **_quote_json(cart)})
             notes = str(data.get('notes') or '')[:300]
             idem_key = data.get('idempotency_key') or request.headers.get('X-Idempotency-Key')
@@ -192,8 +199,7 @@ def sell(request):
                 from apps.tenant.core import reasons
                 reason = reasons.required(reasons.RETURN, data.get('reason_id'))
                 inv = van.rep_return(rep, request.user, rows, partner, refund=data.get('refund') or 'CREDIT',
-                                     reason=reason,
-                                     discount_pct=disc, notes=notes, discount_type=dtype,
+                                     reason=reason, notes=notes, invoice=data.get('invoice_id'),
                                      without_invoice=bool(data.get('no_invoice')),
                                      idempotency_key=idem_key,
                                      customer_has_bonus=not data.get('customer_lacks_bonus'))
@@ -220,6 +226,21 @@ def sell(request):
         discount_reason_above=_discount_threshold()))
 
 
+def _return_invoice_json(item):
+    """An invoice the rep may take goods back from, with its lines: what is left of each and its net unit price (all
+    display; the server prices the return again)."""
+    qty = lambda d: f'{Decimal(d).normalize():f}'  # noqa: E731
+    inv = item['invoice']
+    return {'id': inv.pk, 'number': inv.invoice_number, 'date': inv.date.strftime('%d/%m/%Y'),
+            'total': str(money(inv.total_amount or ZERO)),
+            'lines': [{'id': l.pk, 'line_id': l.pk, 'product_id': l.product_id, 'name': l.product.name,
+                       'barcode': l.product.barcode or '',
+                       'category': l.product.category.name if l.product.category_id else '', 'qty': qty(l.left),
+                       'price': str(money(l.subtotal / l.quantity)) if l.quantity else '0',
+                       'uoms': [{'id': l.uom_id or '', 'name': l.display_unit_name, 'factor': '1'}]}
+                      for l in item['lines']]}
+
+
 def _no_invoice_allowed():
     from apps.tenant.core.models import SystemSetting
     return bool(getattr(SystemSetting.get_settings(), 'rep_allow_return_without_invoice', False))
@@ -233,7 +254,8 @@ def _rep_price_edit():
 def _quote_json(cart):
     s = lambda d: str(money(d))  # noqa: E731
     pct = lambda d: f'{money(d).normalize():f}'  # noqa: E731
-    return {'lines': [{'product_id': l['product'].id, 'uom_id': l['uom'].id if l['uom'] else '',
+    return {'lines': [{'line_id': l['original_line'].pk if l.get('original_line') else None,
+                       'product_id': l['product'].id, 'uom_id': l['uom'].id if l['uom'] else '',
                        'condition': l.get('condition') or 'SOUND',
                        'price': s(l['price']), 'list_price': s(l['list_price']), 'disc_pct': pct(l['disc_pct']), 'disc_amount': s(l['disc_amount']),
                        'tax_rate': pct(l['tax_rate']), 'tax': s(l['tax']), 'wht_rate': pct(l['wht_rate']),
@@ -396,6 +418,7 @@ def customer(request, pk):
     return render(request, 'rep_app/customer.html', _ctx(
         request, 'customers', title=p.name, p=p, balance=bal, open_rows=open_rows,
         open_total=sum((r['outstanding'] for r in open_rows), ZERO),
+        on_account=rep_unsettled_collections([request.rep])[request.rep.pk]['customers'].get(p.pk, ZERO),
         invoices=Invoice.objects.filter(partner=p, status=Invoice.POSTED, sales_rep=request.rep).order_by('-id')[:10],
         receipts=Voucher.objects.filter(partner=p, voucher_type=Voucher.RECEIPT, status=Voucher.POSTED,
                                         treasury=request.rep.treasury).order_by('-id')[:10] if request.rep.treasury_id else []))

@@ -106,8 +106,17 @@
         <button type="button" data-s="mine" class="on">🧾 من فواتيري له<small>اللي باعته له بس</small></button>
         <button type="button" data-s="free">📦 بدون فاتورة<small>بضاعة من غير فاتورة بيع</small></button>
     </div>
+    <!-- a return from an invoice: the rep picks it (never picked by itself) -->
+    <div id="invBox" hidden style="margin-bottom:.6rem;">
+        <div id="invChosen" class="row" hidden><div class="grow" style="flex:1;"><b id="invNo"></b> <span class="muted" id="invDate"></span></div><button type="button" class="btn ghost sm" onclick="clearInvoice()">تغيير</button></div>
+        <div id="invPick">
+            <label for="invQ">🧾 الفاتورة اللي بيرجّع منها</label>
+            <input id="invQ" type="search" placeholder="ابحث برقم الفاتورة أو اسم الصنف…" autocomplete="off" enterkeyhint="search">
+            <div class="results list" id="invList"></div>
+        </div>
+    </div>
     <h2 id="prodTitle">📦 الأصناف من عربيتك</h2>
-    <div class="row"><input id="prodQ" type="search" placeholder="ابحث بالاسم أو الباركود…" autocomplete="off" enterkeyhint="search"><button type="button" class="scan-btn" data-scan="prodQ" aria-label="امسح باركود">📷</button></div>
+    <div class="row" id="prodSearch"><input id="prodQ" type="search" placeholder="ابحث بالاسم أو الباركود…" autocomplete="off" enterkeyhint="search"><button type="button" class="scan-btn" data-scan="prodQ" aria-label="امسح باركود">📷</button></div>
     <div class="chips" id="cats"></div>
     <div class="plist" id="plist"></div>
 </div>
@@ -121,7 +130,7 @@
 
 <!-- totals & payment -->
 <div class="card" id="payCard" hidden>
-    <div class="field"><label>خصم على الفاتورة كلها</label>
+    <div class="field" id="discField"><label>خصم على الفاتورة كلها</label>
         <div class="row"><input id="disc" type="number" min="0" step="0.01" inputmode="decimal" value="0">
             <span class="dt" id="discType"><button type="button" data-t="pct" class="on">%</button><button type="button" data-t="amt">ج</button></span></div></div>
     <div class="sumrow"><span>الإجمالي قبل الخصم</span><span class="num" id="sGross">0.00</span></div>
@@ -177,6 +186,7 @@
 if (!document.getElementById('modes')) return;
 var VAN = JSON.parse(document.getElementById('products-data').textContent);
 var CAN_PRICE = {{ can_edit_price|yesno:'true,false' }}, NO_INV_OK = {{ no_invoice_ok|yesno:'true,false' }}, retSource = 'mine';
+var invoices = [], invoice = null;                  // a return from an invoice: his invoices of this customer, the chosen one
 // a line discount above REASON_ABOVE % says why (أسباب الحركات) — checked again on the server
 var REASON_ABOVE = parseFloat('{{ discount_reason_above|stringformat:"s" }}') || 0;
 var DISC_REASONS = [{% for r in discount_reasons %}{id: {{ r.pk }}, name: '{{ r.name|escapejs }}'}{% if not forloop.last %}, {% endif %}{% endfor %}];
@@ -203,8 +213,9 @@ function setMode(m) {
     $('saleOpts').hidden = m === 'return'; $('returnOpts').hidden = m !== 'return';
     $('custHint').textContent = m === 'return' ? '(لازم تختار العميل)' : '(سيبه فاضي للبيع النقدي)';
     $('retSrc').hidden = !(m === 'return' && NO_INV_OK);
+    $('discField').hidden = m === 'return';             // a return's prices are the server's: no discount, no price
     if (m !== 'return') retSource = 'mine';
-    $('prodTitle').textContent = m !== 'return' ? '📦 الأصناف من عربيتك' : (retSource === 'free' ? '📦 كل الأصناف (مرتجع بدون فاتورة)' : '↩️ اللي العميل اشتراه منك ويقدر يرجّعه');
+    $('prodTitle').textContent = m !== 'return' ? '📦 الأصناف من عربيتك' : (retSource === 'free' ? '📦 كل الأصناف (مرتجع بدون فاتورة)' : '↩️ أصناف الفاتورة اللي لسه ينفع ترجع');
     $('saveBtn').textContent = m === 'return' ? '↩️ حفظ المرتجع' : '✔ حفظ الفاتورة';
     $('cartTitle').textContent = m === 'return' ? '↩️ المرتجع' : '🧾 الفاتورة';
     cart = []; quote = null; idemKey = null;
@@ -223,11 +234,50 @@ document.querySelectorAll('#retSrc button').forEach(function (b) {
 
 function loadProducts() {
     if (mode === 'sale') { products = VAN; renderProducts(); render(); return; }
-    products = [];
+    products = []; invoices = []; invoice = null; renderInvoices();
     if (!partner) { renderProducts(); render(); return; }
     $('plist').innerHTML = '<div class="empty">⏳ لحظة…</div>';
     fetch(SELL_URL + (retSource === 'free' ? '?catalog=1' : '?returnable=' + partner.id), {credentials: 'same-origin'}).then(function (r) { return r.json(); })
-        .then(function (d) { products = d.items; renderProducts(); render(); });
+        .then(function (d) {
+            if (retSource === 'free') products = d.items; else invoices = d.invoices;
+            renderInvoices(); renderProducts(); render();
+        });
+}
+
+// ---------- the invoice of a return ----------
+function renderInvoices() {
+    var on = mode === 'return' && retSource !== 'free' && !!partner;
+    $('invBox').hidden = !on;
+    $('prodSearch').hidden = on && !invoice;
+    if (!on) return;
+    $('invChosen').hidden = !invoice; $('invPick').hidden = !!invoice;
+    if (invoice) { $('invNo').textContent = '🧾 ' + invoice.number; $('invDate').textContent = invoice.date; return; }
+    var q = $('invQ').value.trim().toLowerCase();
+    var hits = invoices.filter(function (i) {
+        return !q || i.number.toLowerCase().indexOf(q) >= 0 || i.lines.some(function (l) { return l.name.toLowerCase().indexOf(q) >= 0 || l.barcode.toLowerCase() === q; });
+    });
+    $('invList').innerHTML = hits.map(function (i) {
+        return '<div class="item" data-invoice="' + i.id + '" onclick="pickInvoice(' + i.id + ')"><div class="grow"><div class="t">' + esc(i.number) + ' <span class="muted">' + esc(i.date) + '</span></div>' +
+            '<div class="muted">متبقي للإرجاع: ' + i.lines.map(function (l) { return esc(l.name) + ' × ' + esc(l.qty) + ' ' + esc(l.uoms[0].name); }).join('، ') + '</div></div><span class="num muted">' + money(i.total) + '</span></div>';
+    }).join('') || (invoices.length ? '<div class="empty">مفيش فاتورة بالبحث ده.</div>' : '');
+}
+$('invQ').addEventListener('input', renderInvoices);
+window.pickInvoice = function (id) {
+    invoice = invoices.find(function (i) { return i.id === id; });
+    products = invoice.lines; cart = []; quote = null; idemKey = null;
+    renderInvoices(); renderProducts(); render();
+};
+window.clearInvoice = function () {
+    if (cart.length && !confirm('هيتمسح اللي اخترته — نكمّل؟')) return;
+    invoice = null; products = []; cart = []; quote = null; idemKey = null;
+    renderInvoices(); renderProducts(); render();
+};
+// the server's figures of a cart line (a return from an invoice: by its invoice line)
+function quoted(l) {
+    return quote && quote.lines.find(function (x) {
+        return (x.line_id ? x.line_id === l.product_id : x.product_id === l.product_id && String(x.uom_id) === String(l.uom_id)) &&
+            (x.condition || 'SOUND') === (l.condition || 'SOUND');
+    });
 }
 
 // ---------- products ----------
@@ -243,7 +293,7 @@ function renderProducts() {
         return (!cat || p.category === cat) && (!q || p.name.toLowerCase().indexOf(q) >= 0 || (p.barcode || '').toLowerCase().indexOf(q) >= 0);
     });
     if (!products.length) {
-        $('plist').innerHTML = '<div class="empty">' + (mode === 'return' ? (partner ? (retSource === 'free' ? 'مفيش أصناف.' : 'العميل ده ما اشتراش منك حاجة تتردّ.' + (NO_INV_OK ? ' لو معاه بضاعة من غير فاتورة اختار «بدون فاتورة» فوق.' : '')) : '👆 اختار العميل الأول.') : 'عربيتك فاضية — اعمل طلب تحميل.') + '</div>';
+        $('plist').innerHTML = '<div class="empty">' + (mode === 'return' ? (partner ? (retSource === 'free' ? 'مفيش أصناف.' : invoices.length ? '👆 اختار الفاتورة الأول.' : 'العميل ده ما اشتراش منك حاجة تتردّ.' + (NO_INV_OK ? ' لو معاه بضاعة من غير فاتورة اختار «بدون فاتورة» فوق.' : '')) : '👆 اختار العميل الأول.') : 'عربيتك فاضية — اعمل طلب تحميل.') + '</div>';
         return;
     }
     $('plist').innerHTML = list.length ? list.map(function (p) {
@@ -289,24 +339,25 @@ function render() {
     $('barCount').textContent = cart.length;
     $('cart').innerHTML = cart.map(function (l, i) {
         var p = byId(l.product_id); if (!p) return '';
-        var q = quote && quote.lines.find(function (x) { return x.product_id === l.product_id && String(x.uom_id) === String(l.uom_id) && (x.condition || 'SOUND') === (l.condition || 'SOUND'); });
+        var q = quoted(l);
         var over = !(mode === 'return' && retSource === 'free') && l.qty * factor(p, l.uom_id) > parseFloat(p.qty);
         return '<div class="line"><div class="top2"><b>' + esc(p.name) + '</b><button type="button" class="x" onclick="removeLine(' + i + ')" aria-label="حذف">✕</button></div>' +
             '<div class="ctl"><div class="stepper"><button type="button" onclick="step(' + i + ',-1)">−</button><input type="number" inputmode="decimal" min="0" step="any" value="' + l.qty + '" onchange="setQty(' + i + ', this.value)"><button type="button" onclick="step(' + i + ',1)">+</button></div>' +
             (p.uoms.length > 1 ? '<select onchange="setUom(' + i + ', this.value)">' + p.uoms.map(function (u) { return '<option value="' + u.id + '"' + (String(u.id) === String(l.uom_id) ? ' selected' : '') + '>' + esc(u.name) + '</option>'; }).join('') + '</select>' : '<span class="muted">' + esc(p.uoms[0].name) + '</span>') +
             '<div class="money num">' + (q ? '<b>' + money(q.total) + '</b><span class="muted">' + money(q.price) + ' للوحدة</span>' : '<span class="muted">…</span>') + '</div></div>' +
-            (CAN_PRICE ? '<div class="pricebox">سعر الوحدة <input type="number" inputmode="decimal" min="0" step="0.01" value="' + esc(l.price !== '' && l.price != null ? l.price : (q ? q.price : '')) + '" onchange="setPrice(' + i + ', this.value)">' +
+            (CAN_PRICE && mode === 'sale' ? '<div class="pricebox">سعر الوحدة <input type="number" inputmode="decimal" min="0" step="0.01" value="' + esc(l.price !== '' && l.price != null ? l.price : (q ? q.price : '')) + '" onchange="setPrice(' + i + ', this.value)">' +
                 (q && l.price !== '' && l.price != null && q.list_price !== q.price ? '<span>بدل ' + money(q.list_price) + '</span> <button type="button" class="btn ghost sm" onclick="resetPrice(' + i + ')">↺</button>' : '') + '</div>' : '') +
-            '<div class="sub">خصم <input type="number" inputmode="decimal" min="0" step="0.01" placeholder="0" value="' + esc(l.disc) + '" oninput="setDisc(' + i + ', this.value)">' +
+            (mode === 'sale' ? '<div class="sub">خصم <input type="number" inputmode="decimal" min="0" step="0.01" placeholder="0" value="' + esc(l.disc) + '" oninput="setDisc(' + i + ', this.value)">' +
             '<span class="dt"><button type="button" class="' + (l.disc_type !== 'amt' ? 'on' : '') + '" onclick="setDiscType(' + i + ',&quot;pct&quot;)">%</button><button type="button" class="' + (l.disc_type === 'amt' ? 'on' : '') + '" onclick="setDiscType(' + i + ',&quot;amt&quot;)">ج</button></span>' +
-            (q && parseFloat(q.disc_amount) ? '<span>= ' + money(q.disc_amount) + ' ج (' + esc(q.disc_pct) + '%)</span>' : '') + '</div>' +
+            (q && parseFloat(q.disc_amount) ? '<span>= ' + money(q.disc_amount) + ' ج (' + esc(q.disc_pct) + '%)</span>' : '') + '</div>' :
+                (q && parseFloat(q.disc_amount) ? '<div class="sub">خصم الفاتورة ' + money(q.disc_amount) + ' ج (' + esc(q.disc_pct) + '%)</div>' : '')) +
             (mode === 'sale' && q && parseFloat(q.disc_pct) > REASON_ABOVE + 0.005 ? '<div class="sub">سبب الخصم <select onchange="setReason(' + i + ', this.value)"><option value="">— اختار السبب —</option>' +
                 DISC_REASONS.map(function (r) { return '<option value="' + r.id + '"' + (String(r.id) === String(l.reason_id || '') ? ' selected' : '') + '>' + esc(r.name) + '</option>'; }).join('') + '</select></div>' : '') +
             (q ? '<div class="taxline">' + (parseFloat(q.tax_rate) ? 'ض.ق.م ' + esc(q.tax_rate) + '% = ' + money(q.tax) : 'معفى من الضريبة') +
                 (parseFloat(q.wht) ? ' · خصم وإضافة ' + esc(q.wht_rate) + '% = −' + money(q.wht) : '') + '</div>' : '') +
             (mode === 'return' ? '<div class="sub">الحالة <span class="dt"><button type="button" class="' + ((l.condition || 'SOUND') === 'SOUND' ? 'on' : '') + '" onclick="setCondition(' + i + ',&quot;SOUND&quot;)">سليم يتباع تاني</button><button type="button" class="' + (l.condition === 'DAMAGED' ? 'on' : '') + '" onclick="setCondition(' + i + ',&quot;DAMAGED&quot;)">تالف</button></span>' +
                 (l.condition === 'DAMAGED' ? '<span class="muted"> يروح «توالف العربية» ومش بيتباع</span>' : '') + '</div>' : '') +
-            (over ? '<div class="warn-line">⚠ أكتر من ' + (mode === 'return' ? 'اللي اشتراه' : 'اللي في العربية') + ' (' + esc(p.qty) + ' ' + esc(p.uoms[0].name) + ')</div>' : '') + '</div>';
+            (over ? '<div class="warn-line">⚠ أكتر من ' + (mode === 'return' ? 'المتبقي في الفاتورة' : 'اللي في العربية') + ' (' + esc(p.qty) + ' ' + esc(p.uoms[0].name) + ')</div>' : '') + '</div>';
     }).join('');
     renderBonus();
     showTotals();
@@ -346,10 +397,12 @@ function showTotals() {
 
 // ---------- server quote ----------
 function payload(extra) {
-    return JSON.stringify(Object.assign({mode: mode, partner_id: partner ? partner.id : null, discount_pct: $('disc').value || '0',
+    return JSON.stringify(Object.assign({mode: mode, partner_id: partner ? partner.id : null, discount_pct: mode === 'sale' ? $('disc').value || '0' : '0',
+        invoice_id: mode === 'return' && invoice ? invoice.id : null, no_invoice: mode === 'return' && retSource === 'free',
         discount_type: discType,
         bonus: mode === 'sale' ? bonusAsked : {},
-        cart: cart.map(function (l) { return {product_id: l.product_id, uom_id: l.uom_id, qty: String(l.qty), disc: String(l.disc || 0), disc_type: l.disc_type || 'pct', price: CAN_PRICE && l.price !== '' && l.price != null ? String(l.price) : '', condition: mode === 'return' ? (l.condition || 'SOUND') : 'SOUND', reason_id: mode === 'sale' ? (l.reason_id || null) : null}; })}, extra || {}));
+        cart: cart.map(function (l) { if (mode === 'return' && retSource !== 'free') return {line_id: l.product_id, qty: String(l.qty), condition: l.condition || 'SOUND'};
+            return {product_id: l.product_id, uom_id: l.uom_id, qty: String(l.qty), disc: String(l.disc || 0), disc_type: l.disc_type || 'pct', price: mode === 'sale' && CAN_PRICE && l.price !== '' && l.price != null ? String(l.price) : '', condition: mode === 'return' ? (l.condition || 'SOUND') : 'SOUND', reason_id: mode === 'sale' ? (l.reason_id || null) : null}; })}, extra || {}));
 }
 function post(body) {
     return fetch(SELL_URL, {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf()}, body: body})
@@ -396,6 +449,7 @@ window.save = function () {
     var err = $('err'), btn = $('saveBtn');
     function fail(m) { err.textContent = m; err.hidden = false; }
     if (mode === 'return' && !partner) return fail('المرتجع لازم تختار العميل.');
+    if (mode === 'return' && retSource !== 'free' && !invoice) return fail('اختار الفاتورة اللي العميل بيرجّع منها.');
     if (mode === 'return' && !$('returnReason').value) return fail('اختار سبب المرتجع.');
     if (mode === 'sale' && quote && cart.some(function (l) {
             var q = quote.lines.find(function (x) { return x.product_id === l.product_id && String(x.uom_id) === String(l.uom_id); });
@@ -412,7 +466,7 @@ window.save = function () {
     var lacks = document.getElementById('customerLacksBonus');
     post(payload({payment: payment, refund: refund, paid_amount: $('paid').value || '0', due_date: $('due').value, notes: $('notes').value, bonus_seen: seen,
                   customer_lacks_bonus: mode === 'return' && lacks ? lacks.checked : false,
-                  no_invoice: mode === 'return' && retSource === 'free', idempotency_key: idemKey,
+                  idempotency_key: idemKey,
                   reason_id: mode === 'return' ? $('returnReason').value : null}))
         .then(function (d) {
             if (d.success) { window.location = d.url; return; }

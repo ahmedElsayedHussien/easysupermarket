@@ -228,7 +228,8 @@ class TodaysVisitsTests(_VisitsBase):
         self.assertEqual([x['label'] for x in r.context['v']['planned']],
                          ['اتباع', 'اتحصّل', 'اتباع واتحصّل', 'المحل مقفول', 'ما اتزارش'])
         self.assertEqual((r.context['v']['done'], r.context['v']['total']), (4, 5))
-        self.assertEqual(r.context['v']['planned'][2]['owed'], D('50'))           # 100 on credit - 50 collected
+        third = r.context['v']['planned'][2]                # 100 on credit; the 50 collected waits to be settled
+        self.assertEqual((third['owed'], third['on_account']), (D('100'), D('50')))
         home = self.client.get(reverse('invoicing:rep_app_home'))
         self.assertContains(home, '4 من 5')
         assertInventoryMatchesLedger(self)
@@ -348,10 +349,11 @@ class AssignedOnlyTests(VanBase):
     def test_returns(self):
         from apps.tenant.invoicing import van_services as van
         set_assigned_only(False)
-        self.sell(self.theirs, 'CREDIT')
+        sale = self.sell(self.theirs, 'CREDIT')
         set_assigned_only(True)
         rows = [{'product_id': self.w.product.id, 'qty': 1}]
-        ret = van.rep_return(self.rep, self.rep_user, rows, self.theirs, reason=test_reason('RETURN'))          # his own invoice: allowed
+        ret = van.rep_return(self.rep, self.rep_user, rows, self.theirs, invoice=sale,
+                             reason=test_reason('RETURN'))                        # his own invoice: allowed
         self.assertEqual(ret.invoice_type, 'RETURN_SALE')
         with self.assertRaisesMessage(ValidationError, 'العميل ده تبع المندوب'):
             van.rep_return(self.rep, self.rep_user, rows, self.theirs, without_invoice=True, reason=test_reason('RETURN'))

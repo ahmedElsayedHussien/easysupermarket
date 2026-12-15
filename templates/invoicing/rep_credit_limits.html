@@ -16,14 +16,14 @@
 <div class="vn">
     <div class="vn-panel">
         <div class="vn-head"><h1>🚚 حدود آجل المناديب</h1></div>
-        <p class="note">حد الآجل = أقصى مبلغ ممكن يكون مفتوح على فواتير المندوب الآجلة في نفس الوقت. لما يوصل للحد البيع الآجل بيقف، ولما يحصّل بيرجع يبيع آجل. البيع الكاش مش متأثر. الخانة الفاضية = مفيش حد.</p>
+        <p class="note">حد الآجل = أقصى مبلغ ممكن يكون مفتوح على فواتير المندوب الآجلة في نفس الوقت. لما يوصل للحد البيع الآجل بيقف، ولما تحصيلاته تتسوّى على الفواتير بيرجع يبيع آجل («تحصيلات مستنية تسوية» لسه ما نزّلتش المستخدم). البيع الكاش مش متأثر. الخانة الفاضية = مفيش حد.</p>
     </div>
 
     <form method="post" class="vn-panel">
         {% csrf_token %} {% idempotency_input %}
         {% if rows %}
         <table class="tbl">
-            <thead><tr><th>المندوب</th><th>الفرع</th><th>الحد</th><th>المستخدم</th><th>المتاح</th><th>الاستخدام</th></tr></thead>
+            <thead><tr><th>المندوب</th><th>الفرع</th><th>الحد</th><th>المستخدم</th><th>تحصيلات مستنية تسوية</th><th>المتاح</th><th>الاستخدام</th></tr></thead>
             <tbody>
             {% for r in rows %}
                 <tr>
@@ -33,6 +33,7 @@
                                value="{% if r.limit is not None %}{{ r.limit|stringformat:'s' }}{% endif %}" placeholder="مفيش حد">
                         <div class="sub limit-hint">فاضي = مفيش حد، صفر = ممنوع الآجل</div></td>
                     <td>{{ r.used|floatformat:"2g" }}</td>
+                    <td>{% if r.unsettled %}<strong>{{ r.unsettled|floatformat:"2g" }}</strong>{% else %}—{% endif %}</td>
                     <td>{% if r.available is None %}مفيش حد{% else %}<strong>{{ r.available|floatformat:"2g" }}</strong>{% endif %}</td>
                     <td>{% if r.pct is None %}—{% else %}<span class="lvl {{ r.level }}">{{ r.pct }}%</span>{% endif %}</td>
                 </tr>

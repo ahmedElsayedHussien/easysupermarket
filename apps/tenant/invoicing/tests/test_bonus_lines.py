@@ -179,7 +179,8 @@ class InvoiceSourceTests(BonusBase):
         van.issue_loading(order, self.w.admin)
         customer = make_partner('عميل المصادر')
         sale = van.rep_sale(rep, user, [{'product_id': self.w.product.id, 'qty': 3}], partner=customer)
-        ret = van.rep_return(rep, user, [{'product_id': self.w.product.id, 'qty': 1}], customer, reason=test_reason('RETURN'))
+        ret = van.rep_return(rep, user, [{'product_id': self.w.product.id, 'qty': 1}], customer, invoice=sale,
+                             reason=test_reason('RETURN'))
         self.assertEqual((sale.source, ret.source), (Invoice.SOURCE_REP_APP, Invoice.SOURCE_REP_APP))
         q = Quotation.objects.create(partner=customer, branch=self.w.branch, warehouse=self.w.warehouse)
         QuotationLine.objects.create(quotation=q, product=self.w.product, quantity=D('2'), unit_price=D('100'))
