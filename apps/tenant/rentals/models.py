@@ -253,7 +253,7 @@ class Rental(models.Model):
             from apps.tenant.invoicing.line_taxes import engine_amounts
             from apps.tenant.invoicing.line_taxes import check_service_summary, write_service_summary
             preview = engine_amounts(service_product('RENT'), self.customer, 'SALE', total, deduct_tax=None)[1]
-            self.service_invoice = self._issue_document()      # its tax document (none unless «خاضع»)
+            self.service_invoice = self._issue_document()      # its service invoice, any customer
             Rental.objects.filter(pk=self.pk).update(service_invoice=self.service_invoice)
             write_service_summary(self)                        # vat_amount = its document's taxes
             gross = total + self.vat_amount                   # the customer pays the VAT on top of the (net) rent

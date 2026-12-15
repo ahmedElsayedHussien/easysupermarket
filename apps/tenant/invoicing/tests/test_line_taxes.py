@@ -179,7 +179,7 @@ class ServicesTests(Base):
         return MaintenanceTicket.objects.create(branch=self.w.branch, customer=customer, device_model='موبايل',
                                                 issue_description='شاشة', labor_cost=D('100'))
 
-    def test_a_taxable_customer_gets_vat_and_a_service_document_the_walk_in_none(self):
+    def test_a_taxable_customer_gets_vat_on_its_service_document_the_walk_in_none(self):
         from apps.tenant.einvoicing.models import TaxIntegrationSettings
         from apps.tenant.maintenance.models import MaintenanceTicket
         from apps.tenant.partners.models import Partner
@@ -195,4 +195,5 @@ class ServicesTests(Base):
         w = self.ticket(Partner.cash_customer())
         w.deliver(self.w.admin, treasury=self.w.treasury)
         w = MaintenanceTicket.objects.get(pk=w.pk)
-        self.assertEqual((w.vat_amount, w.service_invoice_id), (D('0'), None))
+        self.assertEqual((w.vat_amount, w.service_invoice.tax_amount, w.service_invoice.total_amount),
+                         (D('0'), D('0'), D('100')))

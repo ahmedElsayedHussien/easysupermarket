@@ -201,7 +201,7 @@
                     <td><strong>{{ rental.total_amount }} ج.م</strong></td>
                 </tr>
             </tbody>
-            {% if rental.service_invoice %}
+            {% if rental.service_invoice.tax_amount %}
             <tfoot>
                 {% for t in rental.service_invoice.tax_rows %}
                 <tr>

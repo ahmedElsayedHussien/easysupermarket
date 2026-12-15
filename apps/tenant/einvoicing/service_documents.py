@@ -1,9 +1,11 @@
 """فاتورة الخدمة: the tax document of a maintenance ticket / an equipment rental, for the e-invoice system.
 
 The ticket / the contract books its own entry (revenue + output VAT); the e-invoice system is built on ``Invoice``, so
-each taxed delivery / contract also gets an ``Invoice`` of type SERVICE (a refund: RETURN_SERVICE referencing it) —
-a document only: no journal entry, no stock, never in the sales figures (they all read type SALE), and never
-cancelled / returned from the invoices screens (only by its ticket / contract).
+every delivery / contract, of any customer, also gets an ``Invoice`` of type SERVICE (a refund: RETURN_SERVICE
+referencing it) — taxed or not: it is what the customer's account is settled on. It goes to the e-invoice system by the
+sales' own rule (signals.create_einvoice_log: with tax only). A document only: no journal entry, no stock, never in the
+sales figures (they all read type SALE), and never cancelled / returned from the invoices screens (only by its ticket /
+contract).
 
 Its lines are service products (``مصنعية صيانة`` / ``إيجار معدات`` / ``غرامة إيجار معدات``, created on first use
 under the category «خدمات») and the ticket's parts; each needs an EGS code (registered from «تسجيل أكواد الأصناف»)
@@ -47,8 +49,12 @@ def _warehouse(branch, preferred=None):
     from apps.tenant.inventory.models import Warehouse
     if preferred is not None:
         return preferred
-    return (Warehouse.objects.filter(branch=branch).order_by('id').first()
-            or Warehouse.objects.order_by('id').first())
+    found = (Warehouse.objects.filter(branch=branch).order_by('id').first()
+             or Warehouse.objects.order_by('id').first())
+    if found is None:
+        from django.core.exceptions import ValidationError
+        raise ValidationError('ضيف مخزن واحد على الأقل الأول — فاتورة الخدمة بتتسجّل على مخزن الفرع.')
+    return found
 
 
 def issue(*, invoice_type, partner, branch, date, lines, notes, payment_type='CREDIT', parent=None, warehouse=None,
@@ -57,11 +63,11 @@ def issue(*, invoice_type, partner, branch, date, lines, notes, payment_type='CR
     (line_taxes; a credit note's line copies ``original_lines``' taxes at their rates) — queued for the e-invoice
     system when it is on. ``split``: a SPLIT document's parts {'paid_credit': …, 'paid_cash': …}. Its credit part is
     settled like a sale's (accounting.allocation_services): its due date from the customer's terms; a refund closes on
-    its contract's invoice, the excess on account. None when nothing is taxed (the customer not «خاضع»): no document."""
+    its contract's invoice, the excess on account. Any customer, taxed or not; None only when its lines are worth nothing (a free warranty ticket)."""
     from apps.tenant.invoicing.line_taxes import apply_invoice_taxes
     from apps.tenant.invoicing.models import Invoice, InvoiceLine
     lines = [ln for ln in lines if Decimal(str(ln[1])) > 0]
-    if not lines or partner is None or not partner.is_taxable:
+    if partner is None or not any(Decimal(str(ln[2])) > 0 for ln in lines):
         return None
     inv = Invoice.objects.create(invoice_type=invoice_type, partner=partner, branch=branch,
                                  warehouse=_warehouse(branch, warehouse), date=date, payment_type=payment_type,
@@ -72,10 +78,6 @@ def issue(*, invoice_type, partner, branch, date, lines, notes, payment_type='CR
                                    unit_price=Decimal(str(price)),
                                    original_line=originals[n] if n < len(originals) else None)
     apply_invoice_taxes(inv, deduct_tax=None)             # no «الخصم والإضافة» on a service document
-    if not (inv.tax_amount or ZERO):
-        inv.lines.all().delete()
-        Invoice.objects.filter(pk=inv.pk).delete()
-        return None
     if payment_type == 'SPLIT':
         for field, amount in (split or {}).items():
             setattr(inv, field, amount)

@@ -322,7 +322,7 @@ class MaintenanceTicket(models.Model):
                 self.remaining_amount = Decimal('0')
 
             from apps.tenant.invoicing.line_taxes import check_service_summary, write_service_summary
-            self.service_invoice = issue_ticket_document(self)       # none unless the customer is «خاضع»
+            self.service_invoice = issue_ticket_document(self)       # any customer (none for a free ticket)
             type(self).objects.filter(pk=self.pk).update(service_invoice=self.service_invoice)
             write_service_summary(self)                              # vat_amount = its document's taxes
             from apps.tenant.maintenance.services import check_ticket_credit

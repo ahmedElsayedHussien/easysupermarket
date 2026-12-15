@@ -172,7 +172,7 @@ class TicketPageTaxRowsTests(Base):
         t.deliver(self.w.admin, treasury=self.w.treasury)
         t = MaintenanceTicket.objects.get(pk=t.pk)
         html = self.page(t)
-        self.assertIsNone(t.service_invoice)
+        self.assertEqual((t.service_invoice.tax_amount, t.service_invoice.tax_rows), (D('0'), []))
         self.assertNotIn(TaxType.objects.get(code='VAT').name, html)
         self.assertNotIn('الضرايب (تقديري', html)
         assertInventoryMatchesLedger(self)

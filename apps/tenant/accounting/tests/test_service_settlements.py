@@ -190,6 +190,154 @@ class ServiceInvoicesSettle(ServiceBase):
         assertInventoryMatchesLedger(self)
 
 
+class EveryCustomerGetsAServiceInvoice(ServiceBase):
+    """فاتورة خدمة لأي عميل — خاضع أو لأ، بضريبة أو من غير؛ ورقة بس: القيد من التذكرة أو العقد."""
+
+    def setUp(self):
+        self.c = make_partner('عميل مش خاضع', is_taxable=False, payment_terms_days=30)
+        from apps.tenant.einvoicing.models import TaxIntegrationSettings
+        TaxIntegrationSettings.objects.update_or_create(id=1, defaults=dict(
+            client_id='cid', client_secret='sec', company_id='123456789', taxpayer_activity_code='4711',
+            enable_einvoicing=True))
+
+    def trial(self):
+        from django.db.models import Sum
+        from apps.tenant.accounting.models import JournalItem
+        return {r['account__code']: (r['d'], r['c']) for r in
+                JournalItem.objects.filter(entry__status='POSTED').order_by().values('account__code')
+                .annotate(d=Sum('debit'), c=Sum('credit'))}
+
+    def part_ticket(self):
+        """a ticket of one exempt part only (the customer may be «خاضع»)"""
+        from apps.tenant.core.tests.factories import make_invoice, make_product
+        from apps.tenant.maintenance.models import TicketPart
+        p = make_product(self.w.product.category,
+                         'قطعة معفاة', is_taxable=False)
+        make_invoice(self.w, invoice_type='PURCHASE', lines=[(p, 5, 10)], payment_type='CREDIT')
+        t = MaintenanceTicket.objects.create(branch=self.w.branch, customer=self.c, device_model='موبايل',
+                                             issue_description='شاشة', labor_cost=D('0'))
+        TicketPart(ticket=t, product=p, warehouse=self.w.warehouse, quantity=D('2'), selling_price=D('50')).save()
+        t = MaintenanceTicket.objects.get(pk=t.pk)
+        t.deliver(self.w.admin, payment_method=MaintenanceTicket.PAYMENT_CREDIT)
+        return MaintenanceTicket.objects.get(pk=t.pk)
+
+    def schedule(self):
+        from apps.tenant.advanced_reports.engine.query import run
+        from apps.tenant.advanced_reports.engine.registry import PRESETS
+        request = RequestFactory().get('/')
+        request.user, request.session = self.w.admin, {}
+        due = TODAY + datetime.timedelta(days=30)
+        sel = PRESETS['due_schedule_customers'].selection.replace(year=due.year)
+        return [(x['keys'][1][1], x['values']['outstanding']) for x in run(sel, request).rows
+                if x['keys'][0][1] == self.c.pk], due
+
+    def test_a_customer_not_taxable_is_settled_too(self):
+        from apps.tenant.einvoicing.models import EInvoiceLog
+        t, r = self.ticket('400'), self.rental('200')
+        a, b = t.service_invoice, r.service_invoice
+        self.assertEqual([(i.tax_amount, i.total_amount, i.journal_entry_id) for i in (a, b)],
+                         [(D('0'), D('400'), None), (D('0'), D('200'), None)])
+        cells, due = self.schedule()
+        self.assertEqual((a.due_date, b.due_date, cells), (due, due, [(due.month, D('600'))]))
+        self.assertFalse(EInvoiceLog.objects.filter(invoice__in=[a, b]).exists())     # no tax: like a sale to him
+        self.assertEqual((self.data()['on_account'], self.data()['not_on_invoices']), (D('0'), D('0')))
+        self.assertBalanced()
+        v = self.receipt(600)
+        allocate(v, {a.pk: D('400'), b.pk: D('200')}, self.w.admin)
+        self.assertEqual((self.open_map(), self.data()['on_account']), ({}, D('0')))
+        self.assertBalanced()
+        with self.assertRaisesMessage(ValidationError, 'الفاتورة عليها تسويات'):
+            t.revert_delivery(self.w.admin, 'غلط')
+        r.return_equipment(refund_amount='50', refund_method='account_balance', user=self.w.admin)
+        self.assertEqual(self.data()['on_account'], D('50'))            # the contract is settled: all on account
+        self.assertBalanced()
+        assertInventoryMatchesLedger(self)
+
+    def test_a_taxable_customer_s_exempt_service(self):
+        from apps.tenant.einvoicing.models import EInvoiceLog
+        self.c = make_partner('عميل خاضع', is_taxable=True, payment_terms_days=30)
+        inv = self.part_ticket().service_invoice
+        self.assertEqual((inv.tax_amount, inv.total_amount), (D('0'), D('100')))
+        self.assertFalse(EInvoiceLog.objects.filter(invoice=inv).exists())
+        self.assertEqual(self.open_map(), {inv.pk: D('100')})
+        self.assertEqual(self.data()['not_on_invoices'], D('0'))
+        self.assertBalanced()
+        taxed = self.ticket().service_invoice                           # with tax: queued like a sale
+        self.assertTrue(EInvoiceLog.objects.filter(invoice=taxed).exists())
+        assertInventoryMatchesLedger(self)
+
+    def test_the_document_never_moves_the_trial_balance(self):
+        from apps.tenant.maintenance.models import issue_ticket_document
+        t = self.ticket('400')
+        items = {(i.account_id, i.debit, i.credit) for i in t.journal_entry.items.all()}
+        from apps.tenant.core.tests.factories import account
+        self.assertEqual(items, {(self.c.receivable_account_id, D('400'), D('0')), (account('4300').pk, D('0'), D('400'))})
+        before, entries = self.trial(), JournalEntry.objects.count()
+        doc = issue_ticket_document(t)                                  # the paper alone
+        self.assertEqual((doc.total_amount, doc.journal_entry_id), (D('400'), None))
+        self.assertEqual((self.trial(), JournalEntry.objects.count()), (before, entries))
+        free = self.ticket('0')
+        self.assertIsNone(free.service_invoice_id)                      # nothing charged: no paper
+        assertInventoryMatchesLedger(self)
+
+    def test_the_old_ones_get_theirs_at_their_own_dates(self):
+        from apps.tenant.einvoicing.models import EInvoiceLog
+        taxable = make_partner('عميل خاضع قديم', is_taxable=True)
+        mine, self.c = self.c, taxable
+        taxed = self.ticket()                                           # booked with VAT, its paper lost below
+        self.c = mine
+        split = self.ticket('400', MaintenanceTicket.PAYMENT_SPLIT, paid_amount='150', treasury=self.w.treasury)
+        part = self.part_ticket()
+        back = self.rental('200')
+        back.return_equipment(refund_amount='50', penalty_amount='20', refund_method='none', user=self.w.admin)
+        cash = self.rental('300', Rental.PAYMENT_CASH, treasury=self.w.treasury)
+        cash.return_equipment(refund_amount='100', refund_method='cash', treasury=self.w.treasury, user=self.w.admin)
+        docs = Invoice.objects.filter(partner__in=[mine, taxable], invoice_type__in=Invoice.SERVICE_TYPES)
+        fields = ('partner_id', 'invoice_type', 'payment_type', 'date', 'due_date', 'subtotal', 'tax_amount',
+                  'total_amount', 'paid_cash', 'paid_credit', 'closed_on_parent', 'branch_id', 'warehouse_id', 'notes')
+        want = sorted(docs.values_list(*fields), key=str)
+        want_map = sorted(self.open_map().values())
+        self.assertEqual(len(want), 8)
+        # as it was before: no papers at all
+        EInvoiceLog.objects.filter(invoice__in=docs).delete()
+        MaintenanceTicket.objects.update(service_invoice=None)
+        Rental.objects.update(service_invoice=None, refund_invoice=None, penalty_invoice=None)
+        from apps.tenant.inventory.models import Category, Product
+        from apps.tenant.invoicing.models import InvoiceLine
+        InvoiceLine.objects.filter(invoice__in=docs).update(original_line=None)
+        for doc_type in ('RETURN_SERVICE', 'SERVICE'):
+            docs.filter(invoice_type=doc_type).delete()
+        Product.objects.filter(sku__startswith='SRV-').delete()         # nor the service products
+        Category.objects.filter(name='خدمات').delete()
+        self.assertEqual(self.open_map(), {})
+        old = datetime.timedelta(days=40)                               # delivered 40 days ago
+        MaintenanceTicket.objects.filter(pk=split.pk).update(delivered_at=split.delivered_at - old)
+        before, entries = self.trial(), JournalEntry.objects.count()
+        module = importlib.import_module('apps.tenant.invoicing.migrations.0069_old_service_invoices')
+        from django.db import connection
+        from django.db.migrations.executor import MigrationExecutor
+        then = (MigrationExecutor(connection).loader                    # the migration's own models
+                .project_state([('invoicing', '0069_old_service_invoices')]).apps)
+        module.fill(then, None)
+        made = MaintenanceTicket.objects.get(pk=split.pk).service_invoice
+        day = TODAY - old
+        self.assertEqual((made.date, made.due_date), (day, day + datetime.timedelta(days=30)))
+        self.assertTrue(made.invoice_number.startswith(f'SRV-{day.year}-'))
+        Invoice.objects.filter(pk=made.pk).update(date=TODAY, due_date=TODAY + datetime.timedelta(days=30))
+        self.assertEqual(sorted(docs.values_list(*fields), key=str), want)
+        self.assertEqual(sorted(self.open_map().values()), want_map)
+        self.assertEqual((self.trial(), JournalEntry.objects.count()), (before, entries))
+        self.assertFalse(EInvoiceLog.objects.filter(invoice__in=docs).exists())       # never sent
+        self.assertBalanced()
+        again = MaintenanceTicket.objects.get(pk=taxed.pk)
+        self.assertEqual([(x['rate'], x['amount']) for x in again.service_invoice.tax_rows], [(D('14'), D('61.40'))])
+        self.assertIsNotNone(MaintenanceTicket.objects.get(pk=part.pk).service_invoice_id)
+        module.fill(then, None)                                         # run again: nothing new
+        self.assertEqual(docs.count(), 8)
+        MaintenanceTicket.objects.get(pk=taxed.pk).revert_delivery(self.w.admin, 'غلط')     # they work like the others
+        assertInventoryMatchesLedger(self)
+
+
 class PayableChequeBranch(Base):
     """فرع شيك الدفع = فرع البنك المسحوب منه؛ بنك من غير فرع = لمستخدمي كل الفروع بس."""
 

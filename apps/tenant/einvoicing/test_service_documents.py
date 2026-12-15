@@ -118,7 +118,7 @@ class MaintenanceDocumentTests(ServiceDocumentBase):
             update_invoice_payment_method(inv.pk, 'CASH', treasury_id=self.w.treasury.pk, user=self.w.admin)
         self.assertEqual(Invoice.objects.get(pk=inv.pk).status, Invoice.POSTED)
 
-    def test_with_the_system_off_the_document_is_issued_but_not_queued_and_none_without_vat(self):
+    def test_with_the_system_off_the_document_is_issued_but_not_queued_nor_one_without_vat(self):
         TaxIntegrationSettings.objects.filter(id=1).update(enable_einvoicing=False)
         t = self.ticket()
         t.deliver(self.w.admin, treasury=self.w.treasury)
@@ -130,7 +130,9 @@ class MaintenanceDocumentTests(ServiceDocumentBase):
         self.w.customer.is_taxable = False
         t = self.ticket()
         t.deliver(self.w.admin, treasury=self.w.treasury)
-        self.assertIsNone(MaintenanceTicket.objects.get(pk=t.pk).service_invoice_id)
+        inv = MaintenanceTicket.objects.get(pk=t.pk).service_invoice
+        self.assertEqual((inv.status, inv.tax_amount, inv.total_amount), (Invoice.POSTED, D('0'), D('200')))
+        self.assertFalse(EInvoiceLog.objects.filter(invoice=inv).exists())     # like a sale without tax: never sent
         self.assertEqual(stock_gap(), self.gap)
 
 

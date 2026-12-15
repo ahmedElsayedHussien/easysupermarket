@@ -55,7 +55,7 @@ def write_summary(document):
 
 def write_service_summary(owner):
     """THE writer of a maintenance ticket's / a rental contract's vat_amount: its service document's (SRV) added
-    taxes — 0 without one (the customer not «خاضع»). Returns it."""
+    taxes — 0 without one (a free ticket). Returns it."""
     doc = owner.service_invoice if owner.service_invoice_id else None
     owner.vat_amount = (doc.tax_amount or ZERO) if doc is not None else ZERO
     type(owner).objects.filter(pk=owner.pk).update(vat_amount=owner.vat_amount)
