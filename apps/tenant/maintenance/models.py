@@ -53,12 +53,17 @@ def ticket_vat(ticket):
 
 def issue_ticket_document(ticket):
     from django.utils import timezone as tz
+    from apps.tenant.core.money import money
     from apps.tenant.einvoicing.service_documents import issue, payment_type_of
     from apps.tenant.invoicing.models import Invoice
+    # a split delivery: the part paid now by where it went, the rest on account (settled like a sale's credit part)
+    leg = ('paid_cash' if ticket.treasury_id else 'paid_bank' if ticket.bank_account_id
+           else 'paid_ewallet' if ticket.ewallet_id else 'paid_cash')
     first_part = ticket.parts.select_related('warehouse').order_by('id').first()
     return issue(invoice_type=Invoice.SERVICE, partner=ticket.customer, branch=ticket.branch, date=tz.localdate(),
                  lines=ticket_lines(ticket), notes=f'تذكرة صيانة #{ticket.id}',
                  payment_type=payment_type_of(ticket.paid_amount, ticket.remaining_amount),
+                 split={leg: money(ticket.paid_amount), 'paid_credit': money(ticket.remaining_amount)},
                  warehouse=first_part.warehouse if first_part else None)
 
 
@@ -342,13 +347,14 @@ class MaintenanceTicket(models.Model):
             locked = type(self).objects.select_for_update(of=('self',)).get(pk=self.pk)
             if locked.status != self.STATUS_DELIVERED:
                 raise ValidationError('التذكرة مش متسلّمة.')
+            # its document first: refused while it has a settlement or the ETA holds it
+            from apps.tenant.einvoicing.service_documents import cancel as cancel_document
+            cancel_document(locked.service_invoice)
             rev = None
             if locked.journal_entry_id:
                 rev = reverse_journal_entry(locked.journal_entry, reason=f'إلغاء تسليم صيانة #{self.pk}: {reason}',
                                             user=user)
             delivered_day = locked.delivered_at.date() if locked.delivered_at else None
-            from apps.tenant.einvoicing.service_documents import cancel as cancel_document
-            cancel_document(locked.service_invoice)
             type(self).objects.filter(pk=self.pk).update(
                 status=self.STATUS_DONE, delivered_at=None, delivered_by=None, journal_entry=None,
                 paid_amount=Decimal('0'), remaining_amount=Decimal('0'), pos_session=None,

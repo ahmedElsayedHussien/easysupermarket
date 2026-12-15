@@ -815,6 +815,11 @@ class Treasury(models.Model):
 
 class BankAccount(models.Model):
     name = models.CharField(max_length=100, verbose_name='اسم الحساب البنكي')
+    # its branch: the branch of the cheques drawn on it (allocation_services.cheque_branch_q); empty = all the branches
+    branch = models.ForeignKey('core.Branch', on_delete=models.PROTECT, null=True, blank=True,
+                               related_name='bank_accounts', verbose_name='الفرع',
+                               help_text='فرع شيكات الدفع المسحوبة عليه في التسويات. فاضي = حساب كل الفروع، وشيكاته '
+                                         'تظهر لمستخدمي كل الفروع بس.')
     opening_balance = models.DecimalField(max_digits=18, decimal_places=2, default=0, verbose_name='رصيد أول المدة')
     opening_balance_date = models.DateField(null=True, blank=True, verbose_name='تاريخ رصيد أول المدة')
     account = models.ForeignKey(Account, on_delete=models.PROTECT, null=True, blank=True, verbose_name='حساب الدليل')

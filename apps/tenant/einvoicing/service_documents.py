@@ -52,10 +52,12 @@ def _warehouse(branch, preferred=None):
 
 
 def issue(*, invoice_type, partner, branch, date, lines, notes, payment_type='CREDIT', parent=None, warehouse=None,
-          original_lines=None):
+          original_lines=None, split=None):
     """A posted service document with ``lines`` [(product, quantity, unit_price, _)] — its taxes the tax engine's
     (line_taxes; a credit note's line copies ``original_lines``' taxes at their rates) — queued for the e-invoice
-    system when it is on. None when nothing is taxed (the customer not «خاضع»): no document."""
+    system when it is on. ``split``: a SPLIT document's parts {'paid_credit': …, 'paid_cash': …}. Its credit part is
+    settled like a sale's (accounting.allocation_services): its due date from the customer's terms; a refund closes on
+    its contract's invoice, the excess on account. None when nothing is taxed (the customer not «خاضع»): no document."""
     from apps.tenant.invoicing.line_taxes import apply_invoice_taxes
     from apps.tenant.invoicing.models import Invoice, InvoiceLine
     lines = [ln for ln in lines if Decimal(str(ln[1])) > 0]
@@ -74,8 +76,16 @@ def issue(*, invoice_type, partner, branch, date, lines, notes, payment_type='CR
         inv.lines.all().delete()
         Invoice.objects.filter(pk=inv.pk).delete()
         return None
+    if payment_type == 'SPLIT':
+        for field, amount in (split or {}).items():
+            setattr(inv, field, amount)
+        inv.save(update_fields=list(split or {}))
+    from apps.tenant.accounting.allocation_services import close_on_parent
+    from apps.tenant.services.invoice_service import fill_due_date
+    fill_due_date(inv)
     inv.status = Invoice.POSTED
     inv.save(update_fields=['status', 'updated_at'])
+    close_on_parent(inv)
     from .signals import create_einvoice_log
     create_einvoice_log(Invoice, inv)
     return inv
@@ -83,12 +93,16 @@ def issue(*, invoice_type, partner, branch, date, lines, notes, payment_type='CR
 
 def cancel(invoice):
     """Its ticket / contract was reverted: the document is cancelled (dropped from the queue if not sent yet);
-    refused while the ETA holds it — its cancellation is asked from the e-invoice screen first."""
+    refused while a settlement stands on it (undone first, from its page) or the ETA holds it — its cancellation is asked from the e-invoice screen first."""
     from django.core.exceptions import ValidationError
     from apps.tenant.invoicing.models import Invoice
     from .models import EInvoiceLog
     if invoice is None or invoice.status == Invoice.CANCELLED:
         return
+    # locked like an allocation locks it: no settlement slips in meanwhile
+    invoice = Invoice.objects.select_for_update(of=('self',)).get(pk=invoice.pk)
+    from apps.tenant.accounting.allocation_services import assert_no_live_allocation
+    assert_no_live_allocation(invoice)
     if EInvoiceLog.held_by_eta(invoice):
         raise ValidationError(EInvoiceLog.HELD_MESSAGE)
     Invoice.objects.filter(pk=invoice.pk).update(status=Invoice.CANCELLED)

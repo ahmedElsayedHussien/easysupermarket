@@ -5,7 +5,7 @@ amount: the net (what the movements leave on the invoices); allocated: the settl
 positive figure); count: the movements. The net of an invoice's movements from documents that still stand is what
 open_invoices reads as paid on it.
 
-The customers' side (an invoice of a sale) needs «تقارير المبيعات», the suppliers' «تقارير المشتريات»; the branch
+The customers' side (a sale / a service invoice) needs «تقارير المبيعات», the suppliers' «تقارير المشتريات»; the branch
 scope is the invoice's branch."""
 from django.db.models import (Case, CharField, Count, F, OuterRef, Q, Subquery, Value, When)
 from django.db.models.functions import Coalesce, Concat, TruncDate
@@ -19,7 +19,7 @@ from ..engine.expressions import plain_sum
 from .open_invoices import DEBTS, PERMISSION_OF, SIDES
 
 SOURCE_TYPES = {'RECEIPT': 'سند قبض', 'PAYMENT': 'سند صرف', 'RETURN_SALE': 'مرتجع مبيعات',
-                'RETURN_PURCHASE': 'مرتجع مشتريات', 'RECEIVABLE': 'شيك قبض', 'PAYABLE': 'شيك صرف'}
+                'RETURN_PURCHASE': 'مرتجع مشتريات', 'RETURN_SERVICE': 'مرتجع خدمة', 'RECEIVABLE': 'شيك قبض', 'PAYABLE': 'شيك صرف'}
 MOVEMENTS = {'SETTLE': 'تسوية', 'UNDO': 'فك'}
 STATUSES = {'OPEN': 'مفتوحة', 'PARTIAL': 'متسوّاة جزئيًا', 'FULL': 'متسوّاة بالكامل'}
 
@@ -74,13 +74,17 @@ class Settlements(Dataset):
     def base_queryset(self, request):
         """The sides the user may see, the user's branch scope (the invoice's branch), the day in Cairo time."""
         from apps.tenant.accounting.models import DocumentAllocation
+        from apps.tenant.accounting.allocation_services import INVOICE_TYPES_OF
         from apps.tenant.core.access import filter_by_branch
-        kinds = [k for k, p in PERMISSION_OF.items() if request.user.has_perm(p)]
+        kinds = [t for k, p in PERMISSION_OF.items() if request.user.has_perm(p) for t in INVOICE_TYPES_OF[k]]
         qs = DocumentAllocation.objects.filter(invoice__invoice_type__in=kinds)
         return filter_by_branch(qs, request, 'invoice__branch').annotate(local_date=TruncDate('created_at'))
 
     @cached_property
     def dimensions(self):
+        from apps.tenant.accounting.allocation_services import INVOICE_TYPES_OF
+        side = Case(*[When(invoice__invoice_type__in=types, then=Value(k)) for k, types in INVOICE_TYPES_OF.items()],
+                    output_field=CharField())
         source_type = Case(When(voucher__isnull=False, then=F('voucher__voucher_type')),
                            When(cheque__isnull=False, then=F('cheque__cheque_type')),
                            default=F('source_invoice__invoice_type'), output_field=CharField())
@@ -98,8 +102,7 @@ class Settlements(Dataset):
             'partner': Dimension('العميل / المورد', 'invoice__partner_id', 'invoice__partner__name',
                                  drill_filter='invoice__partner_id',
                                  lookup=Lookup('partners.Partner', 'name', ('name', 'phone'))),
-            'side': Dimension('الجهة', 'invoice__invoice_type', drill_filter='invoice__invoice_type', kind='text',
-                              choices=SIDES),
+            'side': Dimension('الجهة', side, kind='text', choices=SIDES),
             'source_type': Dimension('نوع المستند', source_type, kind='text', choices=SOURCE_TYPES),
             'source': Dimension('المستند', source, number, kind='text', link=_source_link,
                                 attributes={'date': Attribute('تاريخه', Coalesce(F('voucher__date'),

@@ -306,18 +306,21 @@ class Rental(models.Model):
             from apps.tenant.einvoicing.service_documents import issue, service_product
             from apps.tenant.invoicing.models import Invoice
             today = timezone.localdate()
+            # settled in cash now: the two documents are paid (only the net moved); else both stay on the customer's
+            # account — the refund closes on the contract's invoice, its excess «تحت الحساب»; the penalty is open
+            paid = 'CASH' if refund_method == 'cash' else 'CREDIT'
             docs = {}
             if refund_amount > 0 and locked.service_invoice_id:
                 docs['refund_invoice'] = issue(
                     invoice_type=Invoice.RETURN_SERVICE, partner=self.customer, branch=self._branch(), date=today,
                     lines=[(service_product('RENT'), 1, refund_amount, None)], parent=locked.service_invoice,
-                    notes=f'مرتجع عقد إيجار #{self.pk}',
+                    payment_type=paid, notes=f'مرتجع عقد إيجار #{self.pk}',
                     original_lines=list(locked.service_invoice.lines.all()[:1]))
             if penalty_amount > 0 and locked.service_invoice_id:
                 docs['penalty_invoice'] = issue(
                     invoice_type=Invoice.SERVICE, partner=self.customer, branch=self._branch(), date=today,
                     lines=[(service_product('RENT_PENALTY'), 1, penalty_amount, None)],
-                    notes=f'غرامة عقد إيجار #{self.pk}',
+                    payment_type=paid, notes=f'غرامة عقد إيجار #{self.pk}',
                     original_lines=list(locked.service_invoice.lines.all()[:1]))
             from apps.tenant.invoicing.line_taxes import check_document_postings
             refund_vat = docs['refund_invoice'].tax_amount if docs.get('refund_invoice') else ZERO

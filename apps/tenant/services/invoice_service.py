@@ -520,14 +520,14 @@ def _process_purchase_invoice(invoice, lines):
 
 
 def fill_due_date(invoice):
-    """A sale or a purchase with a credit part and no due date: the partner's payment terms and basis through
+    """A sale, a service invoice or a purchase with a credit part and no due date: the partner's payment terms and basis through
     partners.terms.compute_due_date (none -> the invoice date). A due date typed by the user is kept. One place for
-    the office, the POS, the rep app and the purchases. Always called inside the caller's transaction (confirm /
+    the office, the POS, the rep app, the purchases and the tickets / rentals. Always called inside the caller's transaction (confirm /
     payment change), so it has none of its own."""
     from apps.tenant.invoicing.models import Invoice
     from apps.tenant.invoicing.rep_services import credit_part
     from apps.tenant.partners.terms import compute_due_date, BASIS_INVOICE_DATE
-    if invoice.invoice_type not in (Invoice.SALE, Invoice.PURCHASE) or invoice.due_date \
+    if invoice.invoice_type not in (Invoice.SALE, Invoice.SERVICE, Invoice.PURCHASE) or invoice.due_date \
             or credit_part(invoice) <= 0:
         return
     partner = invoice.partner if invoice.partner_id else None

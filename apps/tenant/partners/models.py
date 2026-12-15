@@ -250,8 +250,9 @@ class Partner(models.Model):
             parts.append(f'رصيد العميل {customer:,.2f}')
         if supplier:
             parts.append(f'رصيد المورد {supplier:,.2f}')
+        from apps.tenant.accounting.allocation_services import KIND_OF_INVOICE
         open_count = self.invoices.filter(status='POSTED', payment_type__in=['CREDIT', 'SPLIT'],
-                                          invoice_type__in=['SALE', 'PURCHASE']).count() if not parts else 0
+                                          invoice_type__in=list(KIND_OF_INVOICE)).count() if not parts else 0
         if parts:
             return 'الشريك عليه ' + ' و'.join(parts)
         if open_count:

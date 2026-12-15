@@ -27,7 +27,7 @@ def get_source(request, source_type, source_id):
         cheques = Cheque.objects.all()
         allowed = _branch_ids(request)
         if allowed is not None:
-            cheques = cheques.filter(treasury__branch_id__in=list(allowed))
+            cheques = cheques.filter(svc.cheque_branch_q(allowed))
         return get_object_or_404(cheques, pk=source_id)
     if source_type == 'return':
         from apps.tenant.invoicing.models import Invoice
@@ -166,7 +166,7 @@ def pending_settlements(request):
     from apps.tenant.invoicing.models import SalesRep
     from apps.tenant.partners.models import Partner
     allowed = _branch_ids(request)
-    kind = request.GET.get('kind') if request.GET.get('kind') in svc.RETURN_OF else None
+    kind = request.GET.get('kind') if request.GET.get('kind') in svc.KINDS else None
     branch = request.GET.get('branch') or ''
     branch_ids = allowed
     if branch.isdigit() and (allowed is None or int(branch) in allowed):

@@ -378,7 +378,7 @@ class BankAccountListView(CustomPermissionRequiredMixin, ListView):
     permission_required = 'accounting.view_bankaccount'
 
     model = BankAccount
-    queryset = BankAccount.objects.select_related('account')
+    queryset = BankAccount.objects.select_related('account', 'branch')
     template_name = 'accounting/bank_list.html'
     context_object_name = 'banks'
     

@@ -1,5 +1,5 @@
 """open_invoices: «الفواتير المفتوحة» — a picture on one date (``as_of``, default today) of every posted credit sale /
-purchase still owed, read from accounting.allocation_services.open_invoices itself (never a second rule), with the
+service / purchase still owed, read from accounting.allocation_services.open_invoices itself (never a second rule), with the
 posted vouchers, live cheques and returns whose money is not all settled («تحت الحساب», the same function
 open_invoices reads it with) — the customers' and the suppliers' side by side («الجهة»).
 
@@ -147,7 +147,7 @@ class OpenInvoices(Dataset):
         }
 
     def rows(self, request, as_of, selection):
-        from apps.tenant.accounting.allocation_services import open_invoices, unallocated_sources
+        from apps.tenant.accounting.allocation_services import INVOICE_TYPES_OF, open_invoices, unallocated_sources
         from apps.tenant.invoicing.models import Invoice
         from apps.tenant.partners.models import Partner
         user = request.user
@@ -158,8 +158,8 @@ class OpenInvoices(Dataset):
             if not user.has_perm(perm):
                 continue
             sources = unallocated_sources(kind, as_of=as_of, branch_ids=branches)
-            invoiced = (Invoice.objects.filter(status=Invoice.POSTED, invoice_type=kind, date__lte=as_of,
-                                               partner__isnull=False, payment_type__in=('CREDIT', 'SPLIT'))
+            invoiced = (Invoice.objects.filter(status=Invoice.POSTED, invoice_type__in=INVOICE_TYPES_OF[kind],
+                                               date__lte=as_of, partner__isnull=False, payment_type__in=('CREDIT', 'SPLIT'))
                         .values_list('partner_id', flat=True).distinct())
             ids = set(invoiced) | {d['partner_id'] for d in sources}
             partners = (Partner.objects.filter(pk__in=ids)

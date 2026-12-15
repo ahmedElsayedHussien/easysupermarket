@@ -336,7 +336,7 @@ class TreasuryForm(OpeningBalanceDateMixin, BaseGlassForm):
 class BankAccountForm(OpeningBalanceDateMixin, BaseGlassForm):
     class Meta:
         model = BankAccount
-        fields = ['name', 'opening_balance', 'opening_balance_date']
+        fields = ['name', 'branch', 'opening_balance', 'opening_balance_date']
         widgets = {
             'opening_balance_date': forms.DateInput(attrs={'type': 'date'}),
         }
