@@ -53,6 +53,10 @@ def _link(column, row, ctx):
     return screen_url(target) if isinstance(target, Selection) else target
 
 
+def _branch_note(report, ctx):
+    return report.branch_note if ctx['branch_ids'] is not None else ''
+
+
 @reports_user
 def composite(request, key):
     report = COMPOSITES.get(key)
@@ -86,6 +90,7 @@ def composite(request, key):
         'filters': [{'f': f, 'value': ctx[f.key], 'options': f.options(request) if f.options else []}
                     for f in report.visible_filters(request.user, ctx)],
         'can_share': request.user.has_perm(SHARE_PERMISSION),
+        'branch_note': _branch_note(report, ctx),
         'export_url': composite_url(report, query, export='excel'),
     }
     if result is not None:
@@ -94,7 +99,7 @@ def composite(request, key):
             on = ctx['sort'] == c.key
             flip = 'asc' if on and ctx['direction'] == 'desc' or not on and not (c.is_number or c.format == 'days') \
                 else 'desc'
-            heads.append({'label': c.label, 'num': c.is_number, 'arrow': ('▼' if ctx['direction'] == 'desc' else '▲')
+            heads.append({'label': c.label_of(ctx), 'num': c.is_number, 'arrow': ('▼' if ctx['direction'] == 'desc' else '▲')
                           if on else '',
                           'url': composite_url(report, report.query(ctx, sort=c.key, dir=flip)) if c.sortable else ''})
         context.update(
@@ -122,11 +127,11 @@ def _excel(request, report, ctx, title):
             return float(raw) if raw is not None else None
         text = _text(c, row, ctx)
         return None if text == '—' else text
-    head = [(c.label + (' (يوم)' if c.format == 'days' else ''), None, formats.get(c.format, 'text'))
+    head = [(c.label_of(ctx) + (' (يوم)' if c.format == 'days' else ''), None, formats.get(c.format, 'text'))
             for c in columns]
     totals = [float(result['totals'][c.key]) if c.key in result['totals'] else ('الإجمالي' if i == 0 else '')
               for i, c in enumerate(columns)]
     wb = build_workbook(title, head, [[value(c, row) for c in columns] for row in result['rows']],
                         period=f'{ctx["date_from"]} ← {ctx["date_to"]} — الأرصدة في {ctx["today"]}', totals=totals,
-                        notes=list(report.notes), sheet_name='تقرير', request=request)
+                        notes=[n for n in (*report.notes, _branch_note(report, ctx)) if n], sheet_name='تقرير', request=request)
     return excel_response(wb, f'{report.key}.xlsx')

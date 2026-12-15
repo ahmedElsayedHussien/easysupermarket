@@ -202,6 +202,11 @@ class CompositeReportsTests(TestCase):
         # the last one it was bought from: the first product too (30 of it, after the 910)
         self.assertEqual(names(supplier=self.supplier2.pk), {self.only_b.name, self.w.product.name})
         self.assertEqual(names(supplier=self.w.supplier.pk), {self.w.product2.name})
+        self.w.product.primary_supplier = self.w.supplier                         # chosen on the card: it wins
+        self.w.product.save()
+        self.assertEqual(names(supplier=self.supplier2.pk), {self.only_b.name})
+        self.assertEqual(names(supplier=self.w.supplier.pk), {self.w.product.name, self.w.product2.name})
+        self.assertEqual(self.row('product_cover', self.w.product.pk).c_supplier, self.w.supplier.name)
         self.assertEqual(names(category=self.w.category.pk), names())
         unsold = make_product(self.w.category, 'من غير حركة')
         self.assertNotIn(unsold.name, names())
@@ -226,7 +231,41 @@ class CompositeReportsTests(TestCase):
         self.assertIn(c.name, names(late=1))
         self.assertNotIn(make_partner('عميل جديد').name, names())
 
+    def test_the_limit_is_judged_by_his_customer_account_as_the_sale_judges_it(self):
+        """A partner who is also a supplier: what we owe him is in «الرصيد», never in his credit limit."""
+        both = make_partner('عميل ومورد', 'BOTH')
+        make_invoice(self.w, 'PURCHASE', lines=[(self.w.product, 60, 5)], partner=both, payment_type='CREDIT')
+        make_invoice(self.w, lines=[(self.w.product, 10, 10)], partner=both, payment_type='CREDIT')
+        for limit, left, over in ((150, 50, False), (90, 0, True)):
+            both.credit_limit = D(limit)
+            both.save()
+            row = self.row('customer_picture', both.pk)
+            self.assertEqual((row.c_balance, row.c_limit_left), (D('-200'), D(left)))
+            self.assertEqual(row.customer_ledger, type(both).objects.get(pk=both.pk).customer_balance)
+            self.assertEqual(self.row('customer_picture', both.pk, over=1) is not None, over)
+
     # --- the branch and the permissions ---------------------------------------------------------------------------
+    def test_the_balance_of_one_branch_says_so(self):
+        import io
+        import openpyxl
+        mine, note = 'رصيد فرعك', 'الرصيد الكامل لل{} في كشف الحساب'
+        for key, who in (('customer_picture', 'عميل'), ('supplier_picture', 'مورد')):
+            url = reverse('advanced_reports:composite', args=[key])
+            for user, params, label, noted in ((self.user_b, {}, mine, True), (self.w.admin, {}, 'الرصيد', False),
+                                               (self.w.admin, {'branch': self.b2.pk}, 'الرصيد', True)):
+                login(self.client, user)
+                session = self.client.session
+                session['current_branch_id'] = 'all'                              # the admin: «كل الفروع»
+                session.save()
+                response = self.client.get(url, {**PERIOD, **params})
+                self.assertIn(label, [h['label'] for h in response.context['heads']])
+                self.assertEqual(mine in response.content.decode(), label == mine)
+                self.assertEqual(note.format(who) in response.content.decode(), noted)
+                book = openpyxl.load_workbook(io.BytesIO(self.client.get(response.context['export_url']).content))
+                cells = [str(v) for sheet in book for r in sheet.iter_rows(values_only=True) for v in r if v]
+                self.assertIn(label, cells)
+                self.assertEqual(any(note.format(who) in v for v in cells), noted)
+
     def test_a_branch_user_sees_his_branch_only_whatever_the_url_says(self):
         for params in ({}, {'branch': self.w.branch.pk}, {'warehouse': self.w.warehouse.pk}):
             rows = {r.pk: r for r in self.report('product_cover', self.user_b, **params)[2]['rows']}

@@ -28,7 +28,7 @@ NOISE = {'id', 'created_at', 'updated_at', 'last_login', 'password', 'date_joine
 TRACKED = {
     'inventory.Product': {'fields': ['name', 'barcode', 'sku', 'category', 'product_type', 'sale_price',
                                      'min_sale_price', 'is_taxable', 'min_stock_level',
-                                     'is_active', 'egs_code'], 'create': True, 'delete': True},
+                                     'is_active', 'egs_code', 'primary_supplier'], 'create': True, 'delete': True},
     'inventory.ProductUoM': {'fields': ['uom', 'conversion_factor', 'barcode', 'is_base'], 'create': True, 'delete': True},
     'inventory.ProductBarcode': {'fields': ['barcode', 'uom', 'note'], 'create': True, 'delete': True},
     'inventory.ProductBranch': {'fields': ALL, 'create': True, 'delete': True},

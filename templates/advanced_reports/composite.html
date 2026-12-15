@@ -65,6 +65,7 @@
         </tr></tfoot>
     </table>
     </div>
+    {% if branch_note %}<div id="branch-note" style="padding: .5rem; color: var(--text-muted);">ℹ️ {{ branch_note }}</div>{% endif %}
     {% if result.pages > 1 %}
     <div class="pagination" style="margin-top: 1rem; display: flex; gap: .5rem; justify-content: center;">
         {% if result.page > 1 %}<a href="?{{ query }}&page={{ result.page|add:'-1' }}" class="btn btn-sm btn-secondary">السابق</a>{% endif %}

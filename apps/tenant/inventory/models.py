@@ -223,6 +223,11 @@ class Product(models.Model):
     )
     brand = models.ForeignKey(Brand, on_delete=models.PROTECT, null=True, blank=True, related_name='products',
                               verbose_name=_('الماركة'))
+    # read it through invoicing.purchase_orders.primary_supplier: empty = the last one it was bought from
+    primary_supplier = models.ForeignKey(
+        'partners.Partner', on_delete=models.SET_NULL, null=True, blank=True, related_name='primary_products',
+        limit_choices_to={'partner_type__in': ('SUPPLIER', 'BOTH')}, verbose_name=_('المورد الأساسي'),
+        help_text=_('اختياري — فاضي = آخر مورد اشترينا منه الصنف.'))
     unit = models.CharField(
         max_length=10, choices=UNIT_CHOICES, default='PIECE', verbose_name=_('وحدة القياس')
     )

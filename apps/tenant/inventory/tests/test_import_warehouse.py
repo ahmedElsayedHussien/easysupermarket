@@ -7,8 +7,10 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from django.urls import reverse
 
-from apps.tenant.core.tests.factories import build_world, login, make_branch, make_user, make_warehouse
+from apps.tenant.core.tests.factories import (assertInventoryMatchesLedger, build_world, login, make_branch, make_partner,
+                                              make_user, make_warehouse)
 from apps.tenant.inventory.models import Product
+from apps.tenant.partners.models import Partner
 
 HEAD = ['اسم المنتج', 'الباركود', 'سعر البيع', 'سعر التكلفة', 'الكمية', 'القسم', 'الوحدة', 'حد إعادة الطلب', 'المخزن']
 
@@ -92,6 +94,51 @@ class ImportWarehouseTests(TestCase):
         self.assertIn('المخزن', wb.active['I1'].value)
         names = [c.value for c in wb['المخازن']['A'][1:]]
         self.assertIn('مخزن الإسكندرية', names)
+        self.assertIn('المورد الأساسي', wb.active['K1'].value)
+        self.assertIn(self.w.supplier.name, [c.value for c in wb['الموردين']['A'][1:]])
+
+    # --- the primary supplier -------------------------------------------------------------------------------------
+    def test_the_primary_supplier_column(self):
+        other = make_partner('مورد آخر', 'SUPPLIER')
+        head = ['اسم المنتج', 'سعر البيع', 'اسم المورد الأساسي']
+        self._post(xlsx([['صنف م', 10, f' {self.w.supplier.name} '], ['صنف ن', 10, '']], head=head), self.w.warehouse)
+        self.assertEqual(Product.objects.get(name='صنف م').primary_supplier, self.w.supplier)
+        self.assertIsNone(Product.objects.get(name='صنف ن').primary_supplier)
+        # the same products again: what the sheet says replaces it, an empty cell leaves it
+        self._post(xlsx([['صنف م', 10, ''], ['صنف ن', 10, other.name]], head=head), self.w.warehouse)
+        self.assertEqual(Product.objects.get(name='صنف م').primary_supplier, self.w.supplier)
+        self.assertEqual(Product.objects.get(name='صنف ن').primary_supplier, other)
+        assertInventoryMatchesLedger(self)
+
+    def test_an_unknown_supplier_imports_nothing_and_is_named(self):
+        before = Partner.objects.count()
+        head = ['اسم المنتج', 'سعر البيع', 'المورد']
+        for name in ('مورد مش موجود', self.w.customer.name):                      # a customer is no supplier
+            r = self._post(xlsx([['صنف هـ', 10, name]], head=head), self.w.warehouse)
+            self.assertContains(r, name)
+            self.assertFalse(Product.objects.filter(name='صنف هـ').exists())
+        make_partner('مكرر', 'SUPPLIER'), make_partner('مكرر', 'SUPPLIER')
+        self.assertContains(self._post(xlsx([['صنف هـ', 10, 'مكرر']], head=head), self.w.warehouse),
+                            'أكتر من مورد بنفس الاسم')
+        self.assertFalse(Product.objects.filter(name='صنف هـ').exists())
+        self.assertEqual(Partner.objects.count(), before + 2)
+
+    def test_the_product_form_offers_the_suppliers_only(self):
+        from apps.tenant.inventory.forms import ProductForm
+        product = self.w.product
+        field = ProductForm(instance=product).fields['primary_supplier']
+        self.assertIn(self.w.supplier, field.queryset)
+        self.assertNotIn(self.w.customer, field.queryset)
+        url = reverse('inventory:product_update', args=[product.pk])
+        self.assertContains(self.client.get(url), 'name="primary_supplier"')
+        data = {k: v for k, v in ProductForm(instance=product).initial.items() if v is not None and v is not False and v != ''}
+        data.setdefault('barcode', '990011')
+        for partner, valid in ((self.w.supplier, True), (self.w.customer, False)):
+            form = ProductForm({**data, 'primary_supplier': partner.pk}, instance=Product.objects.get(pk=product.pk))
+            self.assertEqual(form.is_valid(), valid, form.errors)
+            if valid:
+                form.save()
+        self.assertEqual(Product.objects.get(pk=product.pk).primary_supplier, self.w.supplier)
 
 
 

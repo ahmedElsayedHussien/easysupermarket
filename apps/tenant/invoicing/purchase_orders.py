@@ -4,14 +4,14 @@
 Suggestion for a warehouse: active stock items at / under their reorder level
 (product.min_stock_level, else SystemSetting.low_stock_threshold). Suggested quantity =
 (max_stock_level, else 2 x reorder level) - stock - quantity still open on purchase orders.
-Supplier = the last supplier the item was bought from; price = last purchase price.
+Supplier = the item's primary supplier (primary_supplier_field); price = last purchase price.
 All quantities are summed by the database (a few grouped queries).
 """
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import DecimalField, F, OuterRef, Subquery, Sum, Value
+from django.db.models import BigIntegerField, DecimalField, F, OuterRef, Subquery, Sum, Value
 from django.db.models.functions import Coalesce, Greatest
 
 from .models import Invoice, InvoiceLine, PurchaseOrder, PurchaseOrderLine
@@ -21,11 +21,26 @@ QTY = DecimalField(max_digits=18, decimal_places=3)
 
 
 def last_supplier(field='partner'):
-    """The supplier a product (the outer row) was last bought from — the suggested orders' and the reports' «المورد
-    الأساسي». ``field``: what to read of the invoice."""
+    """The supplier a product (the outer row) was last bought from. ``field``: what to read of the invoice."""
     return Subquery(InvoiceLine.objects.filter(product=OuterRef('pk'), invoice__invoice_type=Invoice.PURCHASE,
                                                invoice__status=Invoice.POSTED)
                     .order_by('-invoice__date', '-id').values(f'invoice__{field}')[:1])
+
+
+def primary_supplier_field(field=''):
+    """«المورد الأساسي» of a product, as an expression over Product rows — THE rule, for every screen and report: the one
+    chosen on its card, else the last one it was bought from. ``field``: a field of the supplier (default: his id)."""
+    if field:
+        return Coalesce(F(f'primary_supplier__{field}'), last_supplier(f'partner__{field}'))
+    return Coalesce(F('primary_supplier_id'), last_supplier('partner_id'), output_field=BigIntegerField())
+
+
+def primary_supplier(product):
+    """The Partner of the rule above for one product, or None."""
+    from apps.tenant.inventory.models import Product
+    from apps.tenant.partners.models import Partner
+    pk = Product.objects.filter(pk=product.pk).values_list(primary_supplier_field(), flat=True).first()
+    return Partner.objects.filter(pk=pk).first() if pk else None
 
 
 def reorder_suggestions(warehouse):
@@ -46,7 +61,7 @@ def reorder_suggestions(warehouse):
                                                                    Value(ZERO), output_field=QTY)))
                     .values_list('product_id', 'q'))
     products = (Product.objects.filter(is_active=True).exclude(product_type='SERVICE')
-                .annotate(last_supplier_id=last_supplier()).select_related('category'))
+                .annotate(suggested_supplier_id=primary_supplier_field()).select_related('category'))
     from apps.tenant.partners.models import Partner
     rows = []
     for p in products:
@@ -62,7 +77,7 @@ def reorder_suggestions(warehouse):
             continue
         rows.append({'product': p, 'stock': have, 'level': level, 'on_order': on_order.get(p.id) or ZERO,
                      'quantity': need.quantize(Decimal('1')) if need == need.to_integral() else need,
-                     'price': p.last_purchase_price or ZERO, 'supplier_id': p.last_supplier_id})
+                     'price': p.last_purchase_price or ZERO, 'supplier_id': p.suggested_supplier_id})
     suppliers = Partner.objects.in_bulk({r['supplier_id'] for r in rows if r['supplier_id']})
     for r in rows:
         r['supplier'] = suppliers.get(r['supplier_id'])

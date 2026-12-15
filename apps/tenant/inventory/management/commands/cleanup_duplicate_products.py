@@ -122,6 +122,9 @@ class Command(BaseCommand):
         if not primary.category_id and dup.category_id:
             primary.category_id = dup.category_id
             fields.append('category')
+        if not primary.primary_supplier_id and dup.primary_supplier_id:
+            primary.primary_supplier_id = dup.primary_supplier_id
+            fields.append('primary_supplier')
         if fields:
             primary.save(update_fields=fields + ['updated_at'])
 

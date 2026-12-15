@@ -295,6 +295,7 @@ def product_template_download(request):
         "حد إعادة الطلب (اختياري)",
         "المخزن (اختياري)",
         "الماركة (اختياري)",
+        "المورد الأساسي (اختياري)",
     ]
 
     ws.append(headers)
@@ -319,6 +320,7 @@ def product_template_download(request):
         15,
         "",
         "الضحى",
+        "",
     ]
     # صف توضيحي 2: منتج بدون باركود (الخانة فارغة تماماً للتأكيد على أن الباركود اختياري)
     sample_row_2 = [
@@ -330,6 +332,7 @@ def product_template_download(request):
         "حلويات ومخبوزات",
         "قطعة",
         5,
+        "",
         "",
         "",
     ]
@@ -359,6 +362,7 @@ def product_template_download(request):
         'H': 22, # حد إعادة الطلب
         'I': 26, # المخزن
         'J': 20, # الماركة
+        'K': 28, # المورد الأساسي
     }
     for col_letter, width in col_widths.items():
         ws.column_dimensions[col_letter].width = width
@@ -388,6 +392,27 @@ def product_template_download(request):
         dv.prompt = 'اختياري: اتركه فارغاً لاستخدام المخزن المختار في شاشة الاستيراد'
         ws.add_data_validation(dv)
         dv.add('I2:I5000')
+
+    # the suppliers as they are named here + a dropdown on column K
+    from apps.tenant.partners.models import Partner
+    suppliers = list(Partner.objects.filter(partner_type__in=('SUPPLIER', 'BOTH'), is_active=True).order_by('name')
+                     .values_list('name', flat=True))
+    ws_sup = wb.create_sheet('الموردين')
+    ws_sup.views.sheetView[0].rightToLeft = True
+    ws_sup.append(['اسم المورد (يُكتب في عمود المورد الأساسي)'])
+    c = ws_sup.cell(row=1, column=1)
+    c.fill, c.font, c.alignment = header_fill, header_font, center_align
+    for name in suppliers:
+        ws_sup.append([name])
+    ws_sup.column_dimensions['A'].width = 40
+    if suppliers:
+        from openpyxl.worksheet.datavalidation import DataValidation
+        dv = DataValidation(type='list', formula1=f"='الموردين'!$A$2:$A${len(suppliers) + 1}", allow_blank=True,
+                            showErrorMessage=False)
+        dv.promptTitle = 'المورد الأساسي'
+        dv.prompt = 'اختياري: فاضي = آخر مورد اشترينا منه الصنف'
+        ws.add_data_validation(dv)
+        dv.add('K2:K5000')
 
     response = HttpResponse(
         content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -483,6 +508,9 @@ def product_bulk_import(request):
                         col_map['warehouse'] = col_idx
                     elif 'ماركة' in h or 'ماركه' in h or 'براند' in h or 'brand' in h_lower:
                         col_map['brand'] = col_idx               # before «اسم»: «اسم الماركة» is no product name
+                    elif ('مورد' in h or 'supplier' in h_lower) and not any(
+                            x in h_lower for x in ('سعر', 'كود', 'price', 'code')):
+                        col_map['supplier'] = col_idx            # «اسم المورد» is no product name either
                     elif 'اسم' in h or 'product' in h_lower or 'item' in h_lower:
                         col_map['name'] = col_idx
                     elif 'باركود' in h or 'barcode' in h_lower:
@@ -513,6 +541,7 @@ def product_bulk_import(request):
                 'min_stock': 7,
                 'warehouse': 8,
                 'brand': 9,
+                'supplier': 10,
             }
             header_row_idx = 0
 
@@ -541,6 +570,29 @@ def product_bulk_import(request):
                 messages.error(request, 'لم يتم استيراد أي صنف: مخازن غير معروفة (أو لا تتبع فروعك) في عمود "المخزن" — '
                                + '، '.join(unknown[:10]) + (f' ... و{len(unknown) - 10} أخرى' if len(unknown) > 10 else '')
                                + '. اكتب اسم المخزن أو كوده كما هو في البرنامج، أو اترك الخانة فارغة لاستخدام المخزن المختار.')
+                return render(request, 'inventory/product_bulk_import.html', page_ctx)
+
+        # Per-row primary supplier (column "المورد الأساسي"): one of the suppliers, by name — never created here.
+        row_suppliers = {}
+        s_idx = col_map.get('supplier')
+        if s_idx is not None:
+            from apps.tenant.partners.models import Partner
+            by_name = {}
+            for s in Partner.objects.filter(partner_type__in=('SUPPLIER', 'BOTH')):
+                by_name.setdefault(' '.join(s.name.split()).lower(), []).append(s)
+            wrong = []
+            for row_num, r in enumerate(rows[header_row_idx + 1:], start=header_row_idx + 2):
+                if not r or s_idx >= len(r) or r[s_idx] is None or str(r[s_idx]).strip() == '':
+                    continue
+                found = by_name.get(' '.join(str(r[s_idx]).split()).lower(), [])
+                if len(found) == 1:
+                    row_suppliers[row_num] = found[0]
+                else:
+                    wrong.append(f'الصف {row_num}: "{str(r[s_idx]).strip()}"' + (' (أكتر من مورد بنفس الاسم)' if found else ''))
+            if wrong:
+                messages.error(request, 'لم يتم استيراد أي صنف: موردين غير معروفين في عمود "المورد الأساسي" — '
+                               + '، '.join(wrong[:10]) + (f' ... و{len(wrong) - 10} أخرى' if len(wrong) > 10 else '')
+                               + '. اكتب اسم المورد كما هو في البرنامج (أو أضفه الأول)، أو اترك الخانة فارغة.')
                 return render(request, 'inventory/product_bulk_import.html', page_ctx)
 
         warehouse_costs = {}
@@ -647,6 +699,7 @@ def product_bulk_import(request):
 
                         # Warehouse of this row: column "المخزن" (validated above) or the screen's choice
                         row_wh = row_warehouses.get(row_num, warehouse)
+                        supplier = row_suppliers.get(row_num)
     
                         # الباركود: اختياري تماماً
                         raw_barcode = get_col('barcode')
@@ -768,6 +821,9 @@ def product_bulk_import(request):
                                         if brand and not existing_product.brand_id:
                                             existing_product.brand = brand
                                             update_fields.append('brand')
+                                        if supplier:                        # the sheet's choice replaces the card's
+                                            existing_product.primary_supplier = supplier
+                                            update_fields.append('primary_supplier')
                                         if unit_code and not existing_product.unit:
                                             existing_product.unit = unit_code
                                             update_fields.append('unit')
@@ -823,6 +879,7 @@ def product_bulk_import(request):
                                             last_purchase_price=cost_price,
                                             category=category,
                                             brand=brand,
+                                            primary_supplier=supplier,
                                             unit=unit_code,
                                             min_stock_level=min_stock,
                                             is_active=True,

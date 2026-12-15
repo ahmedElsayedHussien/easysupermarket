@@ -52,7 +52,7 @@ class ProductForm(BaseGlassForm):
         model = Product
         fields = [
             'name', 'name_en', 'product_type', 'expense_account', 'has_imei', 'has_serial', 'barcode', 'sku', 'egs_code', 'gpc_code',
-            'category', 'sale_price', 'min_sale_price', 'is_taxable',
+            'category', 'primary_supplier', 'sale_price', 'min_sale_price', 'is_taxable',
             'min_stock_level', 'max_stock_level', 'is_active',
             'allow_negative_stock', 'has_expiry', 'description', 'image'
         ]
@@ -65,6 +65,13 @@ class ProductForm(BaseGlassForm):
         order.remove('brand_name')
         order.insert(order.index('category') + 1 if 'category' in order else len(order), 'brand_name')
         self.order_fields(order)
+        if 'primary_supplier' in self.fields:              # the suppliers in use, and the one it already has
+            from django.db.models import Q
+            field = self.fields['primary_supplier']
+            field.queryset = field.queryset.filter(
+                Q(partner_type__in=('SUPPLIER', 'BOTH'), is_active=True) | Q(pk=self.instance.primary_supplier_id)
+            ).order_by('name')
+            field.empty_label = '— آخر مورد اشترينا منه —'
         if 'barcode' in self.fields:
             self.fields['barcode'].required = True
         if 'expense_account' in self.fields:              # a posting (leaf) expense account

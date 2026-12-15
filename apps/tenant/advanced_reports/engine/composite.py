@@ -144,6 +144,10 @@ class Column:
     text: Callable = None                 # (row, ctx) -> the cell's text
     link: Callable = None                 # (row, ctx) -> a URL or a Selection (a figure of one source: by itself)
     sortable: bool = True
+    branch_label: str = ''                # its name for a branch user, when it is his branch's figure only
+
+    def label_of(self, ctx):
+        return self.branch_label if self.branch_label and ctx['branch_user'] else self.label
 
     @property
     def is_number(self):
@@ -171,6 +175,7 @@ class Composite:
     default_direction = 'desc'
     search_fields = ()
     notes = ()
+    branch_note = ''                      # under the table, when the figures are one branch's
 
     def allowed(self, user):
         return all(user.has_perm(p) for p in self.permissions)
@@ -195,7 +200,7 @@ class Composite:
     def context(self, request, params):
         """The choices from the URL, cleaned: anything unknown falls back to the default. A branch user's branch is
         his own whatever the URL says; an admin's is the header's, else the chosen one."""
-        from apps.tenant.core.access import get_branch_scope, is_branch_unassigned
+        from apps.tenant.core.access import get_allowed_branch_ids, get_branch_scope, is_branch_unassigned
         period = params.get('period')
         if period not in dict(periods.PERIODS):
             period = 'this_month'
@@ -212,6 +217,7 @@ class Composite:
         ctx = {'request': request, 'user': request.user, 'today': timezone.localdate(), 'period': period,
                'date_from': date_from, 'date_to': date_to, 'days': (date_to - date_from).days + 1, 'scope': scope,
                'unassigned': unassigned, 'branch': branch, 'q': (params.get('q') or '').strip()[:100],
+               'branch_user': get_allowed_branch_ids(request) is not None,
                'branch_ids': [] if unassigned else [branch] if branch else None}
         shown = self.visible_filters(request.user, ctx)
         for f in self.filters:

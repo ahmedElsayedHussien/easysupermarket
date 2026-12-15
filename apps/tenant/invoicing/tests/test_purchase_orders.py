@@ -36,6 +36,23 @@ class PurchaseOrderTests(TestCase):
             if any(r['product'] == self.p for r in reorder_suggestions(self.w.warehouse)) else None
         self.assertIsNone(row)                                          # already on order
 
+    def test_the_primary_supplier_is_the_cards_else_the_last_one(self):
+        from apps.tenant.core.tests.factories import assertInventoryMatchesLedger, make_invoice, make_partner
+        from apps.tenant.invoicing.purchase_orders import primary_supplier
+        a, b = self.w.supplier, make_partner('مورد ب', 'SUPPLIER')
+
+        def suggested():
+            return next(r for r in reorder_suggestions(self.w.warehouse) if r['product'] == self.p)['supplier']
+        self.assertIsNone(primary_supplier(self.p))                     # never bought, none chosen
+        make_invoice(self.w, invoice_type='PURCHASE', lines=[(self.p, 1, D('60'))], partner=a)
+        self.assertEqual(primary_supplier(self.p), a)
+        make_invoice(self.w, invoice_type='PURCHASE', lines=[(self.p, 1, D('60'))], partner=b)
+        self.assertEqual((primary_supplier(self.p), suggested()), (b, b))
+        self.p.primary_supplier = a
+        self.p.save()
+        self.assertEqual((primary_supplier(self.p), suggested()), (a, a))
+        assertInventoryMatchesLedger(self)
+
     def test_create_receive_partial_then_full(self):
         self.client.post(reverse('invoicing:purchase_order_create'), {
             'supplier': self.w.supplier.id, 'warehouse': self.w.warehouse.id,

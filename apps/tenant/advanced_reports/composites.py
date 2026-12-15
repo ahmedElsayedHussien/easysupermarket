@@ -63,7 +63,7 @@ class ProductCover(Composite):
     search_fields = ('name', 'barcode')
     default_sort, default_direction = 'cover_days', 'asc'
     notes = ('الكميات بالوحدة الأساسية، والرصيد من غير مخازن التوالف.',
-             'المورد الأساسي = آخر مورد اشترينا منه الصنف (نفس قاعدة اقتراح أوامر الشراء).')
+             'المورد الأساسي من كارت الصنف، ولو فاضي فآخر مورد اشترينا منه (نفس قاعدة اقتراح أوامر الشراء).')
     columns = (
         Column('name', 'الصنف', 'text', field='name'),
         Column('category', 'القسم', 'text', field='category__name'),
@@ -102,10 +102,10 @@ class ProductCover(Composite):
         return qs
 
     def prepare(self, qs, ctx):
-        from apps.tenant.invoicing.purchase_orders import last_supplier
-        qs = qs.annotate(_supplier_name=last_supplier('partner__name'))
+        from apps.tenant.invoicing.purchase_orders import primary_supplier_field
+        qs = qs.annotate(_supplier_name=primary_supplier_field('name'))
         if ctx['supplier']:
-            qs = qs.annotate(_supplier=last_supplier()).filter(_supplier=ctx['supplier'])
+            qs = qs.annotate(_supplier=primary_supplier_field()).filter(_supplier=ctx['supplier'])
         return qs
 
     def restrict(self, qs, ctx, keys):
@@ -161,7 +161,7 @@ def _late(row, ctx):
 
 
 def _over_limit(row, ctx):
-    return ctx['branch_ids'] is None and row.credit_limit > 0 and row.net_ledger > row.credit_limit
+    return ctx['branch_ids'] is None and row.credit_limit > 0 and row.customer_ledger > row.credit_limit
 
 
 class PartnerPicture(Composite):
@@ -198,7 +198,8 @@ class PartnerPicture(Composite):
 def debt_columns(side, sign):
     """The figures of today: the ledger's balance, and the allocation service's debts — the due schedule's."""
     return (
-        Column('balance', 'الرصيد من الكشف', expr=lambda ctx: _dec(F('net_ledger') * _number(sign)), link=_statement),
+        Column('balance', 'الرصيد', branch_label='رصيد فرعك', link=_statement,
+               expr=lambda ctx: _dec(F('net_ledger') * _number(sign))),
         Column('overdue', 'المستحق', expr=lambda ctx: F('debt_overdue'), link=_debt_link(side, 'overdue')),
         Column('not_due', 'غير المستحق', expr=lambda ctx: _dec(F('debt_open') - F('debt_overdue')),
                link=_debt_link(side, 'not_due')),
@@ -218,6 +219,7 @@ class CustomerPicture(PartnerPicture):
     activity = ('net_sales', 'returns', 'collected', 'overdue', 'not_due', 'on_account')
     notes = ('المستحق وغير المستحق وتحت الحساب بنفس أرقام «جدول الاستحقاقات».',
              'المتبقي من الحد بيتحسب على رصيد العميل في كل الفروع، فمش بيظهر جوه فرع واحد.')
+    branch_note = 'الرصيد الكامل للعميل في كشف الحساب'
     columns = (
         Column('name', 'العميل', 'text', field='name'),
         Column('net_sales', 'المبيعات الصافية', 'money',
@@ -231,9 +233,10 @@ class CustomerPicture(PartnerPicture):
         *debt_columns('SALE', 1),
         Column('limit', 'الحد الائتماني', total=False, expr=lambda ctx: Case(
             When(credit_limit__gt=0, then=_dec(F('credit_limit'))), default=NONE, output_field=DEC)),
-        # what the sale screen calls «المتاح» (office_sale.customer_panel): on the customer's whole balance
+        # what the sale screen calls «المتاح» (office_sale.customer_panel): on the customer's whole balance,
+        # the one check_credit_limit judges by
         Column('limit_left', 'المتبقي من الحد', total=False, expr=lambda ctx: NONE if ctx['branch_ids'] is not None
-               else Case(When(credit_limit__gt=0, then=Greatest(_dec(F('credit_limit') - F('net_ledger')), ZERO,
+               else Case(When(credit_limit__gt=0, then=Greatest(_dec(F('credit_limit') - F('customer_ledger')), ZERO,
                                                                 output_field=DEC)),
                          default=NONE, output_field=DEC)),
         Column('terms', 'شروط السداد', 'text', text=lambda row, ctx: _terms(row), sortable=False),
@@ -258,10 +261,15 @@ class CustomerPicture(PartnerPicture):
             qs = qs.filter(sales_rep=ctx['rep'])
         return qs
 
+    def prepare(self, qs, ctx):
+        from apps.tenant.partners.balances import with_customer_balance
+        qs = super().prepare(qs, ctx)
+        return qs if ctx['branch_ids'] is not None else with_customer_balance(qs)      # the limit: company-wide only
+
     def restrict(self, qs, ctx, keys):
         qs = super().restrict(qs, ctx, keys)
         if ctx['over']:
-            qs = qs.filter(credit_limit__gt=0, net_ledger__gt=F('credit_limit'))
+            qs = qs.filter(credit_limit__gt=0, customer_ledger__gt=F('credit_limit'))
         return qs
 
 
@@ -274,6 +282,7 @@ class SupplierPicture(PartnerPicture):
     side, types = 'PURCHASE', ('SUPPLIER', 'BOTH')
     activity = ('net_purchases', 'returns', 'paid', 'overdue', 'not_due', 'on_account')
     notes = ('المستحق وغير المستحق وتحت الحساب بنفس أرقام «جدول الاستحقاقات».',)
+    branch_note = 'الرصيد الكامل للمورد في كشف الحساب'
     columns = (
         Column('name', 'المورد', 'text', field='name'),
         Column('net_purchases', 'المشتريات الصافية', 'money',

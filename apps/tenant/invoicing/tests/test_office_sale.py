@@ -12,7 +12,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from apps.tenant.core.tests.factories import (add_perms, assertInventoryMatchesLedger, build_world, login,
-                                              make_invoice, make_partner, make_user, make_warehouse, system_settings)
+                                              make_branch, make_invoice, make_partner, make_user, make_warehouse,
+                                              system_settings)
 from apps.tenant.invoicing.models import Invoice
 from apps.tenant.invoicing.office_sale import office_sale_warehouses, post_office_sale, save_office_sale
 
@@ -249,6 +250,25 @@ class CreditLimitTests(OfficeSaleBase):
         with self.assertRaisesMessage(ValidationError, 'حد الائتمان (50.00)'):
             post_office_sale(draft, self.user)                                        # 28.24 + 27.36 > 50
         self.assertEqual(Invoice.objects.get(pk=draft.pk).status, Invoice.DRAFT)
+        assertInventoryMatchesLedger(self)
+
+    def test_the_limit_is_on_the_whole_balance_of_every_branch(self):
+        from apps.tenant.invoicing.credit_control import check_credit_limit
+        from apps.tenant.partners.balances import with_net_balance
+        b2 = make_branch('فرع تاني')
+        wh2 = make_warehouse(b2, 'مخزن تاني')
+        make_invoice(self.w, 'PURCHASE', lines=[(self.w.product, 10, 1)], branch=b2, warehouse=wh2)
+        make_invoice(self.w, lines=[(self.w.product, 2, 10)], payment_type='CREDIT', branch=b2, warehouse=wh2)
+        customer = self.w.customer.__class__.objects.get(pk=self.w.customer.pk)
+        here = with_net_balance(customer.__class__.objects.filter(pk=customer.pk),
+                                branch_ids=[self.w.branch.pk]).get().net_ledger
+        self.assertEqual((here, customer.customer_balance), (D('10'), D('30')))       # 10 here + 20 there
+        check_credit_limit(customer, D('20'))                                          # 30 + 20 = the limit
+        with self.assertRaisesMessage(ValidationError, 'رصيده الحالي 30.00'):
+            check_credit_limit(customer, D('20.01'))                                   # 10 + 20.01 would have passed
+        sale = self.save(lines=[{'product_id': self.w.product.pk, 'qty': '3'}])       # 27.36: 37.36 of this branch
+        with self.assertRaisesMessage(ValidationError, 'حد الائتمان (50.00)'):
+            post_office_sale(sale, self.user)
         assertInventoryMatchesLedger(self)
 
     def test_posting_locks_the_customer_row(self):

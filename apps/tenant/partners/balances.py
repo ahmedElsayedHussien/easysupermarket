@@ -62,6 +62,22 @@ def with_net_balance(qs, as_of=None, branch_ids=None):
     return qs.annotate(net_ledger=net('receivable_account') + payable + other)
 
 
+def with_customer_balance(qs):
+    """A Partner queryset with ``customer_ledger``: Partner.customer_balance in the database — his customer account only
+    (not what we owe him as a supplier), of every branch. What check_credit_limit judges by."""
+    from django.db.models import Case, DecimalField, F, OuterRef, Q, Subquery, Value, When
+    from django.db.models.functions import Coalesce
+    from apps.tenant.accounting.models import JournalItem
+    money = DecimalField(max_digits=24, decimal_places=8)
+    unified = Q(partner_type__in=('CUSTOMER', 'BOTH')) & (Q(payable_account=None) | ~Q(account=F('payable_account')))
+    qs = qs.annotate(_customer_account=Case(
+        When(receivable_account__isnull=False, then=F('receivable_account_id')),
+        When(unified, then=F('account_id')), default=Value(None)))
+    rows = (JournalItem.objects.filter(entry__status='POSTED', account_id=OuterRef('_customer_account'))
+            .order_by().values('account_id').annotate(_n=Sum('debit') - Sum('credit')).values('_n'))
+    return qs.annotate(customer_ledger=Coalesce(Subquery(rows, output_field=money), Value(ZERO), output_field=money))
+
+
 def account_nets(account_ids, as_of=None, before=None):
     """{account_id: Σ debit − Σ credit} over POSTED entries (optionally dated ≤ as_of / < before)."""
     from apps.tenant.accounting.models import JournalItem
