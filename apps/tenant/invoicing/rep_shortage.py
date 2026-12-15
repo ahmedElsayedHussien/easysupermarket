@@ -2,7 +2,8 @@
 فاتورة عجز المندوب.
 
 The warehouse counts the rep's van (or his «توالف العربية») and something is missing: the accountant sells the
-missing goods to the «عجز مبيعات» cash customer, from that store, at the normal sale price (never below cost).
+missing goods to the «عجز مبيعات» cash customer, from that store, at the normal sale price — the branch's or the
+product's, never a price list's (never below cost).
 It is an ordinary SALE confirmed through confirm_invoice: the goods leave at their FIFO cost (COGS), the money
 lands in the rep's cash box and stays his to hand over — or is charged to him on the existing hand-over screen
 (Dr 1135, a loan deducted from his salary). One invoice per store. A count shortage of an unloading
@@ -39,17 +40,15 @@ def open_shortages(rep, product_ids=None):
 
 
 def stock_rows(rep, source):
-    """[{product, qty, price, cost}] of the chosen store, priced by the pricing engine (normal sale price)."""
+    """[{product, qty, price, cost}] of the chosen store, at the normal sale price (sale_rules.shortage_unit_price)."""
     from apps.tenant.inventory.models import Product
-    from apps.tenant.partners.models import rep_shortage_partner
     from .van_services import van_stock
-    from .sale_rules import unit_price_for
+    from .sale_rules import shortage_unit_price
     warehouse = source_warehouse(rep, source)
     stock = van_stock(warehouse)
-    partner = rep_shortage_partner()
     rows = []
     for p in Product.objects.filter(pk__in=list(stock)).order_by('name'):
-        price, _min = unit_price_for(p, None, partner, warehouse.branch, Decimal('1'))
+        price = shortage_unit_price(p, warehouse.branch)
         rows.append({'product': p, 'qty': stock[p.id], 'price': money(price),
                      'cost': unit(p.get_average_cost(warehouse) or ZERO)})
     return rows
@@ -62,7 +61,7 @@ def create_shortage_invoice(rep, source, rows, user=None, unloading_line_ids=())
     from apps.tenant.services.invoice_service import confirm_invoice
     from .models import Invoice, InvoiceLine, SalesRep, UnloadingOrderLine
     from .van_services import _dec, rep_name, van_stock
-    from .sale_rules import unit_price_for
+    from .sale_rules import shortage_unit_price
     warehouse = source_warehouse(rep, source)
     if not rep.treasury_id:
         raise ValidationError('المندوب مالوش خزنة.')
@@ -83,7 +82,7 @@ def create_shortage_invoice(rep, source, rows, user=None, unloading_line_ids=())
             if qty > (stock.get(product.id) or ZERO):
                 raise ValidationError(f'"{product.name}": الكمية ({qty.normalize():f}) أكبر من رصيد '
                                       f'{warehouse.name} ({(stock.get(product.id) or ZERO).normalize():f}).')
-            normal, _min = unit_price_for(product, None, partner, warehouse.branch, qty)
+            normal = shortage_unit_price(product, warehouse.branch)
             price = money(_dec(r.get('price'), product.name)) if r.get('price') not in (None, '') else money(normal)
             cost = unit(product.get_average_cost(warehouse) or ZERO)
             if price < cost:

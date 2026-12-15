@@ -55,6 +55,13 @@ def unit_price_for(product, puom, partner, branch, quantity):
     return unit(price), unit(min_price)
 
 
+def shortage_unit_price(product, branch):
+    """The price of ONE base unit on a rep's shortage invoice (REP_SHORTAGE): the rep's branch price, else the
+    product's — never a price list (customer, sector or general): an offer for the customers is not the rep's.
+    The shortage invoice prices with this only (rep_shortage)."""
+    return unit(Decimal(str(product.get_price_for_branch(branch) or 0)))
+
+
 def is_generic_cash_customer(partner):
     """True when there is no real customer: no partner, or the walk-in «عميل نقدي» (Partner.is_cash_customer)."""
     from apps.tenant.partners.models import is_generic_cash_partner

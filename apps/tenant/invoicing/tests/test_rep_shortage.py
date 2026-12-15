@@ -153,6 +153,28 @@ class ShortageInvoiceTests(VanBase):
         self.assertEqual(ledger('1135') - before['1135'], D('75'))
         self.assertEqual(EmployeeLoan.objects.filter(employee=self.rep.employee).latest('id').amount, D('75'))
 
+    def test_the_price_lists_never_touch_the_shortage_price(self):
+        """A 20% general offer is on (and a list of the shortage customer himself): the rep pays the normal price,
+        a customer buying at the same time gets the offer."""
+        from apps.tenant.inventory.models import ProductBranch
+        from apps.tenant.invoicing.rep_shortage import stock_rows
+        from apps.tenant.pricing.models import PriceList, PriceListItem
+        self.load(10, cost=4)
+        for kind, partner, off in ((PriceList.GENERAL, None, '20'), (PriceList.CUSTOMER, rep_shortage_partner(), '50')):
+            plist = PriceList.objects.create(name=f'عرض {off}', list_type=kind, partner=partner)
+            PriceListItem.objects.create(price_list=plist, product=self.w.product, discount_percentage=D(off),
+                                         pricing_method=PriceListItem.DISCOUNT)
+        normal = self.w.product.sale_price
+        self.assertEqual([r['price'] for r in stock_rows(self.rep, 'VAN')], [normal])
+        self.assertEqual(self.shortage('VAN', 1).lines.get().unit_price, normal)
+        sold = van.price_cart(self.rep, self.rep_user, [{'product_id': self.w.product.id, 'qty': '1'}],
+                              partner=self.w.customer)
+        self.assertEqual(sold['lines'][0]['price'], normal * D('0.8'))
+        ProductBranch.objects.update_or_create(product=self.w.product, branch=self.rep.van_warehouse.branch,
+                                               defaults={'sale_price': D('12'), 'min_sale_price': D('0')})  # the branch's own price
+        self.assertEqual(self.shortage('VAN', 1).lines.get().unit_price, D('12'))
+        assertInventoryMatchesLedger(self)
+
     def test_damaged_store_shortage(self):
         self.load(3, cost=10)
         self.to_damaged(3)
