@@ -69,7 +69,7 @@ def _choices(request):
     compare = g.get('compare', 'none')
     if compare not in dict(periods.compares_for(mode)):
         compare = 'none'
-    branch = g.get('branch', '') if kind in ('income', 'trial') else ''
+    branch = g.get('branch', '') if kind in ('income', 'trial', 'balance') else ''
     if restricted:
         branch, columns = str(_own_branch(request)), ('' if columns == 'branch' else columns)
     if branch and branch != st.NO_BRANCH and not branch.isdigit():
@@ -119,9 +119,9 @@ def _statement(c):
             year_end = c['date_to'].replace(month=1, day=1) - datetime.timedelta(days=1)
             dates += [d for d in (month_end, year_end) if d not in dates]
         other = _compare_range(c) if c['compare'] != 'none' else None
-        data = st.statement_balance(c['date_to'], dates, c['zero'])
+        data = st.statement_balance(c['date_to'], dates, c['zero'], _branch_arg(c))
         if other:
-            prev = st.statement_balance(other[1], None, c['zero'])
+            prev = st.statement_balance(other[1], None, c['zero'], _branch_arg(c))
             data['compare'] = {'from': None, 'to': other[1],
                                'values': {_line_key(l): l['values'][0] for l in prev['lines']}}
         return data
@@ -222,6 +222,65 @@ def statements(request):
     from apps.tenant.core.company import company_profile
     ctx['company_name'] = company_profile(request).get('name') or ''
     return render(request, 'advanced_reports/statements.html', ctx)
+
+
+# --- «النسب المالية» -----------------------------------------------------------------------------------------------
+UNITS = {'times': lambda v: f'{v:,.2f}', 'pct': lambda v: f'{v:,.1f}%', 'days': lambda v: f'{v:,.1f} يوم'}
+
+
+def _ratio_row(ratio, branch, restricted):
+    """A ratio for the screen: its figure, the previous period's and the change, and each figure it is computed from
+    with its link to the statement's own line (a branch-restricted user opens the income statement only)."""
+    show = UNITS[ratio['unit']]
+    value, prev = ratio['value'], ratio['prev']
+    row = {**ratio, 'text': '—' if value is None else show(value), 'prev_text': '—' if prev is None else show(prev),
+           'change': '', 'tone': 'neutral', 'parts': []}
+    if value is not None and prev is not None and value != prev:
+        row['change'] = f'{"▲" if value > prev else "▼"} {show(abs(value - prev))}'
+        if ratio['better'] != 'neutral':
+            row['tone'] = 'good' if (value > prev) == (ratio['better'] == 'up') else 'bad'
+    for p in ratio['parts']:
+        link = ''
+        if p.kind == 'income' or p.kind == 'balance' and not restricted:
+            params = {'kind': p.kind, 'period': 'custom', 'date_to': p.date_to.isoformat()}
+            if p.date_from:
+                params['date_from'] = p.date_from.isoformat()
+            if branch:
+                params['branch'] = branch
+            link = reverse('advanced_reports:statements') + '?' + urlencode(params) + (f'#line-{p.line}' if p.line
+                                                                                       else '')
+        row['parts'].append({'label': p.label, 'link': link,
+                             'text': fmt(p.value, 'money') if p.kind or p.value % 1 else f'{p.value:,.0f}'})
+    return row
+
+
+@reports_user
+def statements_ratios(request):
+    """«النسب المالية»: the period's ratios beside the period's before it (accounting.ratios, off the statements)."""
+    if not request.user.has_perm(PERMISSION):
+        messages.error(request, 'مالكش صلاحية على القوائم المالية.')
+        return redirect('advanced_reports:index')
+    from apps.tenant.accounting.ratios import financial_ratios
+    from apps.tenant.core.models import Branch
+    g = request.GET
+    period = g.get('period') if g.get('period') in dict(periods.PERIODS) else 'this_year'
+    date_from, date_to = periods.resolve(period, g.get('date_from'), g.get('date_to'))
+    if date_to < date_from:
+        date_from, date_to = date_to, date_from
+    restricted = _restricted(request)
+    branch = str(_own_branch(request)) if restricted else g.get('branch', '')
+    if branch != st.NO_BRANCH and not (branch.isascii() and branch.isdigit() and len(branch) < 9):
+        branch = ''
+    previous = periods.compare_period(date_from, date_to, 'previous')
+    branches = list(Branch.objects.filter(is_active=True).order_by('name').values_list('pk', 'name'))
+    name = {str(pk): f'فرع {label}' for pk, label in branches}.get(branch, '')
+    return render(request, 'advanced_reports/ratios.html', {
+        'title': 'النسب المالية', 'periods': periods.PERIODS, 'previous': previous, 'no_branch': st.NO_BRANCH,
+        'c': {'period': period, 'date_from': date_from, 'date_to': date_to, 'branch': branch,
+              'restricted': restricted},
+        'branches': branches, 'branch_name': 'من غير فرع' if branch == st.NO_BRANCH else name,
+        'ratios': [_ratio_row(r, branch, restricted)
+                   for r in financial_ratios(date_from, date_to, previous, branch or None)]})
 
 
 @reports_user

@@ -31,6 +31,37 @@ def _accounts(partner):
     return cust, supp
 
 
+def with_net_balance(qs, as_of=None, branch_ids=None):
+    """A Partner queryset with ``net_ledger``: Σ debit − Σ credit on his accounts (the same as _accounts) — what his
+    statement ends with (services.get_partner_full_statement), in the database. ``branch_ids``: the entries of these
+    branches only (None: all)."""
+    from django.db.models import Case, DecimalField, F, OuterRef, Q, Subquery, Value, When
+    from django.db.models.functions import Coalesce
+    from apps.tenant.accounting.models import JournalItem
+    money = DecimalField(max_digits=24, decimal_places=8)
+    # the one account of both sides stands for a missing receivable / payable account
+    unified = Case(When(Q(receivable_account=None, partner_type__in=('CUSTOMER', 'BOTH'))
+                        | Q(payable_account=None, partner_type__in=('SUPPLIER', 'BOTH')), then=F('account_id')),
+                   default=Value(None))
+    items = JournalItem.objects.filter(entry__status='POSTED')
+    if as_of is not None:
+        items = items.filter(entry__date__lte=as_of)
+    if branch_ids is not None:
+        items = items.filter(entry__branch_id__in=list(branch_ids))
+
+    def net(account):
+        rows = (items.filter(account_id=OuterRef(account)).order_by().values('account_id')
+                .annotate(_n=Sum('debit') - Sum('credit')).values('_n'))
+        return Coalesce(Subquery(rows, output_field=money), Value(ZERO), output_field=money)
+    qs = qs.annotate(_unified_account=unified)
+    other = Case(When(Q(_unified_account=None) | Q(_unified_account=F('receivable_account'))
+                      | Q(_unified_account=F('payable_account')), then=Value(ZERO)),
+                 default=net('_unified_account'), output_field=money)
+    payable = Case(When(payable_account=F('receivable_account'), then=Value(ZERO)), default=net('payable_account'),
+                   output_field=money)
+    return qs.annotate(net_ledger=net('receivable_account') + payable + other)
+
+
 def account_nets(account_ids, as_of=None, before=None):
     """{account_id: Σ debit − Σ credit} over POSTED entries (optionally dated ≤ as_of / < before)."""
     from apps.tenant.accounting.models import JournalItem

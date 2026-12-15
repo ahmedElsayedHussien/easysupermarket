@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<div class="content-header">
+    <div class="content-title">
+        <h1>🧩 {{ title }}</h1>
+        <p>الحركة من {{ ctx.date_from|date:"Y-m-d" }} إلى {{ ctx.date_to|date:"Y-m-d" }} ({{ ctx.days }} يوم) — الأرصدة النهارده {{ ctx.today|date:"Y-m-d" }}{% if ctx.scope %} — فرع {{ ctx.scope.name }}{% endif %}</p>
+    </div>
+    <div class="content-actions">
+        <a href="{% url 'advanced_reports:index' %}" class="btn btn-orange">⬅️ تقارير متقدمة</a>
+        {% if result %}<a href="{{ export_url }}" class="btn btn-success">📊 Excel</a>{% endif %}
+        <button onclick="window.print()" class="btn btn-primary">🖨️ طباعة</button>
+    </div>
+</div>
+
+<form method="get" class="card builder-card" style="margin-bottom: 1rem;" id="composite-form">
+    {% if saved_report %}<input type="hidden" name="saved" value="{{ saved_report.pk }}">{% endif %}
+    <input type="hidden" name="sort" value="{{ ctx.sort }}"><input type="hidden" name="dir" value="{{ ctx.direction }}">
+    <div style="display: flex; gap: .75rem; flex-wrap: wrap; align-items: flex-end;">
+        <div class="form-group"><label class="form-label">الفترة</label>
+            <select name="period" class="form-control">
+                {% for k, lbl in periods %}<option value="{{ k }}" {% if k == ctx.period %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
+            </select></div>
+        <div class="form-group"><label class="form-label">من (لـ «من - إلى»)</label><input type="date" name="date_from" class="form-control" value="{{ ctx.date_from|date:'Y-m-d' }}"></div>
+        <div class="form-group"><label class="form-label">إلى</label><input type="date" name="date_to" class="form-control" value="{{ ctx.date_to|date:'Y-m-d' }}"></div>
+        {% if branches %}<div class="form-group"><label class="form-label">الفرع</label>
+            <select name="branch" class="form-control">
+                <option value="">كل الفروع</option>
+                {% for pk, name in branches %}<option value="{{ pk }}" {% if pk == ctx.branch %}selected{% endif %}>{{ name }}</option>{% endfor %}
+            </select></div>{% endif %}
+        {% for b in filters %}
+        {% if b.f.kind == 'select' %}<div class="form-group"><label class="form-label">{{ b.f.label }}</label>
+            <select name="{{ b.f.key }}" class="form-control">
+                <option value="">الكل</option>
+                {% for v, lbl in b.options %}<option value="{{ v }}" {% if v == b.value %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
+            </select></div>
+        {% elif b.f.kind == 'number' %}<div class="form-group" style="width: 150px;"><label class="form-label">{{ b.f.label }}</label>
+            <input type="number" min="0" name="{{ b.f.key }}" class="form-control" value="{{ b.value|default_if_none:'' }}"></div>
+        {% endif %}{% endfor %}
+        <div class="form-group" style="flex: 1; min-width: 160px;"><label class="form-label">بحث</label>
+            <input type="text" name="q" class="form-control" value="{{ ctx.q }}" placeholder="{{ report.row_label }}..."></div>
+        {% for b in filters %}{% if b.f.kind == 'flag' %}
+        <label style="display: inline-flex; gap: .3rem; align-items: center;"><input type="checkbox" name="{{ b.f.key }}" value="1" {% if b.value %}checked{% endif %}> {{ b.f.label }}</label>
+        {% endif %}{% endfor %}
+        <button type="submit" class="btn btn-primary">عرض</button>
+    </div>
+    {% if report.notes %}<ul style="margin: .75rem 0 0; padding-inline-start: 1.2rem; color: var(--text-muted); font-size: .85rem;">{% for n in report.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
+</form>
+
+{% if result %}
+<div class="card">
+    <div style="padding: .25rem .5rem; color: var(--text-muted);">{{ result.count }} صف — دوس على اسم العمود للترتيب، وعلى الرقم علشان تشوف تفاصيله</div>
+    <div class="table-container">
+    <table class="data-table" id="composite-table">
+        <thead><tr>
+            {% for h in heads %}<th{% if h.num %} style="text-align: left;"{% endif %}>{% if h.url %}<a href="{{ h.url }}" style="color: inherit;">{{ h.label }} {{ h.arrow }}</a>{% else %}{{ h.label }}{% endif %}</th>{% endfor %}
+        </tr></thead>
+        <tbody>
+        {% for r in rows %}<tr>
+            {% for cell in r %}<td{% if cell.num %} class="en" style="text-align: left;"{% endif %} data-col="{{ cell.key }}">{% if cell.link %}<a href="{{ cell.link }}">{{ cell.text }}</a>{% else %}{{ cell.text }}{% endif %}</td>{% endfor %}
+        </tr>{% empty %}<tr><td colspan="{{ heads|length }}" style="text-align: center; padding: 2rem;">مفيش بيانات بالاختيارات دي</td></tr>{% endfor %}
+        </tbody>
+        <tfoot><tr style="font-weight: bold;">
+            {% for cell in totals %}<td{% if cell.num %} class="en" style="text-align: left;"{% endif %}>{{ cell.text }}</td>{% endfor %}
+        </tr></tfoot>
+    </table>
+    </div>
+    {% if result.pages > 1 %}
+    <div class="pagination" style="margin-top: 1rem; display: flex; gap: .5rem; justify-content: center;">
+        {% if result.page > 1 %}<a href="?{{ query }}&page={{ result.page|add:'-1' }}" class="btn btn-sm btn-secondary">السابق</a>{% endif %}
+        <span class="btn btn-sm">صفحة {{ result.page }} من {{ result.pages }}</span>
+        {% if result.page < result.pages %}<a href="?{{ query }}&page={{ result.page|add:'1' }}" class="btn btn-sm btn-secondary">التالي</a>{% endif %}
+    </div>
+    {% endif %}
+</div>
+{% endif %}
+
+{% if saved_report and saved_report.owner_id == request.user.pk %}
+<form method="post" action="{% url 'advanced_reports:saved_update' saved_report.pk %}" class="card builder-card" style="margin-top: 1rem; display: flex; gap: .75rem; align-items: flex-end; flex-wrap: wrap;">
+    {% csrf_token %}<input type="hidden" name="query" value="{{ query }}">
+    <div class="form-group" style="min-width: 240px;"><label class="form-label">التقرير المحفوظ</label><input type="text" name="name" class="form-control" maxlength="150" value="{{ saved_report.name }}" required></div>
+    {% if can_share %}<label style="display: inline-flex; gap: .3rem; align-items: center;"><input type="checkbox" name="shared" value="1" {% if saved_report.shared %}checked{% endif %}> للشركة كلها</label>{% endif %}
+    <button type="submit" name="action" value="update" class="btn btn-success">💾 حفظ التعديلات</button>
+    <button type="submit" name="action" value="rename" class="btn btn-secondary">✏️ غيّر الاسم بس</button>
+</form>
+{% endif %}
+<form method="post" action="{% url 'advanced_reports:save' %}" class="card builder-card" style="margin-top: 1rem; display: flex; gap: .75rem; align-items: flex-end; flex-wrap: wrap;">
+    {% csrf_token %}<input type="hidden" name="dataset" value="{{ dataset }}"><input type="hidden" name="query" value="{{ query }}">
+    <div class="form-group" style="min-width: 240px;"><label class="form-label">{% if saved_report %}احفظ كتقرير جديد{% else %}احفظ كتقرير مفضل{% endif %}</label><input type="text" name="name" class="form-control" maxlength="150" placeholder="اسم التقرير" required></div>
+    {% if can_share %}<label style="display: inline-flex; gap: .3rem; align-items: center;"><input type="checkbox" name="shared" value="1"> للشركة كلها</label>{% endif %}
+    <button type="submit" class="btn btn-success">💾 احفظ</button>
+</form>
+<style>@media print { .builder-card, .content-actions, .pagination { display: none !important; } }</style>
+{% endblock %}

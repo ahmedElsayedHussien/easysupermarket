@@ -8,6 +8,7 @@
     </div>
     <div class="content-actions">
         <a href="{% url 'advanced_reports:index' %}" class="btn btn-orange">⬅️ تقارير متقدمة</a>
+        <a href="{% url 'advanced_reports:statements_ratios' %}" class="btn btn-secondary">📐 النسب المالية</a>
         <a href="{{ excel_url }}" class="btn btn-success">📊 Excel</a>
         <button onclick="window.print()" class="btn btn-primary">🖨️ طباعة</button>
     </div>
@@ -38,7 +39,7 @@
             <select name="level" class="form-control">
                 {% for k, lbl in levels %}<option value="{{ k }}" {% if k == c.level %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
             </select></div>{% endif %}
-        {% if c.kind == 'income' or c.kind == 'trial' %}{% if not c.restricted %}<div class="form-group"><label class="form-label">الفرع</label>
+        {% if c.kind != 'cash' %}{% if not c.restricted %}<div class="form-group"><label class="form-label">الفرع</label>
             <select name="branch" class="form-control">
                 <option value="">كل الفروع</option>
                 {% for pk, name in branches %}<option value="{{ pk }}" {% if c.branch == pk|stringformat:'s' %}selected{% endif %}>{{ name }}</option>{% endfor %}
@@ -93,7 +94,7 @@
         </tr></thead>
         <tbody>
         {% for r in rows %}
-        <tr class="st-{{ r.kind }}" data-key="{{ r.key }}" data-parent="{{ r.parent }}"{% if r.hidden %} hidden{% endif %}>
+        <tr class="st-{{ r.kind }}" id="line-{{ r.key }}" data-key="{{ r.key }}" data-parent="{{ r.parent }}"{% if r.hidden %} hidden{% endif %}>
             <td style="padding-inline-start: {{ r.level }}.2rem;">
                 {% if r.has_children and r.kind != 'total' %}<button type="button" class="st-toggle" data-key="{{ r.key }}" aria-label="فتح / قفل">▾</button>{% endif %}
                 {{ r.label }}
@@ -168,6 +169,7 @@ document.querySelectorAll('.st-toggle').forEach(function (b) {
 .st-section td { font-weight: bold; background: rgba(127,127,127,.06); }
 .st-total td { font-weight: 800; border-top: 2px solid var(--border-bright, #888); }
 .st-toggle { background: none; border: 0; cursor: pointer; color: inherit; padding: 0 .25rem; }
+#st-table tr:target td { background: rgba(250, 204, 21, .3); }
 .st-print-head { display: none; }
 @media print {
   .builder-card, .content-actions, .alert, .st-toggle, .content-header { display: none !important; }

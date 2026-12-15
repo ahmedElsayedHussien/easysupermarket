@@ -16,6 +16,7 @@ from django.utils.datastructures import MultiValueDict
 from django.views.decorators.http import require_POST
 
 from .engine import periods
+from .engine.composite import COMPOSITES
 from .engine.definition import MAX_DIMS, TWO_DIM_VIEWS, VIEWS, Selection, column_order
 from .engine.query import TOO_HEAVY, ReportTooHeavy, effective_order, run
 from .engine.registry import DATASETS, PRESETS
@@ -130,6 +131,16 @@ def index(request):
         ds = DATASETS.get(s.dataset)
         if ds is not None and ds.allowed(user):
             sections[ds.section or ds.label]['saved'].append({'report': s, 'source': ds.label})
+    from .composite_views import SAVED_PREFIX, composite_of, composite_url
+    composites = [c for c in COMPOSITES.values() if c.allowed(user)]
+    if composites:
+        sections['تقارير مركّبة'] = {
+            'sources': [],
+            'presets': [{'title': c.title, 'description': c.description, 'source': 'تقرير مركّب',
+                         'url': composite_url(c)} for c in composites],
+            'saved': [{'report': s, 'source': composite_of(s.dataset).title}
+                      for s in SavedReport.visible_to(user).filter(dataset__in=[SAVED_PREFIX + c.key for c in composites])
+                      .select_related('owner')]}
     if user.has_perm('core.view_accounting_reports'):             # «القوائم المالية»: computed by accounting
         from .statements_views import KINDS, SAVED_DATASET
         about = {'income': 'الإيرادات والتكاليف والمصروفات لحد صافي الربح — بالشهر أو بالفرع',
@@ -139,7 +150,9 @@ def index(request):
         sections['القوائم المالية'] = {
             'sources': [],
             'presets': [{'title': label, 'description': about[key], 'source': 'القوائم المالية',
-                         'url': reverse('advanced_reports:statements') + f'?kind={key}'} for key, label in KINDS],
+                         'url': reverse('advanced_reports:statements') + f'?kind={key}'} for key, label in KINDS]
+            + [{'title': 'النسب المالية', 'description': 'السيولة والربحية والنشاط والمديونية، بالمعادلة والأرقام '
+                'اللي اتحسبت منها', 'source': 'القوائم المالية', 'url': reverse('advanced_reports:statements_ratios')}],
             'saved': [{'report': s, 'source': 'القوائم المالية'}
                                      for s in SavedReport.visible_to(user).filter(dataset=SAVED_DATASET)
                                      .select_related('owner')]}
@@ -466,22 +479,32 @@ def options(request, dataset, dim):
 @reports_user
 @require_POST
 def save(request):
-    ds = _dataset(request, request.POST.get('dataset', ''))
+    from .composite_views import clean_query, composite_of, composite_url
+    key = request.POST.get('dataset', '')
+    composite = composite_of(key)                             # a composite report keeps its choices' URL
+    ds = composite or _dataset(request, key)
     if not ds.allowed(request.user):
         raise Http404
     name = request.POST.get('name', '').strip()[:150]
+    if composite is not None:
+        query = clean_query(composite, request, request.POST.get('query', ''))
+        back, choices = composite_url(composite, query), {'query': query}
+    else:
+        params = MultiValueDict(parse_qs(request.POST.get('query', ''), keep_blank_values=True))
+        sel, _ = Selection.from_params(ds, params, request.user)
+        back = reverse('advanced_reports:source', args=[ds.key]) + '?' + request.POST.get('query', '')
+        choices = sel.to_dict()
     if not name:
         messages.error(request, 'اكتب اسم للتقرير.')
-        return redirect(reverse('advanced_reports:source', args=[ds.key]) + '?' + request.POST.get('query', ''))
-    params = MultiValueDict(parse_qs(request.POST.get('query', ''), keep_blank_values=True))
-    sel, _ = Selection.from_params(ds, params, request.user)
+        return redirect(back)
     shared = request.POST.get('shared') == '1'
     if shared and not request.user.has_perm(SHARE_PERMISSION):
         messages.warning(request, 'مالكش صلاحية تشارك تقرير للشركة — اتحفظ ليك لوحدك.')
         shared = False
-    report = SavedReport.objects.create(name=name, dataset=ds.key, selection=sel.to_dict(), owner=request.user,
-                                        shared=shared)
+    report = SavedReport.objects.create(name=name, dataset=key, selection=choices, owner=request.user, shared=shared)
     messages.success(request, f'اتحفظ «{report.name}» في تقاريري.')
+    if composite is not None:
+        return redirect(composite_url(composite, query, saved=report.pk))
     return redirect(screen_url(sel, saved=report.pk))
 
 
@@ -489,17 +512,22 @@ def save(request):
 @require_POST
 def saved_update(request, pk):
     """The owner's «حفظ التعديلات» (the current choices written on the same report, its name too) or a rename."""
+    from .composite_views import clean_query, composite_of
     report = get_object_or_404(SavedReport, pk=pk, owner=request.user)
-    ds = DATASETS.get(report.dataset)
+    composite = composite_of(report.dataset)
+    ds = composite or DATASETS.get(report.dataset)
     if ds is None or not ds.allowed(request.user):
         raise Http404
     name = request.POST.get('name', '').strip()[:150] or report.name
     fields = ['name', 'updated_at']
     report.name = name
     if request.POST.get('action') != 'rename':
-        params = MultiValueDict(parse_qs(request.POST.get('query', ''), keep_blank_values=True))
-        sel, _ = Selection.from_params(ds, params, request.user)
-        report.selection = sel.to_dict()
+        if composite is not None:
+            report.selection = {'query': clean_query(composite, request, request.POST.get('query', ''))}
+        else:
+            params = MultiValueDict(parse_qs(request.POST.get('query', ''), keep_blank_values=True))
+            sel, _ = Selection.from_params(ds, params, request.user)
+            report.selection = sel.to_dict()
         fields.append('selection')
         if request.user.has_perm(SHARE_PERMISSION):
             report.shared = request.POST.get('shared') == '1'
@@ -520,10 +548,14 @@ def saved(request, pk):
             messages.error(request, 'مالكش صلاحية على التقرير ده.')
             return redirect('advanced_reports:index')
         return redirect(saved_url(report))
-    ds = DATASETS.get(report.dataset)
+    from .composite_views import composite_of, composite_url
+    composite = composite_of(report.dataset)
+    ds = composite or DATASETS.get(report.dataset)
     if ds is None or not ds.allowed(request.user):
         messages.error(request, 'مالكش صلاحية على التقرير ده.')
         return redirect('advanced_reports:index')
+    if composite is not None:
+        return redirect(composite_url(composite, (report.selection or {}).get('query', ''), saved=report.pk))
     return redirect(screen_url(Selection.from_json(report.selection), saved=report.pk))
 
 

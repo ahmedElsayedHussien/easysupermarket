@@ -20,6 +20,14 @@ ZERO = Decimal('0')
 QTY = DecimalField(max_digits=18, decimal_places=3)
 
 
+def last_supplier(field='partner'):
+    """The supplier a product (the outer row) was last bought from — the suggested orders' and the reports' «المورد
+    الأساسي». ``field``: what to read of the invoice."""
+    return Subquery(InvoiceLine.objects.filter(product=OuterRef('pk'), invoice__invoice_type=Invoice.PURCHASE,
+                                               invoice__status=Invoice.POSTED)
+                    .order_by('-invoice__date', '-id').values(f'invoice__{field}')[:1])
+
+
 def reorder_suggestions(warehouse):
     from django.core.exceptions import ValidationError
     from apps.tenant.core.settings_helpers import setting
@@ -37,11 +45,8 @@ def reorder_suggestions(warehouse):
                     .values('product_id').annotate(q=Sum(Greatest(F('quantity') - F('received_quantity'),
                                                                    Value(ZERO), output_field=QTY)))
                     .values_list('product_id', 'q'))
-    last_supplier = (InvoiceLine.objects.filter(product=OuterRef('pk'), invoice__invoice_type=Invoice.PURCHASE,
-                                                invoice__status=Invoice.POSTED)
-                     .order_by('-invoice__date', '-id').values('invoice__partner')[:1])
     products = (Product.objects.filter(is_active=True).exclude(product_type='SERVICE')
-                .annotate(last_supplier_id=Subquery(last_supplier)).select_related('category'))
+                .annotate(last_supplier_id=last_supplier()).select_related('category'))
     from apps.tenant.partners.models import Partner
     rows = []
     for p in products:

@@ -122,15 +122,18 @@ def income_statement(date_from=None, date_to=None):
     }
 
 
+def _of_branch(items, branch):
+    """The items of one branch's entries (JournalEntry.branch; NO_BRANCH: those without one; None: all)."""
+    if branch == NO_BRANCH:
+        return items.filter(entry__branch__isnull=True)
+    return items.filter(entry__branch_id=branch) if branch else items
+
+
 # ------------------------------------------------------------------------------------------------ trial balance
 def trial_balance(date_from=None, date_to=None, branch=None):
     """Per account: opening (before date_from), the period's debit / credit, closing — one aggregate query.
     ``branch``: the entries of one branch (JournalEntry.branch; NO_BRANCH: those without one)."""
-    items = _items(None, date_to)
-    if branch == NO_BRANCH:
-        items = items.filter(entry__branch__isnull=True)
-    elif branch:
-        items = items.filter(entry__branch_id=branch)
+    items = _of_branch(_items(None, date_to), branch)
     if date_from:
         before, inside = Q(entry__date__lt=date_from), Q(entry__date__gte=date_from)
     else:
@@ -388,11 +391,7 @@ def statement_income(date_from=None, date_to=None, columns=None, branch=None, sh
     fiscal-year closing entries (like income_statement)."""
     date_from = date_from or year_start()
     date_to = date_to or timezone.localdate()
-    qs = _items(date_from, date_to, (Account.REVENUE, Account.EXPENSE), without_closing=True)
-    if branch == NO_BRANCH:
-        qs = qs.filter(entry__branch__isnull=True)
-    elif branch:
-        qs = qs.filter(entry__branch_id=branch)
+    qs = _of_branch(_items(date_from, date_to, (Account.REVENUE, Account.EXPENSE), without_closing=True), branch)
     sums = _grouped(qs, columns if columns in COLUMN_KINDS else None)
     present = {k for by_col in sums.values() for k in by_col} if columns == 'branch' else ()
     cols = statement_columns(date_from, date_to, columns if columns in COLUMN_KINDS else None, present)
@@ -423,10 +422,11 @@ def _balance_section(r):
             Account.EQUITY: 'UNCLASSIFIED_EQUITY'}[r['account_type']]
 
 
-def statement_balance(as_of=None, dates=None, show_zero=False):
+def statement_balance(as_of=None, dates=None, show_zero=False, branch=None):
     """الميزانية on one date or several (``dates``: the columns, newest first) — ONE query: each account's balance
     up to each date. Assets = liabilities + equity + the open period's profit (revenue − expenses not closed yet
-    into retained earnings), in every column."""
+    into retained earnings), in every column. ``branch``: the entries of one branch, as in statement_income (each
+    entry balances, so a branch's columns do too)."""
     as_of = as_of or timezone.localdate()
     dates = list(dates or [as_of])
     agg = {}
@@ -434,7 +434,7 @@ def statement_balance(as_of=None, dates=None, show_zero=False):
         agg[f'd{i}'] = Sum('debit', filter=Q(entry__date__lte=d))
         agg[f'c{i}'] = Sum('credit', filter=Q(entry__date__lte=d))
     sums = {}
-    for r in _items(None, max(dates)).values('account_id').annotate(**agg).order_by():
+    for r in _of_branch(_items(None, max(dates)), branch).values('account_id').annotate(**agg).order_by():
         sums[r['account_id']] = {i: (r[f'd{i}'] or ZERO, r[f'c{i}'] or ZERO) for i in range(len(dates))}
     cols = [{'key': i, 'label': d.isoformat(), 'from': None, 'to': d} for i, d in enumerate(dates)]
     rows = _accounts()

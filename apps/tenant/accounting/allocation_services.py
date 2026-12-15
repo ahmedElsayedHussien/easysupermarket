@@ -26,8 +26,8 @@ from decimal import Decimal
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.db.models import Case, DecimalField, ExpressionWrapper, F, OuterRef, Q, Subquery, Sum, Value, When
-from django.db.models.functions import Coalesce
+from django.db.models import Case, DateField, DecimalField, ExpressionWrapper, F, OuterRef, Q, Subquery, Sum, Value, When
+from django.db.models.functions import Coalesce, Greatest
 from django.utils import timezone
 
 from apps.tenant.core.money import money
@@ -215,17 +215,19 @@ def open_invoices(partners, kind, as_of=None, include_closed=False, invoice_ids=
     return out
 
 
-def annotate_settlement(qs):
-    """Invoices with the same figures as open_invoices, in the database (for lists, filters and sorting):
-    s_credit, s_returned, s_paid (net settlements from live sources), s_remaining, s_status ('' when the invoice is
-    not a posted credit sale / service / purchase)."""
+def annotate_settlement(qs, as_of=None):
+    """Invoices with the same figures as open_invoices, in the database (for lists, filters and sorting; ``as_of`` as
+    there): s_credit, s_returned, s_paid (net settlements from live sources), s_remaining, s_status ('' when the
+    invoice is not a posted credit sale / service / purchase)."""
     from apps.tenant.invoicing.models import Invoice
     from .models import DocumentAllocation
-    returned_sq = (Invoice.objects.filter(parent_invoice=OuterRef('pk'), status=Invoice.POSTED,
-                                          invoice_type__in=list(KIND_OF_RETURN))
-                   .order_by().values('parent_invoice').annotate(s=Sum('closed_on_parent')).values('s'))
-    alloc_sq = (DocumentAllocation.objects.filter(_live_source_q(), invoice=OuterRef('pk'))
-                .order_by().values('invoice').annotate(s=Sum('amount')).values('s'))
+    returned = Invoice.objects.filter(parent_invoice=OuterRef('pk'), status=Invoice.POSTED,
+                                      invoice_type__in=list(KIND_OF_RETURN))
+    allocs = DocumentAllocation.objects.filter(_live_source_q(), invoice=OuterRef('pk'))
+    if as_of is not None:
+        returned, allocs = returned.filter(date__lte=as_of), allocs.filter(_source_dated_q(as_of))
+    returned_sq = returned.order_by().values('parent_invoice').annotate(s=Sum('closed_on_parent')).values('s')
+    alloc_sq = allocs.order_by().values('invoice').annotate(s=Sum('amount')).values('s')
     qs = qs.annotate(
         s_credit=_credit_part(),
         s_returned=Coalesce(Subquery(returned_sq, output_field=MONEY), Value(ZERO), output_field=MONEY),
@@ -252,15 +254,11 @@ def invoice_state(invoice):
     return next((r for r in data['rows'] if r['invoice'].pk == invoice.pk), None)
 
 
-def unallocated_sources(kind=None, partner_ids=None, as_of=None, branch_ids=None, treasury_ids=None):
-    """Posted vouchers (receipt / payment), live cheques and posted returns (a linked one: its excess over its own
-    invoice) whose amount is not all settled: [{'source', 'type' ('voucher' | 'return' | 'cheque'), 'kind',
-    'partner_id', 'branch', 'date', 'total', 'allocated', 'unallocated'}], oldest first. The pending settlements and
-    «تحت الحساب» read this. A cheque's branch: cheque_branch_q (none = outside a branch-limited reading).
-    ``treasury_ids``: only the vouchers of these cash boxes (a rep's collections)."""
+def _unallocated_querysets(kinds, partner_ids=None, as_of=None, branch_ids=None, treasury_ids=None):
+    """(vouchers, cheques, returns) not all settled, each with ``left``, its money still «تحت الحساب» — the one
+    definition, read by unallocated_sources (a list) and debt_annotations (in the database)."""
     from apps.tenant.invoicing.models import Invoice
     from .models import Cheque, DocumentAllocation, Voucher
-    kinds = [kind] if kind else list(KINDS)
     net_v = (DocumentAllocation.objects.filter(voucher=OuterRef('pk')).order_by().values('voucher')
              .annotate(s=Sum('amount')).values('s'))
     net_r = (DocumentAllocation.objects.filter(source_invoice=OuterRef('pk')).order_by().values('source_invoice')
@@ -288,13 +286,67 @@ def unallocated_sources(kind=None, partner_ids=None, as_of=None, branch_ids=None
         vouchers = vouchers.filter(treasury_id__in=list(treasury_ids))
         returns, cheques = returns.none(), cheques.none()
     vouchers = vouchers.annotate(net=Coalesce(Subquery(net_v, output_field=MONEY), Value(ZERO), output_field=MONEY),
-                                 left=F('amount') - F('net')).filter(left__gt=0).select_related('partner', 'branch')
+                                 left=F('amount') - F('net')).filter(left__gt=0)
     cheques = (cheques.annotate(net=Coalesce(Subquery(net_c, output_field=MONEY), Value(ZERO), output_field=MONEY))
-               .annotate(left=F('amount') - F('net')).filter(left__gt=0)
-               .select_related('partner', 'treasury__branch', 'bank_account__branch', 'entry_represent'))
+               .annotate(left=F('amount') - F('net')).filter(left__gt=0))
     returns = (returns.annotate(credit=ExpressionWrapper(_credit_part() - F('closed_on_parent'), output_field=MONEY),
                                 net=Coalesce(Subquery(net_r, output_field=MONEY), Value(ZERO), output_field=MONEY))
-               .annotate(left=F('credit') - F('net')).filter(left__gt=0).select_related('partner', 'branch'))
+               .annotate(left=F('credit') - F('net')).filter(left__gt=0))
+    return vouchers, cheques, returns
+
+
+def debt_annotations(kind, as_of, branch_ids=None):
+    """open_invoices and «تحت الحساب» of a kind as annotations of a Partner queryset (the composite reports: every
+    partner in one query) — from the same querysets: debt_open (left on his invoices), debt_overdue (due by
+    ``as_of``), debt_oldest (the due date of his oldest invoice past it), debt_on_account (his documents not settled
+    yet). ``branch_ids``: the documents of these branches (None: all)."""
+    from apps.tenant.invoicing.models import Invoice
+    invoices = Invoice.objects.filter(partner=OuterRef('pk'), status=Invoice.POSTED, date__lte=as_of,
+                                      invoice_type__in=INVOICE_TYPES_OF[kind])
+    if branch_ids is not None:
+        invoices = invoices.filter(branch_id__in=list(branch_ids))
+    invoices = (annotate_settlement(invoices, as_of).annotate(s_due=Coalesce('due_date', 'date'))
+                .filter(s_credit__gt=0).order_by())
+    left = Greatest(F('s_left'), Value(ZERO), output_field=MONEY)         # read once per invoice: never in a filter too
+
+    def total(qs, field):
+        rows = qs.order_by().values('partner').annotate(_t=Sum(field)).values('_t')
+        return Coalesce(Subquery(rows, output_field=MONEY), Value(ZERO), output_field=MONEY)
+    vouchers, cheques, returns = _unallocated_querysets([kind], as_of=as_of, branch_ids=branch_ids)
+    on_account = [total(qs.filter(partner=OuterRef('pk')), 'left') for qs in (vouchers, cheques, returns)]
+    return {
+        'debt_open': total(invoices, left),
+        'debt_overdue': total(invoices.filter(s_due__lte=as_of), left),
+        'debt_oldest': Subquery(invoices.filter(s_due__lt=as_of, s_left__gt=0).order_by('s_due').values('s_due')[:1],
+                                output_field=DateField()),
+        'debt_on_account': ExpressionWrapper(on_account[0] + on_account[1] + on_account[2], output_field=MONEY),
+    }
+
+
+def credit_total(kind, date_from, date_to, branch_ids=None):
+    """الآجل of a period: the credit part of the kind's posted invoices less that of its posted returns."""
+    from apps.tenant.invoicing.models import Invoice
+    qs = Invoice.objects.filter(status=Invoice.POSTED, date__gte=date_from, date__lte=date_to,
+                                invoice_type__in=INVOICE_TYPES_OF[kind] + RETURN_TYPES_OF[kind])
+    if branch_ids is not None:
+        qs = qs.filter(branch_id__in=list(branch_ids))
+    sums = qs.annotate(credit=_credit_part()).aggregate(
+        sold=Sum('credit', filter=Q(invoice_type__in=INVOICE_TYPES_OF[kind])),
+        back=Sum('credit', filter=Q(invoice_type__in=RETURN_TYPES_OF[kind])))
+    return (sums['sold'] or ZERO) - (sums['back'] or ZERO)
+
+
+def unallocated_sources(kind=None, partner_ids=None, as_of=None, branch_ids=None, treasury_ids=None):
+    """Posted vouchers (receipt / payment), live cheques and posted returns (a linked one: its excess over its own
+    invoice) whose amount is not all settled: [{'source', 'type' ('voucher' | 'return' | 'cheque'), 'kind',
+    'partner_id', 'branch', 'date', 'total', 'allocated', 'unallocated'}], oldest first. The pending settlements and
+    «تحت الحساب» read this. A cheque's branch: cheque_branch_q (none = outside a branch-limited reading).
+    ``treasury_ids``: only the vouchers of these cash boxes (a rep's collections)."""
+    vouchers, cheques, returns = _unallocated_querysets([kind] if kind else list(KINDS), partner_ids, as_of,
+                                                        branch_ids, treasury_ids)
+    vouchers = vouchers.select_related('partner', 'branch')
+    cheques = cheques.select_related('partner', 'treasury__branch', 'bank_account__branch', 'entry_represent')
+    returns = returns.select_related('partner', 'branch')
     out = [{'source': v, 'type': 'voucher', 'kind': KIND_OF_VOUCHER[v.voucher_type], 'partner_id': v.partner_id,
             'partner': v.partner, 'branch': v.branch, 'number': v.voucher_number, 'date': v.date, 'total': money(v.amount),
             'allocated': money(v.net), 'unallocated': money(v.left)} for v in vouchers]

@@ -9,3 +9,4 @@ class AdvancedReportsConfig(AppConfig):
 
     def ready(self):
         from . import reports  # noqa: F401 — registers the sources and the built reports
+        from . import composites  # noqa: F401 — and the composite reports over them
