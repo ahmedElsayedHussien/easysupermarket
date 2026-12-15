@@ -42,6 +42,7 @@
                 <div class="col-md-6">
                     <label class="text-neon-blue">{{ form.date.label }}</label>
                     {{ form.date }}
+                    {% if held_branch %}<small style="color:#94a3b8;">🔒 الفرع: {{ held_branch.name }}</small>{% endif %}
                 </div>
                 <div class="col-md-6">
                     <label class="text-neon-blue">{{ form.description.label }}</label>

@@ -117,6 +117,27 @@ class BaseGlassForm(forms.ModelForm):
                 field.disabled = True
                 field.help_text = 'لا يمكن تعديل الرصيد الافتتاحي بعد الإنشاء. قم بعمل قيد تسوية بدلاً من ذلك.'
 
+class HeldBranchMixin:
+    """A record whose «الفرع» may be left empty (= the whole company's): that choice is the admin's. A branch user has no
+    such field — what he creates is his branch's, and what he edits keeps its branch."""
+    def __init__(self, *args, user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        from apps.tenant.core.access import get_employee, is_tenant_admin
+        self.held = user is not None and not is_tenant_admin(user)
+        if self.held:
+            self.fields.pop('branch')
+            if self.instance._state.adding:
+                self.instance.branch = getattr(get_employee(user), 'branch', None)
+
+    def clean(self):
+        data = super().clean()
+        if self.held and self.instance.branch_id is None:
+            from apps.tenant.core.access import BRANCH_UNASSIGNED_MESSAGE, COMPANY_LEVEL_MESSAGE
+            raise forms.ValidationError(BRANCH_UNASSIGNED_MESSAGE if self.instance._state.adding
+                                        else COMPANY_LEVEL_MESSAGE)
+        return data
+
+
 class OpenPeriodDateMixin:
     """clean_date(): refuse a date inside the closed accounting period (SystemSetting.accounting_lock_date)."""
 
@@ -350,7 +371,7 @@ class TreasuryForm(OpeningBalanceDateMixin, BaseGlassForm):
             self.fields['branch'].disabled = True
             self.fields['branch'].help_text = 'مقفول: حساب الخزنة عليه حركات غير الرصيد الافتتاحي.'
 
-class BankAccountForm(OpeningBalanceDateMixin, BaseGlassForm):
+class BankAccountForm(HeldBranchMixin, OpeningBalanceDateMixin, BaseGlassForm):
     class Meta:
         model = BankAccount
         fields = ['name', 'branch', 'opening_balance', 'opening_balance_date']
@@ -358,7 +379,7 @@ class BankAccountForm(OpeningBalanceDateMixin, BaseGlassForm):
             'opening_balance_date': forms.DateInput(attrs={'type': 'date'}),
         }
 
-class EWalletForm(OpeningBalanceDateMixin, BaseGlassForm):
+class EWalletForm(HeldBranchMixin, OpeningBalanceDateMixin, BaseGlassForm):
     class Meta:
         model = EWallet
         fields = ['name', 'branch', 'opening_balance', 'opening_balance_date']
@@ -1053,7 +1074,7 @@ class ChequeCancelPayableForm(forms.Form):
 # Fixed Assets Forms (نماذج الأصول الثابتة والإهلاك)
 # ---------------------------------------------------------------------------
 
-class FixedAssetForm(BaseGlassForm):
+class FixedAssetForm(HeldBranchMixin, BaseGlassForm):
     """نموذج تسجيل وتعديل الأصل الثابت"""
     PAYMENT_CHOICES = [
         ('OPENING', 'رصيد افتتاحي (أصل قائم مسبقاً قبل النظام)'),
@@ -1284,7 +1305,7 @@ class FixedAssetDepreciationRunForm(forms.Form):
 # Loans Forms (نماذج القروض والتسهيلات وسداد الأقساط)
 # ---------------------------------------------------------------------------
 
-class LoanForm(BaseGlassForm):
+class LoanForm(HeldBranchMixin, BaseGlassForm):
     """نموذج تسجيل القرض وتوليد جدول الأقساط وقيد الاستلام"""
     DISBURSEMENT_CHOICES = [
         ('BANK', 'إيداع بنكي مباشر (في حساب بنك الشركة)'),

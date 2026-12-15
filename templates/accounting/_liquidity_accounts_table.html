@@ -43,13 +43,13 @@ active, show_branch. Each row: obj, balance, bar_pct, last_move, account, branch
                 {% endif %}
               {% elif kind == 'POS' %}
               {% elif kind == 'BANK' %}
-                {% if perms.accounting.change_bankaccount %}<a href="{% url 'accounting:bank_update' r.obj.pk %}">✏️ تعديل</a>{% endif %}
-                {% if perms.accounting.delete_bankaccount %}
+                {% if perms.accounting.change_bankaccount %}<a href="{% url 'accounting:bank_update' r.obj.pk %}">{% if is_admin %}✏️ تعديل{% else %}🔎 عرض{% endif %}</a>{% endif %}
+                {% if is_admin and perms.accounting.delete_bankaccount %}
                 <form action="{% url 'accounting:bank_delete' r.obj.pk %}" method="POST" style="display:inline" onsubmit="return confirm('حذف الحساب البنكي؟ سيتم منع الحذف إذا كان عليه حركات مالية.');">{% csrf_token %}<button type="submit" class="danger">🗑</button></form>
                 {% endif %}
               {% else %}
-                {% if perms.accounting.change_ewallet %}<a href="{% url 'accounting:ewallet_update' r.obj.pk %}">✏️ تعديل</a>{% endif %}
-                {% if perms.accounting.delete_ewallet %}
+                {% if perms.accounting.change_ewallet %}<a href="{% url 'accounting:ewallet_update' r.obj.pk %}">{% if is_admin %}✏️ تعديل{% else %}🔎 عرض{% endif %}</a>{% endif %}
+                {% if is_admin and perms.accounting.delete_ewallet %}
                 <form action="{% url 'accounting:ewallet_delete' r.obj.pk %}" method="POST" style="display:inline" onsubmit="return confirm('حذف المحفظة؟ سيتم منع الحذف إذا كان عليها حركات مالية.');">{% csrf_token %}<button type="submit" class="danger">🗑</button></form>
                 {% endif %}
               {% endif %}

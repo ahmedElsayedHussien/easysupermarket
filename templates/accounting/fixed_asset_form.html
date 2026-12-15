@@ -51,7 +51,7 @@
                 </div>
                 <div class="col-md-6">
                     <label class="form-label text-white-50">الفرع</label>
-                    {{ form.branch }}
+                    {% if form.held %}<div class="form-control" style="opacity:.75;">🔒 {{ form.instance.branch.name|default:"—" }}</div>{% else %}{{ form.branch }}{% endif %}
                 </div>
                 <div class="col-md-6">
                     <label class="form-label text-white-50">مكان التواجد / القسم الداخلي</label>

@@ -29,7 +29,9 @@ from django.db import transaction
 from django.core.exceptions import ValidationError
 from django.utils.decorators import method_decorator
 from apps.tenant.core.idempotency import idempotent_post
-from apps.tenant.core.access import own_or_shared
+from apps.tenant.core.access import (
+    COMPANY_LEVEL_MESSAGE, filter_by_user_branch, is_company_level, own_or_shared, require_company_admin,
+)
 from .allocation_services import scope_cheques
 
 
@@ -92,10 +94,46 @@ def scope_treasuries_for_admin(qs, user):
     return qs.filter(pk__in=branch_treasuries(user).values('pk'))
 
 
-def scope_company_accounts(qs, request):
-    """Company-wide accounts (banks/wallets): visible/editable only for unrestricted (admin) users."""
-    from apps.tenant.core.access import is_branch_restricted
-    return qs.none() if is_branch_restricted(request) else qs
+class FormUserMixin:
+    """The form gets the user (forms.HeldBranchMixin: a branch user never chooses the branch)."""
+    def get_form_kwargs(self):
+        return {**super().get_form_kwargs(), 'user': self.request.user}
+
+
+class MoneyBoxCardMixin(FormUserMixin):
+    """The card of a bank / an e-wallet. The admin edits it; a branch user opens his branch's and the company's (no
+    branch) read only."""
+    def get_queryset(self):
+        return own_or_shared(super().get_queryset(), self.request.user)
+
+    def get_form(self, form_class=None):
+        form = super().get_form(form_class)
+        if not is_admin_user(self.request.user):
+            for field in form.fields.values():
+                field.disabled = True
+        return form
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context['read_only'] = not is_admin_user(self.request.user)
+        context['company_level'] = is_company_level(self.object, self.request.user)
+        return context
+
+    def post(self, request, *args, **kwargs):
+        refused = refuse_box_change(request, self.get_object(), request.path)
+        return refused or super().post(request, *args, **kwargs)
+
+
+def refuse_box_change(request, box, back):
+    """Editing / deleting a bank or an e-wallet is the admin's: the company's own answers with the reason, a branch's
+    one is 404 for the others. None = go on."""
+    from django.http import Http404
+    if is_admin_user(request.user):
+        return None
+    if not is_company_level(box, request.user):
+        raise Http404
+    messages.error(request, COMPANY_LEVEL_MESSAGE)
+    return redirect(back)
 
 
 TREASURY_BRANCH_ERROR = 'لا يمكن استخدام خزينة خارج الفرع الحالي. اختر خزينة من خزائن الفرع المفتوح.'
@@ -393,13 +431,17 @@ class BankAccountListView(CustomPermissionRequiredMixin, ListView):
     queryset = BankAccount.objects.select_related('account', 'branch')
     template_name = 'accounting/bank_list.html'
     context_object_name = 'banks'
+
+    def get_queryset(self):
+        return own_or_shared(super().get_queryset(), self.request.user)
     
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['title'] = 'حسابات البنوك'
+        context['is_admin'] = is_admin_user(self.request.user)
         return context
 
-class BankAccountCreateView(LedgerSaveErrorsMixin, CustomPermissionRequiredMixin, CreateView):
+class BankAccountCreateView(FormUserMixin, LedgerSaveErrorsMixin, CustomPermissionRequiredMixin, CreateView):
     permission_required = 'accounting.add_bankaccount'
 
     model = BankAccount
@@ -413,7 +455,7 @@ class BankAccountCreateView(LedgerSaveErrorsMixin, CustomPermissionRequiredMixin
         context['cancel_url'] = self.success_url
         return context
 
-class BankAccountUpdateView(CustomPermissionRequiredMixin, UpdateView):
+class BankAccountUpdateView(CustomPermissionRequiredMixin, MoneyBoxCardMixin, UpdateView):
     permission_required = 'accounting.change_bankaccount'
 
     model = BankAccount
@@ -421,9 +463,6 @@ class BankAccountUpdateView(CustomPermissionRequiredMixin, UpdateView):
     template_name = 'accounting/bank_form.html'
     success_url = reverse_lazy('accounting:liquidity_dashboard')
 
-    def get_queryset(self):
-        return scope_company_accounts(super().get_queryset(), self.request)
-    
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['title'] = 'تعديل حساب بنكي'
@@ -434,7 +473,10 @@ class BankAccountDeleteView(CustomPermissionRequiredMixin, View):
     permission_required = 'accounting.delete_bankaccount'
 
     def post(self, request, pk):
-        bank_account = get_object_or_404(scope_company_accounts(BankAccount.objects.all(), request), pk=pk)
+        bank_account = get_object_or_404(own_or_shared(BankAccount.objects.all(), request.user), pk=pk)
+        refused = refuse_box_change(request, bank_account, 'accounting:liquidity_dashboard')
+        if refused:
+            return refused
         
         has_transactions = False
         if bank_account.account and bank_account.account.journal_items.exists():
@@ -465,13 +507,17 @@ class EWalletListView(CustomPermissionRequiredMixin, ListView):
     queryset = EWallet.objects.select_related('account', 'branch')
     template_name = 'accounting/ewallet_list.html'
     context_object_name = 'ewallets'
+
+    def get_queryset(self):
+        return own_or_shared(super().get_queryset(), self.request.user)
     
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['title'] = 'المحافظ الإلكترونية'
+        context['is_admin'] = is_admin_user(self.request.user)
         return context
 
-class EWalletCreateView(LedgerSaveErrorsMixin, CustomPermissionRequiredMixin, CreateView):
+class EWalletCreateView(FormUserMixin, LedgerSaveErrorsMixin, CustomPermissionRequiredMixin, CreateView):
     permission_required = 'accounting.add_ewallet'
 
     model = EWallet
@@ -485,7 +531,7 @@ class EWalletCreateView(LedgerSaveErrorsMixin, CustomPermissionRequiredMixin, Cr
         context['cancel_url'] = self.success_url
         return context
 
-class EWalletUpdateView(CustomPermissionRequiredMixin, UpdateView):
+class EWalletUpdateView(CustomPermissionRequiredMixin, MoneyBoxCardMixin, UpdateView):
     permission_required = 'accounting.change_ewallet'
 
     model = EWallet
@@ -493,9 +539,6 @@ class EWalletUpdateView(CustomPermissionRequiredMixin, UpdateView):
     template_name = 'accounting/ewallet_form.html'
     success_url = reverse_lazy('accounting:liquidity_dashboard')
 
-    def get_queryset(self):
-        return scope_company_accounts(super().get_queryset(), self.request)
-    
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['title'] = 'تعديل محفظة إلكترونية'
@@ -506,7 +549,10 @@ class EWalletDeleteView(CustomPermissionRequiredMixin, View):
     permission_required = 'accounting.delete_ewallet'
 
     def post(self, request, pk):
-        ewallet = get_object_or_404(scope_company_accounts(EWallet.objects.all(), request), pk=pk)
+        ewallet = get_object_or_404(own_or_shared(EWallet.objects.all(), request.user), pk=pk)
+        refused = refuse_box_change(request, ewallet, 'accounting:liquidity_dashboard')
+        if refused:
+            return refused
         
         has_transactions = False
         if ewallet.account and ewallet.account.journal_items.exists():
@@ -1796,6 +1842,8 @@ class ManualJournalEntryCreateView(CustomPermissionRequiredMixin, CreateView):
             context['items_formset'] = JournalItemFormSet(form_kwargs=form_kwargs)
         context['title'] = 'إنشاء قيد يومية يدوي'
         context['may_post_controlled'] = self.request.user.has_perm(PERM)
+        if not is_admin_user(self.request.user):
+            context['held_branch'] = _user_branch(self.request.user)
         return context
 
     def form_valid(self, form):
@@ -1818,8 +1866,13 @@ class ManualJournalEntryCreateView(CustomPermissionRequiredMixin, CreateView):
                 warnings = check_manual_entry(entry, self.request.user)
                 if not entry.is_balanced():
                     raise ValidationError('القيد مش متوازن — المدين لازم يساوي الدائن.')
+                # a branch user's entry is his branch's, from the server: whatever the request says about a branch
                 from .entry_source import manual_branch
-                entry.post(user=self.request.user, kind="MANUAL", branch=manual_branch(self.request.user))
+                branch = manual_branch(self.request.user)
+                if branch is None and not is_admin_user(self.request.user):
+                    from apps.tenant.core.access import BRANCH_UNASSIGNED_MESSAGE
+                    raise ValidationError(BRANCH_UNASSIGNED_MESSAGE)
+                entry.post(user=self.request.user, kind="MANUAL", branch=branch)
         except ValidationError as e:
             # e.g. the closed period, a controlled account, a stopped account: nothing was kept
             form.instance.pk, form.instance.reference, form.instance.status = None, '', JournalEntry.DRAFT
@@ -2490,7 +2543,7 @@ class FixedAssetListView(CustomPermissionRequiredMixin, ListView):
         return context
 
 
-class FixedAssetCreateView(CustomPermissionRequiredMixin, CreateView):
+class FixedAssetCreateView(CustomPermissionRequiredMixin, FormUserMixin, CreateView):
     """إضافة أصل ثابت جديد مع توليد قيد الشراء التلقائي"""
     permission_required = 'accounting.add_fixedasset'
     model = FixedAsset
@@ -2575,8 +2628,21 @@ class FixedAssetCreateView(CustomPermissionRequiredMixin, CreateView):
             return redirect('accounting:fixed_asset_detail', pk=asset.pk)
 
 
-class FixedAssetUpdateView(CustomPermissionRequiredMixin, UpdateView):
+class FixedAssetUpdateView(CustomPermissionRequiredMixin, FormUserMixin, UpdateView):
     """تعديل بيانات الأصل"""
+
+    def get_object(self, queryset=None):
+        asset = super().get_object(queryset)
+        require_company_admin(asset, self.request.user)
+        return asset
+
+    def dispatch(self, request, *args, **kwargs):
+        try:
+            return super().dispatch(request, *args, **kwargs)
+        except ValidationError as e:                       # the company's own asset: its page, with the reason
+            messages.error(request, _error_text(e))
+            return redirect('accounting:fixed_asset_detail', pk=kwargs['pk'])
+
     permission_required = 'accounting.change_fixedasset'
     model = FixedAsset
     form_class = FixedAssetForm
@@ -2613,6 +2679,7 @@ class FixedAssetDetailView(CustomPermissionRequiredMixin, DetailView):
         context = super().get_context_data(**kwargs)
         context['title'] = f"الأصل: {self.object.name}"
         context['disposal_form'] = FixedAssetDisposalForm()
+        context['company_level'] = is_company_level(self.object, self.request.user)
         context['logs'] = self.object.depreciation_logs.all().select_related('entry')
         return context
 
@@ -2633,6 +2700,7 @@ class FixedAssetDisposalView(CustomPermissionRequiredMixin, View):
         from django.utils import timezone
 
         asset = get_object_or_404(own_or_shared(FixedAsset.objects.all(), request.user), pk=pk)
+        require_company_admin(asset, request.user)
         if asset.status == FixedAsset.AssetStatus.DISPOSED:
             messages.error(request, 'هذا الأصل تم استبعاده دفترياً بالفعل مسبقاً.')
             return redirect('accounting:fixed_asset_detail', pk=asset.pk)
@@ -2734,9 +2802,19 @@ class FixedAssetDisposalView(CustomPermissionRequiredMixin, View):
 
 
 class FixedAssetDepreciationRunView(CustomPermissionRequiredMixin, View):
-    """تشغيل الإهلاك الشهري بضغطة زر لجميع الأصول النشطة"""
+    """تشغيل الإهلاك الشهري بضغطة زر للأصول النشطة: الأدمن لكل الأصول، ومستخدم الفرع لأصول فرعه بس"""
     permission_required = 'accounting.change_fixedasset'
     template_name = 'accounting/fixed_asset_depreciation_run.html'
+
+    @staticmethod
+    def active_assets(user):
+        return filter_by_user_branch(FixedAsset.objects.filter(status=FixedAsset.AssetStatus.ACTIVE), user)
+
+    @staticmethod
+    def company_assets_left(user):
+        """The company's own active assets a branch user's run leaves out: the admin's run takes them."""
+        return not is_admin_user(user) and FixedAsset.objects.filter(
+            status=FixedAsset.AssetStatus.ACTIVE, branch__isnull=True).exists()
 
     def get(self, request):
         today = timezone.localdate()
@@ -2752,7 +2830,7 @@ class FixedAssetDepreciationRunView(CustomPermissionRequiredMixin, View):
             'notes': f"إهلاك الأصول الثابتة عن شهر {month:02d} / {year}"
         })
 
-        all_active_assets = FixedAsset.with_totals(FixedAsset.objects.filter(status=FixedAsset.AssetStatus.ACTIVE))
+        all_active_assets = FixedAsset.with_totals(self.active_assets(request.user))
         already_run_asset_ids = set(
             AssetDepreciationLog.objects.filter(year=year, month=month).values_list('asset_id', flat=True)
         )
@@ -2789,7 +2867,8 @@ class FixedAssetDepreciationRunView(CustomPermissionRequiredMixin, View):
             'preview_items': preview_items,
             'total_run_depreciation': total_run_depreciation,
             'eligible_count': sum(1 for it in preview_items if it['can_run']),
-            'already_run_count': len(already_run_asset_ids),
+            'already_run_count': sum(1 for it in preview_items if it['is_already_run']),
+            'company_assets_left': self.company_assets_left(request.user),
         }
         return render(request, self.template_name, context)
 
@@ -2820,7 +2899,7 @@ class FixedAssetDepreciationRunView(CustomPermissionRequiredMixin, View):
         run_date = form.cleaned_data['run_date']
         notes = form.cleaned_data['notes'] or f"إهلاك الأصول الثابتة عن شهر {month:02d}/{year}"
 
-        all_active_assets = FixedAsset.objects.filter(status=FixedAsset.AssetStatus.ACTIVE)
+        all_active_assets = self.active_assets(request.user)
         already_run_asset_ids = set(
             AssetDepreciationLog.objects.filter(year=year, month=month).values_list('asset_id', flat=True)
         )
@@ -2838,6 +2917,9 @@ class FixedAssetDepreciationRunView(CustomPermissionRequiredMixin, View):
             if amount > Decimal('0.00'):
                 assets_to_depreciate.append((asset, amount))
 
+        if not all_active_assets.exists() and self.company_assets_left(request.user):
+            messages.error(request, COMPANY_LEVEL_MESSAGE)
+            return redirect('accounting:fixed_asset_depreciation_run')
         if not assets_to_depreciate:
             messages.warning(request, f"لا توجد أي أصول مستحقة للإهلاك عن شهر {month:02d}/{year}.")
             return redirect(f"{reverse_lazy('accounting:fixed_asset_depreciation_run')}?year={year}&month={month}")
@@ -2894,7 +2976,8 @@ class FixedAssetDepreciationRunView(CustomPermissionRequiredMixin, View):
                         description=f"مجمع إهلاك أصول شهر {month:02d}/{year}"
                     )
 
-                entry.post(kind='ASSET')
+                from .entry_source import manual_branch
+                entry.post(user=request.user, kind='ASSET', branch=manual_branch(request.user))
         except IntegrityError:
             messages.error(request, f"تم احتساب إهلاك بعض هذه الأصول عن شهر {month:02d}/{year} بالتزامن من مستخدم آخر. برجاء مراجعة الشاشة وإعادة المحاولة.")
             return redirect(f"{reverse_lazy('accounting:fixed_asset_depreciation_run')}?year={year}&month={month}")
@@ -2977,7 +3060,7 @@ class LoanListView(CustomPermissionRequiredMixin, ListView):
         return context
 
 
-class LoanCreateView(CustomPermissionRequiredMixin, CreateView):
+class LoanCreateView(CustomPermissionRequiredMixin, FormUserMixin, CreateView):
     """تسجيل قرض جديد مع قيد الاستلام وتوليد جدول الأقساط تلقائياً"""
     permission_required = 'accounting.add_loan'
     model = Loan
@@ -3076,6 +3159,7 @@ class LoanDetailView(CustomPermissionRequiredMixin, DetailView):
         context['title'] = f"تفاصيل القرض: {self.object.name}"
         context['installments'] = self.object.installments.all().order_by('installment_number')
         context['pay_form'] = LoanInstallmentPayForm()
+        context['company_level'] = is_company_level(self.object, self.request.user)
         return context
 
 
@@ -3096,6 +3180,7 @@ class LoanInstallmentPayView(CustomPermissionRequiredMixin, View):
         installment = get_object_or_404(own_or_shared(LoanInstallment.objects.all(), request.user, 'loan__branch'),
                                             pk=pk)
         loan = installment.loan
+        require_company_admin(loan, request.user)
 
         if installment.is_paid:
             messages.warning(request, f"القسط #{installment.installment_number} مسدد بالفعل مسبقاً.")
@@ -3252,8 +3337,9 @@ def money_box_adjust_opening(request, kind, pk):
 
 # --- الأصول والقروض: التصليح وسجل الأصول مقابل الأستاذ ---------------------------------------------------------------
 
-def _fix_action(request, run, back):
+def _fix_action(request, record, run, back):
     try:
+        require_company_admin(record, request.user)
         run()
         messages.success(request, 'اتعمل التصليح بقيد واتسجّل.')
     except ValidationError as e:
@@ -3267,7 +3353,7 @@ def _fix_action(request, run, back):
 def fixed_asset_revert_depreciation(request, pk):
     from .asset_services import revert_last_depreciation
     asset = get_object_or_404(own_or_shared(FixedAsset.objects.all(), request.user), pk=pk)
-    return _fix_action(request, lambda: revert_last_depreciation(asset, request.POST.get('reason'), request.user),
+    return _fix_action(request, asset, lambda: revert_last_depreciation(asset, request.POST.get('reason'), request.user),
                        ('accounting:fixed_asset_detail', pk))
 
 
@@ -3277,7 +3363,7 @@ def fixed_asset_revert_depreciation(request, pk):
 def fixed_asset_revert_disposal(request, pk):
     from .asset_services import revert_disposal
     asset = get_object_or_404(own_or_shared(FixedAsset.objects.all(), request.user), pk=pk)
-    return _fix_action(request, lambda: revert_disposal(asset, request.POST.get('reason'), request.user),
+    return _fix_action(request, asset, lambda: revert_disposal(asset, request.POST.get('reason'), request.user),
                        ('accounting:fixed_asset_detail', pk))
 
 
@@ -3287,7 +3373,7 @@ def fixed_asset_revert_disposal(request, pk):
 def loan_revert_installment(request, pk):
     from .asset_services import revert_last_installment
     loan = get_object_or_404(own_or_shared(Loan.objects.all(), request.user), pk=pk)
-    return _fix_action(request, lambda: revert_last_installment(loan, request.POST.get('reason'), request.user),
+    return _fix_action(request, loan, lambda: revert_last_installment(loan, request.POST.get('reason'), request.user),
                        ('accounting:loan_detail', pk))
 
 

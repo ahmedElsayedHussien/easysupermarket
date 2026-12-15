@@ -310,6 +310,21 @@ def own_or_shared(queryset, user, field='branch'):
     return queryset.filter(Q(**{field: emp.branch_id}) | Q(**{f'{field}__isnull': True}))
 
 
+COMPANY_LEVEL_MESSAGE = 'ده على مستوى الشركة — للأدمن'
+
+
+def is_company_level(record, user):
+    """A record of no branch (a bank, an e-wallet, an asset, a loan) in front of a branch user: he sees it, no more."""
+    return record.branch_id is None and not is_tenant_admin(user)
+
+
+def require_company_admin(record, user):
+    """Before ANY action on a record own_or_shared() showed: the ones of no branch are the admin's."""
+    from django.core.exceptions import ValidationError
+    if is_company_level(record, user):
+        raise ValidationError(COMPANY_LEVEL_MESSAGE)
+
+
 def allowed_branches(request):
     """Queryset of branches the user may see."""
     from apps.tenant.core.models import Branch

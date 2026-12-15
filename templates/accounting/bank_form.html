@@ -5,6 +5,9 @@
 <div class="container-fluid" style="max-width: 600px; margin: 0 auto;">
     <div class="card p-4">
         <h2 class="text-neon-cyan mb-4 text-center">{{ title }}</h2>
+        {% if read_only %}
+        <div class="alert" style="background: rgba(234,179,8,.12); border: 1px solid rgba(234,179,8,.45); color: #fde68a; padding: .6rem 1rem; border-radius: 8px;">🔒 {% if company_level %}ده على مستوى الشركة — للأدمن{% else %}للعرض بس — التعديل للأدمن{% endif %}</div>
+        {% endif %}
         <form method="post" enctype="multipart/form-data">
             {% csrf_token %}
             {% if form.non_field_errors %}
@@ -24,7 +27,7 @@
             {% endfor %}
             <div class="d-flex justify-between align-center mt-4">
                 <a href="{{ cancel_url }}" class="btn btn-ghost">إلغاء</a>
-                <button type="submit" class="btn btn-neon-cyan">حفظ</button>
+                {% if not read_only %}<button type="submit" class="btn btn-neon-cyan">حفظ</button>{% endif %}
             </div>
         </form>
     </div>

@@ -11,6 +11,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from apps.tenant.core.decorators import custom_permission_required
 
 from . import bank_reconciliation as svc
+from apps.tenant.core.access import COMPANY_LEVEL_MESSAGE, is_company_level, require_company_admin
 from .forms import scoped_banks
 from .models import BankReconciliation
 
@@ -27,6 +28,7 @@ def bank_reconciliation_list(request):
             bank = next((b for b in banks if str(b.id) == request.POST.get('bank')), None)
             if bank is None:
                 raise ValidationError('اختار الحساب البنكي.')
+            require_company_admin(bank, request.user)
             date = datetime.datetime.strptime(request.POST.get('statement_date') or '', '%Y-%m-%d').date()
             rec = svc.start(bank, date, Decimal(request.POST.get('statement_balance') or '0'), user=request.user,
                             notes=request.POST.get('notes', ''))
@@ -38,7 +40,7 @@ def bank_reconciliation_list(request):
         return redirect('accounting:bank_reconciliation_list')
     recs = BankReconciliation.objects.filter(bank_account__in=scoped_banks(request.user)).select_related('bank_account').order_by('-statement_date', '-id')[:100]
     return render(request, 'accounting/bank_reconciliation_list.html', {
-        'title': 'التسوية البنكية', 'banks': banks, 'recs': recs, 'today': timezone.localdate(),
+        'title': 'التسوية البنكية', 'banks': [b for b in banks if not is_company_level(b, request.user)], 'recs': recs, 'today': timezone.localdate(),
         'can_add': request.user.has_perm('accounting.add_bankreconciliation'),
     })
 
@@ -51,6 +53,9 @@ def bank_reconciliation_detail(request, pk):
     if request.method == 'POST':
         if not request.user.has_perm('accounting.change_bankreconciliation'):
             messages.error(request, 'عفواً، لا تملك صلاحية تعديل التسويات البنكية.')
+            return redirect('accounting:bank_reconciliation_detail', pk)
+        if is_company_level(rec.bank_account, request.user):
+            messages.error(request, COMPANY_LEVEL_MESSAGE)
             return redirect('accounting:bank_reconciliation_detail', pk)
         action = request.POST.get('action')
         try:
@@ -78,5 +83,6 @@ def bank_reconciliation_detail(request, pk):
                         for i in rec.items.select_related('journal_item__entry').order_by('journal_item__entry__date')]
     return render(request, 'accounting/bank_reconciliation_detail.html', {
         'title': str(rec), 'rec': rec, 'snap': snap, 'cleared_rows': cleared_rows,
-        'can_edit': request.user.has_perm('accounting.change_bankreconciliation'),
+        'can_edit': (request.user.has_perm('accounting.change_bankreconciliation')
+                     and not is_company_level(rec.bank_account, request.user)),
     })
