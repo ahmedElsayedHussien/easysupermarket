@@ -11,15 +11,15 @@ from django.contrib.auth.decorators import login_required
 from django.contrib import messages
 from django.http import JsonResponse
 from django.core.paginator import Paginator
-from django.db.models import Q, Count
+from django.db.models import Count, OuterRef, Q, Subquery
 from django.utils import timezone
 
 from apps.tenant.core.decorators import any_permission_required, custom_permission_required
 from apps.tenant.core.access import allowed_branches, get_branch_scope
-from apps.tenant.inventory.models import Product, UnitOfMeasure
+from apps.tenant.inventory.models import Product, ProductUoM, UnitOfMeasure
 from apps.tenant.partners.models import Partner
 from .models import CustomerSector, PriceList, PriceListItem
-from .services import PricingEngineService
+from .services import PricingEngineService, overlapping_lists
 
 
 # =============================================================================
@@ -146,7 +146,7 @@ def pricelist_list(request):
     list_type = request.GET.get('type', '').strip()
     status = request.GET.get('status', '').strip()
 
-    pricelists = PriceList.objects.select_related('partner', 'sector').annotate(items_count=Count('items')).order_by('-created_at')
+    pricelists = PriceList.objects.select_related('partner', 'sector').prefetch_related('branches').annotate(items_count=Count('items')).order_by('-created_at')
 
     if q:
         pricelists = pricelists.filter(
@@ -179,12 +179,30 @@ def pricelist_list(request):
     return render(request, 'pricing/pricelist_list.html', context)
 
 
+def _branches_and_priority(request, pricelist=None):
+    """(the form's branch choices, the branch ids to save, the priority) — none chosen = every branch. A branch
+    outside the user's branches stays as it was."""
+    allowed = allowed_branches(request)
+    had = set(pricelist.branches.values_list('pk', flat=True)) if pricelist else set()
+    if request.method != 'POST':
+        return {'branches': allowed, 'chosen_branches': had}, had, 0
+    posted = {int(b) for b in request.POST.getlist('branches') if b.isdigit()}
+    mine = set(allowed.values_list('pk', flat=True))
+    try:
+        priority = max(-9999, min(int(request.POST.get('priority') or 0), 9999))
+    except ValueError:
+        priority = 0
+    chosen = (posted & mine) | (had - mine)
+    return {'branches': allowed, 'chosen_branches': chosen}, chosen, priority
+
+
 @login_required
 @custom_permission_required('pricing.add_pricelist', redirect_url='core:main_screen')
 def pricelist_create(request):
     """Creates a new Price List header."""
     partners = Partner.objects.filter(partner_type__in=['CUSTOMER', 'BOTH'], is_active=True).order_by('name')
     sectors = CustomerSector.objects.filter(is_active=True).order_by('name')
+    branch_ctx, branch_ids, priority = _branches_and_priority(request)
 
     if request.method == 'POST':
         name = request.POST.get('name', '').strip()
@@ -203,7 +221,8 @@ def pricelist_create(request):
                 'title': 'إنشاء قائمة أسعار جديدة',
                 'partners': partners,
                 'sectors': sectors,
-                'pricelist': {'name': name, 'code': code, 'list_type': list_type, 'notes': notes, 'is_active': is_active}
+                **branch_ctx,
+                'pricelist': {'name': name, 'code': code, 'list_type': list_type, 'notes': notes, 'is_active': is_active, 'priority': priority}
             })
 
         partner = None
@@ -215,7 +234,8 @@ def pricelist_create(request):
                     'title': 'إنشاء قائمة أسعار جديدة',
                     'partners': partners,
                     'sectors': sectors,
-                    'pricelist': {'name': name, 'code': code, 'list_type': list_type, 'notes': notes, 'is_active': is_active}
+                    **branch_ctx,
+                    'pricelist': {'name': name, 'code': code, 'list_type': list_type, 'notes': notes, 'is_active': is_active, 'priority': priority}
                 })
             partner = get_object_or_404(Partner, pk=partner_id)
 
@@ -226,7 +246,8 @@ def pricelist_create(request):
                     'title': 'إنشاء قائمة أسعار جديدة',
                     'partners': partners,
                     'sectors': sectors,
-                    'pricelist': {'name': name, 'code': code, 'list_type': list_type, 'notes': notes, 'is_active': is_active}
+                    **branch_ctx,
+                    'pricelist': {'name': name, 'code': code, 'list_type': list_type, 'notes': notes, 'is_active': is_active, 'priority': priority}
                 })
             sector = get_object_or_404(CustomerSector, pk=sector_id)
 
@@ -250,7 +271,8 @@ def pricelist_create(request):
                 'title': 'إنشاء قائمة أسعار جديدة',
                 'partners': partners,
                 'sectors': sectors,
-                'pricelist': {'name': name, 'code': code, 'list_type': list_type, 'notes': notes, 'is_active': is_active}
+                **branch_ctx,
+                'pricelist': {'name': name, 'code': code, 'list_type': list_type, 'notes': notes, 'is_active': is_active, 'priority': priority}
             })
 
         pricelist = PriceList.objects.create(
@@ -262,8 +284,10 @@ def pricelist_create(request):
             start_date=start_date,
             end_date=end_date,
             is_active=is_active,
-            notes=notes
+            notes=notes,
+            priority=priority
         )
+        pricelist.branches.set(branch_ids)
         messages.success(request, f'تم إنشاء قائمة الأسعار "{name}" بنجاح. يمكنك الآن إضافة بنود الأصناف والأسعار.')
         return redirect('pricing:pricelist_detail', pk=pricelist.pk)
 
@@ -271,6 +295,7 @@ def pricelist_create(request):
         'title': 'إنشاء قائمة أسعار جديدة',
         'partners': partners,
         'sectors': sectors,
+        **branch_ctx,
         'pricelist': None
     })
 
@@ -284,16 +309,23 @@ def pricelist_detail(request, pk):
     updating price/discount %, and removing items.
     """
     pricelist = get_object_or_404(PriceList.objects.select_related('partner', 'sector'), pk=pk)
-    items = pricelist.items.select_related('product', 'uom').order_by('product__name')
+    base_unit = Subquery(ProductUoM.objects.filter(product_id=OuterRef('product_id'), is_base=True)
+                         .values('uom__name')[:1])
+    items = (pricelist.items.select_related('product', 'uom').annotate(base_unit=base_unit)
+             .order_by('product__name', 'min_quantity'))
+    overlaps, winner = overlapping_lists(pricelist)
 
     # Available products for quick addition
-    products = Product.objects.filter(is_active=True).order_by('name')[:300]
+    products = Product.objects.filter(is_active=True).annotate(base_unit=Subquery(
+        ProductUoM.objects.filter(product_id=OuterRef('pk'), is_base=True).values('uom__name')[:1])).order_by('name')[:300]
     uoms = UnitOfMeasure.objects.all().order_by('name')
 
     context = {
         'pricelist': pricelist,
         'items': items,
         'items_count': items.count(),
+        'overlaps': overlaps,
+        'winner': winner,
         'products': products,
         'uoms': uoms,
         'title': f'بنود قائمة: {pricelist.name}',
@@ -308,6 +340,7 @@ def pricelist_edit(request, pk):
     pricelist = get_object_or_404(PriceList, pk=pk)
     partners = Partner.objects.filter(partner_type__in=['CUSTOMER', 'BOTH'], is_active=True).order_by('name')
     sectors = CustomerSector.objects.filter(is_active=True).order_by('name')
+    branch_ctx, branch_ids, priority = _branches_and_priority(request, pricelist)
 
     if request.method == 'POST':
         name = request.POST.get('name', '').strip()
@@ -327,6 +360,7 @@ def pricelist_edit(request, pk):
                 'title': 'تعديل قائمة الأسعار',
                 'partners': partners,
                 'sectors': sectors,
+                **branch_ctx,
             })
 
         partner = None
@@ -339,6 +373,7 @@ def pricelist_edit(request, pk):
                     'title': 'تعديل قائمة الأسعار',
                     'partners': partners,
                     'sectors': sectors,
+                    **branch_ctx,
                 })
             partner = get_object_or_404(Partner, pk=partner_id)
 
@@ -350,6 +385,7 @@ def pricelist_edit(request, pk):
                     'title': 'تعديل قائمة الأسعار',
                     'partners': partners,
                     'sectors': sectors,
+                    **branch_ctx,
                 })
             sector = get_object_or_404(CustomerSector, pk=sector_id)
 
@@ -374,6 +410,7 @@ def pricelist_edit(request, pk):
                 'title': 'تعديل قائمة الأسعار',
                 'partners': partners,
                 'sectors': sectors,
+                **branch_ctx,
             })
 
         pricelist.name = name
@@ -385,7 +422,9 @@ def pricelist_edit(request, pk):
         pricelist.end_date = end_date
         pricelist.is_active = is_active
         pricelist.notes = notes
+        pricelist.priority = priority
         pricelist.save()
+        pricelist.branches.set(branch_ids)
 
         messages.success(request, f'تم تحديث قائمة الأسعار "{name}" بنجاح.')
         return redirect('pricing:pricelist_detail', pk=pricelist.pk)
@@ -395,6 +434,7 @@ def pricelist_edit(request, pk):
         'title': 'تعديل قائمة الأسعار',
         'partners': partners,
         'sectors': sectors,
+        **branch_ctx,
     })
 
 
@@ -584,13 +624,10 @@ def api_customer_prices(request):
     partner_id = request.GET.get('partner_id')
     branch_id = request.GET.get('branch_id')
 
-    if not partner_id or partner_id in ['null', 'undefined', 'None', '']:
-        return JsonResponse({'success': True, 'prices': {}})
-
-    try:
-        partner = Partner.objects.select_related('sector').get(pk=int(partner_id))
-    except (Partner.DoesNotExist, ValueError, TypeError):
-        return JsonResponse({'success': True, 'prices': {}})
+    # no customer = the walk-in: the general price lists only
+    partner = None
+    if partner_id and partner_id.isdigit():
+        partner = Partner.objects.select_related('sector').filter(pk=int(partner_id)).first()
 
     branch = None
     if branch_id and branch_id not in ['null', 'undefined', 'None', '']:
@@ -606,8 +643,8 @@ def api_customer_prices(request):
     prices_map = PricingEngineService.get_customer_price_map(partner=partner, branch=branch, tiers=tiers)
     return JsonResponse({
         'success': True,
-        'partner_id': partner.id,
-        'partner_name': partner.name,
+        'partner_id': partner.id if partner else None,
+        'partner_name': partner.name if partner else '',
         'sector_name': partner.sector.name if getattr(partner, 'sector', None) else '',
         # 'prices': legacy map, price for qty 1 of the base unit
         'prices': prices_map,

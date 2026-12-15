@@ -359,9 +359,7 @@ const POS = {
         }
 
         const initialCustId = active?.customerId || (posCustomerSelect ? posCustomerSelect.value : '');
-        if (initialCustId) {
-            this.applyCustomerPrices(initialCustId);
-        }
+        this.applyCustomerPrices(initialCustId);
 
         this.checkConsecutiveCustomerWarning(false);
 
@@ -563,10 +561,12 @@ const POS = {
     },
 
     applyCurrentCustomerPricesToTable() {
-        if (!this.currentCustomerPrices || Object.keys(this.currentCustomerPrices).length === 0) return;
+        if (!this.currentCustomerPrices) return;
         const rows = document.querySelectorAll('#productsTableBody .product-row');
         rows.forEach(row => {
             const pid = String(row.dataset.productId);
+            // never repriced: nothing to put back
+            if (!row.dataset.originalSalePrice && !this.currentCustomerPrices[pid]) return;
             if (!row.dataset.originalSalePrice) {
                 row.dataset.originalSalePrice = row.dataset.salePrice;
             }
@@ -589,11 +589,12 @@ const POS = {
     },
 
     /**
-     * Quantity-break / unit-specific customer pricing (mirrors server-side
-     * PricingEngineService): CUSTOMER tiers first, then SECTOR; within a tier prefer
-     * an item priced for the selected unit, else a base-unit item scaled by the unit
-     * factor; pick the highest min_quantity <= quantity. The server recalculates
-     * the final price on checkout — this only keeps the cart display in sync.
+     * Quantity-break / unit-specific pricing (mirrors server-side PricingEngineService): CUSTOMER tiers first,
+     * then SECTOR, then GENERAL (any customer, the walk-in too); within a tier prefer an item priced for the
+     * selected unit (min_quantity in that unit), else a base-unit item scaled by the unit factor (min_quantity in
+     * BASE units: compared with quantity x factor); pick the highest min_quantity reached, then the list's
+     * priority, then the server's order (stable sort). No tier reached: the product's own price. The server
+     * recalculates the final price on checkout — this only keeps the cart display in sync.
      */
     applyTierPrice(item) {
         const tiers = this.currentCustomerTiers && this.currentCustomerTiers[String(item.id)];
@@ -602,38 +603,47 @@ const POS = {
         const factor = selUom ? parseFloat(selUom.factor) || 1.0 : 1.0;
         const unitId = selUom && selUom.unit_id ? String(selUom.unit_id) : null;
         const qty = parseFloat(item.quantity) || 0;
-        const pick = (list) => list
-            .filter(t => t.min_quantity <= qty)
-            .sort((a, b) => b.min_quantity - a.min_quantity)[0];
-        for (const tierName of ['CUSTOMER', 'SECTOR']) {
+        const pick = (list, reached) => list
+            .filter(t => t.min_quantity <= reached + 1e-9)
+            .sort((a, b) => (b.min_quantity - a.min_quantity) || ((b.priority || 0) - (a.priority || 0)))[0];
+        const use = (tier, price) => {
+            item.price = price;
+            item.pricing_badge_text = tier ? tier.badge_text : '';
+            item.pricing_badge_color = tier ? tier.badge_color : '';
+        };
+        for (const tierName of ['CUSTOMER', 'SECTOR', 'GENERAL']) {
             const inTier = tiers.filter(t => t.tier === tierName);
             if (!inTier.length) continue;
-            const unitMatch = unitId ? pick(inTier.filter(t => t.uom_id !== null && String(t.uom_id) === unitId)) : null;
-            if (unitMatch) { item.price = parseFloat(unitMatch.price); return; }
-            const baseMatch = pick(inTier.filter(t => t.uom_id === null));
-            if (baseMatch) { item.price = parseFloat(baseMatch.price) * factor; return; }
+            const unitMatch = unitId ? pick(inTier.filter(t => t.uom_id !== null && String(t.uom_id) === unitId), qty) : null;
+            if (unitMatch) { use(unitMatch, parseFloat(unitMatch.price)); return; }
+            const baseMatch = pick(inTier.filter(t => t.uom_id === null), qty * factor);
+            if (baseMatch) { use(baseMatch, parseFloat(baseMatch.price) * factor); return; }
         }
+        const own = parseFloat(item.original_base_price);
+        if (!isNaN(own)) use(null, own * factor);          // e.g. the quantity went back under the break
     },
 
     async applyCustomerPrices(customerId) {
         this.currentCustomerPrices = {};
         this.currentCustomerTiers = {};
         const branchId = this.currentBranchId || '';
+        const asked = this._pricesAsked = (this._pricesAsked || 0) + 1;
 
-        if (customerId) {
-            try {
-                const resp = await fetch(`/pricing/api/customer-prices/?partner_id=${encodeURIComponent(customerId)}&branch_id=${encodeURIComponent(branchId)}`);
-                if (resp.ok) {
-                    const data = await resp.json();
-                    if (data.success && data.prices) {
-                        this.currentCustomerPrices = data.prices;
-                    }
-                    this.currentCustomerTiers = (data.success && data.tiers) ? data.tiers : {};
+        // without a customer too: a general price list is for the walk-in customer as well
+        try {
+            const resp = await fetch(`/pricing/api/customer-prices/?partner_id=${encodeURIComponent(customerId || '')}&branch_id=${encodeURIComponent(branchId)}`);
+            if (resp.ok) {
+                const data = await resp.json();
+                if (asked !== this._pricesAsked) return;         // another customer was picked meanwhile
+                if (data.success && data.prices) {
+                    this.currentCustomerPrices = data.prices;
                 }
-            } catch(e) {
-                console.warn('[POS] Failed to fetch customer prices:', e);
+                this.currentCustomerTiers = (data.success && data.tiers) ? data.tiers : {};
             }
+        } catch(e) {
+            console.warn('[POS] Failed to fetch customer prices:', e);
         }
+        if (asked !== this._pricesAsked) return;
 
         // 1. Update Products Table rows with customer pricing
         this.applyCurrentCustomerPricesToTable();
@@ -670,6 +680,8 @@ const POS = {
                 this.saveSessions();
                 this.updateCartDisplay();
                 this.showNotification('✓ تم تحديث أسعار الأصناف في السلة تلقائياً وفقاً للعميل المختار', 'info');
+            } else if (Object.keys(this.currentCustomerTiers).length) {
+                this.updateCartDisplay();                        // quantity breaks only
             }
         }
     },

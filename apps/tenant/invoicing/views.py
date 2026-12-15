@@ -1272,7 +1272,10 @@ def get_product_by_barcode(request):
                 Warehouse.objects.filter(id=int(warehouse_id), is_active=True, is_damaged=False), request
             ).first()
 
-        # Multi-Tier Pricing (Customer Price List -> Sector Price List -> Default Product Price)
+        # Multi-Tier Pricing (Customer -> Sector -> General Price List -> Branch / Product Price), for the branch
+        # that sells: the warehouse's (an admin who sees every branch has no branch of his own here)
+        price_branch = (current_warehouse.branch if current_warehouse and current_warehouse.branch_id
+                        else current_branch)
         partner_id = request.GET.get('partner_id')
         qty_str = request.GET.get('quantity', request.GET.get('qty', '1'))
         partner = None
@@ -1294,7 +1297,7 @@ def get_product_by_barcode(request):
         pricing_info = PricingEngineService.get_effective_price(
             product=product,
             partner=partner,
-            branch=current_branch,
+            branch=price_branch,
             uom=selected_puom,
             quantity=req_qty,
             price_per_uom=True,

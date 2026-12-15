@@ -38,8 +38,8 @@ def unit_price_for(product, puom, partner, branch, quantity):
     """
     from apps.tenant.pricing.services import PricingEngineService
     factor = Decimal(str(puom.conversion_factor or 1)) if puom else Decimal('1')
-    # The engine resolves customer -> sector -> default tiers (highest min_quantity <= qty
-    # for this uom) and returns the price of ONE requested uom in `unit_price`.
+    # The engine resolves customer -> sector -> general -> default tiers (highest min_quantity
+    # reached) and returns the price of ONE requested uom in `unit_price`.
     info = PricingEngineService.get_effective_price(
         product=product, partner=partner, branch=branch, uom=puom, quantity=quantity,
         price_per_uom=True,

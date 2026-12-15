@@ -30,6 +30,8 @@
                 {% else %}
                 سارية دائماً بدون قيود زمنية
                 {% endif %}
+                | الأولوية: {{ pricelist.priority }}
+                | الفروع: {% for b in pricelist.branches.all %}{{ b.name }}{% if not forloop.last %}، {% endif %}{% empty %}كل الفروع{% endfor %}
                 {% if pricelist.notes %} | {{ pricelist.notes }}{% endif %}
             </p>
         </div>
@@ -50,6 +52,13 @@
     </div>
     {% endif %}
 
+    {% if overlaps %}
+    <div class="alert alert-warning mb-4" id="overlapAlert">
+        ⚠️ فيه {{ overlaps|length }} قايمة متداخلة — اللي هتكسب: <strong>{{ winner.name }}</strong>
+        <div style="font-size: 0.85rem; margin-top: .25rem;">{% for o in overlaps %}<a href="{% url 'pricing:pricelist_detail' o.pk %}">{{ o.name }}</a> (أولوية {{ o.priority }}){% if not forloop.last %}، {% endif %}{% endfor %} — ده للصنف الموجود في أكتر من قايمة بنفس الكمية؛ غيّر «الأولوية» لو عايز غيرها تكسب.</div>
+    </div>
+    {% endif %}
+
     <div class="row g-4" style="display: flex; gap: 1.5rem; flex-wrap: wrap;">
         <!-- Left Column: Add Item Form -->
         <div style="flex: 1; min-width: 340px; max-width: 420px;">
@@ -66,7 +75,7 @@
                         <select name="product" id="productSelect" class="form-select form-control" required style="background: var(--bg-primary); border-color: var(--border-default); color: #fff;">
                             <option value="">-- ابحث أو اختر الصنف --</option>
                             {% for p in products %}
-                            <option value="{{ p.id }}" data-price="{{ p.sale_price }}" data-barcode="{{ p.barcode|default:'' }}">
+                            <option value="{{ p.id }}" data-price="{{ p.sale_price }}" data-barcode="{{ p.barcode|default:'' }}" data-base-unit="{{ p.base_unit|default:'قطعة' }}">
                                 {{ p.name }} (الأساسي: {{ p.sale_price|floatformat:"2" }} ج.م)
                             </option>
                             {% endfor %}
@@ -78,7 +87,7 @@
 
                     <div class="form-group mb-3">
                         <label class="form-label" style="font-weight: 600; color: #fff;">وحدة القياس (اختياري)</label>
-                        <select name="uom" class="form-select form-control" style="background: var(--bg-primary); border-color: var(--border-default); color: #fff;">
+                        <select name="uom" id="uomSelect" class="form-select form-control" style="background: var(--bg-primary); border-color: var(--border-default); color: #fff;">
                             <option value="">-- الوحدة الأساسية للصنف --</option>
                             {% for u in uoms %}
                             <option value="{{ u.id }}">{{ u.name }}</option>
@@ -107,9 +116,9 @@
                     </div>
 
                     <div class="form-group mb-4">
-                        <label class="form-label" style="font-weight: 600; color: #fff;">أقل كمية لتطبيق السعر</label>
-                        <input type="number" step="0.001" min="1" name="min_quantity" value="1.000" class="form-control" style="background: var(--bg-primary); border-color: var(--border-default); color: #fff; font-family: monospace;">
-                        <small style="color: var(--text-muted);">اتركها 1 لتطبيق السعر على أي كمية، أو حدد كمية مثل 5 أو 10 لتسعير الجملة بالكميات.</small>
+                        <label class="form-label" style="font-weight: 600; color: #fff;">أقل كمية لتطبيق السعر (<span id="minQtyUnit">قطعة</span>)</label>
+                        <input type="number" step="0.001" min="0.001" name="min_quantity" value="1.000" class="form-control" style="background: var(--bg-primary); border-color: var(--border-default); color: #fff; font-family: monospace;">
+                        <small style="color: var(--text-muted);">1 = من أول وحدة كاملة. من غير وحدة قياس الكمية بالوحدة الأساسية (2 كرتونة × 6 = 12 قطعة)، وبوحدة محددة الكمية بالوحدة دي. للأصناف الموزونة اكتب أقل من 1 (زي 0.001).</small>
                     </div>
 
                     <button type="submit" class="btn btn-orange w-100" style="box-shadow: 0 4px 15px rgba(255, 115, 0, 0.4); font-weight: bold; padding: 0.75rem; font-size: 1rem; width: 100%;">
@@ -155,7 +164,7 @@
                                     {% endif %}
                                 </td>
                                 <td style="padding: 0.85rem; color: var(--text-muted);">
-                                    {{ item.uom.name|default:item.product.get_unit_display }}
+                                    {% firstof item.uom.name item.base_unit "قطعة" %}
                                 </td>
                                 <td style="padding: 0.85rem; font-family: monospace; color: var(--text-muted);">
                                     {{ item.product.sale_price|floatformat:"2" }} ج.م
@@ -180,7 +189,7 @@
                                     {% endif %}
                                 </td>
                                 <td style="padding: 0.85rem; text-align: center; font-family: monospace; color: #fff;">
-                                    {{ item.min_quantity|floatformat:"0" }}
+                                    {{ item.min_quantity|floatformat:"-3" }} {% firstof item.uom.name item.base_unit "قطعة" %}
                                 </td>
                                 <td style="padding: 0.85rem; text-align: center;">
                                     <form method="POST" action="{% url 'pricing:pricelist_item_delete' pricelist.id item.id %}" onsubmit="return confirm('حذف هذا الصنف من قائمة الأسعار؟');">
@@ -250,6 +259,18 @@
                 }
             });
         }
+
+        // «أقل كمية» is in the chosen unit, else the product's base unit
+        const uomSelect = document.getElementById("uomSelect");
+        function updateMinQtyUnit() {
+            const product = productSelect.options[productSelect.selectedIndex];
+            document.getElementById("minQtyUnit").textContent = uomSelect.value
+                ? uomSelect.options[uomSelect.selectedIndex].textContent.trim()
+                : ((product && product.getAttribute("data-base-unit")) || "قطعة");
+        }
+        uomSelect.addEventListener("change", updateMinQtyUnit);
+        productSelect.addEventListener("change", updateMinQtyUnit);
+        updateMinQtyUnit();
 
         // Table quick filter
         if (filterInput) {

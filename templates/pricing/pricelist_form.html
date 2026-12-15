@@ -41,7 +41,7 @@
                     <select name="list_type" id="listTypeSelect" class="form-select form-control" style="background: var(--bg-primary); border-color: rgba(255, 115, 0, 0.5); color: #fff; font-weight: bold;">
                         <option value="SECTOR" {% if pricelist.list_type == 'SECTOR' or not pricelist %}selected{% endif %}>🏢 قائمة مخصصة لقطاع (أولوية 2)</option>
                         <option value="CUSTOMER" {% if pricelist.list_type == 'CUSTOMER' %}selected{% endif %}>⭐ قائمة مخصصة لعميل محدد (أولوية قصوى 1)</option>
-                        <option value="GENERAL" {% if pricelist.list_type == 'GENERAL' %}selected{% endif %}>🌐 قائمة عامة / موسمية</option>
+                        <option value="GENERAL" {% if pricelist.list_type == 'GENERAL' %}selected{% endif %}>🌐 قائمة عامة / موسمية — لكل العملاء (أولوية 3)</option>
                     </select>
                 </div>
                 <div style="width: 180px;">
@@ -80,6 +80,22 @@
                 <small style="color: var(--text-muted); display: block; margin-top: 0.35rem;">
                     💡 جميع العملاء المربوطين بهذا القطاع سيخضعون لأسعار هذه القائمة تلقائياً ما لم تكن لأحدهم قائمة عميل خاصة.
                 </small>
+            </div>
+
+            <div class="form-group mb-3" id="generalNote" style="background: rgba(179, 136, 255, 0.08); padding: 1rem; border-radius: 8px; border: 1px dashed rgba(179, 136, 255, 0.45); color: var(--text-muted);">
+                🌐 القايمة العامة بتتطبق على أي عميل (ومنهم العميل النقدي في نقطة البيع) طول ما مالوش سعر للصنف في قايمته أو قايمة قطاعه.
+            </div>
+
+            <div class="row g-3 mb-3" style="display: flex; gap: 1rem; flex-wrap: wrap;">
+                <div style="width: 180px;">
+                    <label class="form-label" style="font-weight: 600; color: #fff;">الأولوية</label>
+                    <input type="number" step="1" name="priority" class="form-control" value="{{ pricelist.priority|default:0 }}" style="background: var(--bg-primary); border-color: var(--border-default); color: #fff;">
+                    <small style="color: var(--text-muted);">بين قوايم من نفس النوع: الأكبر يكسب.</small>
+                </div>
+                <div style="flex: 1; min-width: 240px;">
+                    <label class="form-label" style="font-weight: 600; color: #fff;">الفروع (من غير اختيار = كل الفروع)</label>
+                    <div style="display: flex; gap: 1rem; flex-wrap: wrap; margin-top: .3rem;">{% for b in branches %}<label style="color: #fff;"><input type="checkbox" name="branches" value="{{ b.id }}" {% if b.id in chosen_branches %}checked{% endif %}> {{ b.name }}</label>{% endfor %}</div>
+                </div>
             </div>
 
             <!-- Validity Period -->
@@ -125,6 +141,7 @@
         function updateFields() {
             if (!listType) return;
             const val = listType.value;
+            document.getElementById("generalNote").style.display = val === "GENERAL" ? "block" : "none";
             if (val === "CUSTOMER") {
                 customerContainer.style.display = "block";
                 sectorContainer.style.display = "none";

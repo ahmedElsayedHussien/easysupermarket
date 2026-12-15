@@ -262,7 +262,9 @@ class Demo:
 
     def prices(self):
         from apps.tenant.pricing.models import CustomerSector, PriceList, PriceListItem
-        base = PriceList.objects.create(name='الأسعار الأساسية', code='BASE', list_type=PriceList.GENERAL)
+        # stopped: a general list in force would override the cards' and the branches' prices
+        base = PriceList.objects.create(name='الأسعار الأساسية', code='BASE', list_type=PriceList.GENERAL,
+                                        is_active=False)
         self.wholesale_sector = CustomerSector.objects.create(name='جملة')
         wholesale = PriceList.objects.create(name='قايمة الجملة', code='WHOLESALE', list_type=PriceList.SECTOR,
                                              sector=self.wholesale_sector)

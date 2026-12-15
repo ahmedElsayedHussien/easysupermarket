@@ -74,9 +74,13 @@
             <div style="color: #00e5ff; font-weight: 800; font-size: 0.95rem; margin-bottom: 0.25rem;">🏢 المستوى الثاني (أولوية القطاع)</div>
             <div style="color: var(--text-muted); font-size: 0.82rem;">قائمة قطاع العميل: تطبق إذا لم تكن للعميل قائمة مخصصة أو لم يكن الصنف مدرجاً بها.</div>
         </div>
+        <div style="flex: 1; min-width: 280px; background: rgba(179, 136, 255, 0.08); border: 1px solid rgba(179, 136, 255, 0.4); border-radius: 10px; padding: 0.85rem 1.25rem;">
+            <div style="color: #b388ff; font-weight: 800; font-size: 0.95rem; margin-bottom: 0.25rem;">🌐 المستوى الثالث (عامة / موسمية)</div>
+            <div style="color: var(--text-muted); font-size: 0.82rem;">لأي عميل، ومنهم العميل النقدي في نقطة البيع، لو الصنف مالوش سعر في قايمة العميل أو القطاع.</div>
+        </div>
         <div style="flex: 1; min-width: 280px; background: rgba(148, 163, 184, 0.08); border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 10px; padding: 0.85rem 1.25rem;">
-            <div style="color: #94a3b8; font-weight: 800; font-size: 0.95rem; margin-bottom: 0.25rem;">📦 المستوى الثالث (الافتراضي)</div>
-            <div style="color: var(--text-muted); font-size: 0.82rem;">سعر بطاقة الصنف: يعتمد تلقائياً عند غياب أي قائمة أسعار خاصة.</div>
+            <div style="color: #94a3b8; font-weight: 800; font-size: 0.95rem; margin-bottom: 0.25rem;">📦 المستوى الرابع (الافتراضي)</div>
+            <div style="color: var(--text-muted); font-size: 0.82rem;">سعر الفرع أو بطاقة الصنف: يعتمد تلقائياً عند غياب أي قائمة أسعار خاصة.</div>
         </div>
     </div>
 
@@ -90,6 +94,7 @@
                         <th style="padding: 1rem; text-align: right;">اسم القائمة</th>
                         <th style="padding: 1rem; text-align: right;">نوع القائمة</th>
                         <th style="padding: 1rem; text-align: right;">الجهة المرتبطة (عميل / قطاع)</th>
+                        <th style="padding: 1rem; text-align: center;" title="بين قوايم من نفس النوع: الأكبر يكسب">الأولوية</th>
                         <th style="padding: 1rem; text-align: center;">عدد الأصناف</th>
                         <th style="padding: 1rem; text-align: center;">فترة السريان</th>
                         <th style="padding: 1rem; text-align: center;">الحالة</th>
@@ -129,9 +134,11 @@
                             {% elif pl.list_type == 'SECTOR' and pl.sector %}
                             <span style="color: var(--neon-cyan); font-weight: 600;">🏢 {{ pl.sector.name }}</span>
                             {% else %}
-                            <span style="color: var(--text-muted);">-</span>
+                            <span style="color: var(--text-muted);">{% if pl.list_type == 'GENERAL' %}كل العملاء{% else %}-{% endif %}</span>
                             {% endif %}
+                            {% if pl.branches.all %}<div style="font-size: 0.78rem; color: var(--text-muted);">📍 {% for b in pl.branches.all %}{{ b.name }}{% if not forloop.last %}، {% endif %}{% endfor %}</div>{% endif %}
                         </td>
+                        <td style="padding: 1rem; text-align: center; font-weight: 700; color: #fff;">{{ pl.priority }}</td>
                         <td style="padding: 1rem; text-align: center;">
                             <span class="badge" style="background: rgba(255, 255, 255, 0.08); color: #fff; font-weight: bold; font-size: 0.85rem; padding: 0.35rem 0.75rem; border-radius: 6px;">
                                 📦 {{ pl.items_count }} صنف

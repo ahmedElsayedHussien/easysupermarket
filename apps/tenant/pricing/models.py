@@ -1,9 +1,10 @@
 """
 Pricing models: CustomerSector, PriceList, and PriceListItem.
-Supports 3-tier hierarchical pricing:
+Hierarchical pricing (services.PricingEngineService):
   Tier 1: Customer-specific Price List (highest priority)
-  Tier 2: Sector-specific Price List (secondary priority)
-  Tier 3: Product card default price (base/default priority)
+  Tier 2: Sector-specific Price List
+  Tier 3: General / seasonal Price List (any customer, the walk-in one too)
+  Tier 4: Branch price / product card price (default)
 """
 from django.db import models
 from django.core.exceptions import ValidationError
@@ -82,6 +83,11 @@ class PriceList(models.Model):
         related_name='price_lists',
         verbose_name='القطاع المستهدف'
     )
+    branches = models.ManyToManyField('core.Branch', blank=True, related_name='price_lists',
+                                      verbose_name='الفروع (فاضي = كل الفروع)')
+    # between lists of the SAME type pricing the same product: the biggest wins (then the newest start_date, then the
+    # newest created) — after the quantity break (services._ITEM_ORDER)
+    priority = models.IntegerField(default=0, verbose_name='الأولوية (الأكبر يكسب)')
     start_date = models.DateField(null=True, blank=True, verbose_name='تاريخ بدء السريان')
     end_date = models.DateField(null=True, blank=True, verbose_name='تاريخ انتهاء السريان')
     is_active = models.BooleanField(default=True, verbose_name='نشطة')
@@ -138,7 +144,8 @@ class PriceListItem(models.Model):
     """
     Individual item pricing rule within a PriceList.
     Can be a fixed custom price or a discount percentage off the default price.
-    Supports minimum quantity thresholds and optional UoM override.
+    Supports minimum quantity thresholds and optional UoM override. min_quantity is in the item's own unit: the
+    BASE unit without a uom (2 cartons of 6 reach «from 12»), that unit with one («from 5» cartons).
     """
     FIXED = 'FIXED'
     DISCOUNT = 'DISCOUNT'
