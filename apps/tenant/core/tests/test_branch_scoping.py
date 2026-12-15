@@ -1,10 +1,12 @@
 """Non-admin users only see documents of their own branch."""
 from decimal import Decimal as D
 
+from django.contrib.messages import get_messages
 from django.test import TestCase
 from django.urls import reverse
 
 from apps.tenant.accounting.models import BankAccount, EWallet, Expense, Treasury, Voucher
+from apps.tenant.core.access import COMPANY_LEVEL_MESSAGE
 from apps.tenant.core.tests.factories import (
     account, add_perms, build_world, login, make_bank_account, make_branch,
     make_ewallet, make_treasury, make_user, make_warehouse,
@@ -163,11 +165,12 @@ class BranchScopingTests(TestCase):
         self.assertTrue(Treasury.objects.filter(pk=self.treasury_b.pk).exists())
 
         resp_bk = self.client.post(reverse('accounting:bank_delete', args=[bank.pk]))
-        self.assertEqual(resp_bk.status_code, 404)
+        # of no branch = the company's: refused with the reason (test_company_level_records)
+        self.assertIn(COMPANY_LEVEL_MESSAGE, [str(m) for m in get_messages(resp_bk.wsgi_request)])
         self.assertTrue(BankAccount.objects.filter(pk=bank.pk).exists())
 
         resp_ew = self.client.post(reverse('accounting:ewallet_delete', args=[wallet.pk]))
-        self.assertEqual(resp_ew.status_code, 404)
+        self.assertIn(COMPANY_LEVEL_MESSAGE, [str(m) for m in get_messages(resp_ew.wsgi_request)])
         self.assertTrue(EWallet.objects.filter(pk=wallet.pk).exists())
 
         resp_wh = self.client.post(reverse('inventory:warehouse_delete', args=[warehouse_b.pk]))
