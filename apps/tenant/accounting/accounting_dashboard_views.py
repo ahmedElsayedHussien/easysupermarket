@@ -8,7 +8,7 @@ action (drafts, cheques / loan installments due, depreciation not run, ledger
 balance check), period-lock status, recent journal entries, every action.
 
 Ledger figures (P&L) are company-wide — journal lines have no branch. Drafts
-follow the usual branch rule (accounting.views scope_* helpers).
+and cheques follow the usual branch rule (accounting.views scope_* helpers, scope_cheques).
 """
 from django.utils import timezone
 import datetime
@@ -73,9 +73,12 @@ def accounting_dashboard(request):
         messages.error(request, 'عفواً، لا تملك صلاحية عرض لوحة المحاسبة.')
         return redirect('core:main_screen')
 
+    from apps.tenant.core.access import own_or_shared
     from apps.tenant.core.settings_helpers import accounting_lock_date
     from .models import (Account, AccountReactivation, AssetDepreciationLog, Cheque, ChequeStatus, ChequeType, Expense,
                          FixedAsset, InternalTransfer, JournalEntry, JournalItem, LoanInstallment, StockValueAlert, Voucher)
+    from .allocation_services import scope_cheques
+    from .stock_value_alert_views import scope_alerts
     from .views import scope_expenses, scope_transfers, scope_vouchers
 
     today = timezone.localdate()
@@ -115,8 +118,9 @@ def accounting_dashboard(request):
     draft_transfers = scope_transfers(InternalTransfer.objects.filter(status=InternalTransfer.DRAFT), request.user).count()
 
     open_receivable = [ChequeStatus.UNDER_COLLECTION, ChequeStatus.IN_PORTFOLIO]
-    cheques_in = Cheque.objects.filter(cheque_type=ChequeType.RECEIVABLE, status__in=open_receivable)
-    cheques_out = Cheque.objects.filter(cheque_type=ChequeType.PAYABLE, status=ChequeStatus.ISSUED)
+    cheques = scope_cheques(Cheque.objects.all(), request.user)
+    cheques_in = cheques.filter(cheque_type=ChequeType.RECEIVABLE, status__in=open_receivable)
+    cheques_out = cheques.filter(cheque_type=ChequeType.PAYABLE, status=ChequeStatus.ISSUED)
 
     def due_stats(qs):
         return qs.aggregate(
@@ -127,13 +131,13 @@ def accounting_dashboard(request):
         )
 
     cin, cout = due_stats(cheques_in), due_stats(cheques_out)
-    bounced_month = Cheque.objects.filter(status=ChequeStatus.BOUNCED, due_date__gte=month_start).count()
-    upcoming_cheques = list(Cheque.objects.filter(
+    bounced_month = cheques.filter(status=ChequeStatus.BOUNCED, due_date__gte=month_start).count()
+    upcoming_cheques = list(cheques.filter(
         Q(cheque_type=ChequeType.RECEIVABLE, status__in=open_receivable) | Q(cheque_type=ChequeType.PAYABLE, status=ChequeStatus.ISSUED),
         due_date__lte=soon,
     ).select_related('partner').order_by('due_date')[:8])
 
-    installments = LoanInstallment.objects.filter(is_paid=False)
+    installments = own_or_shared(LoanInstallment.objects.filter(is_paid=False), request.user, 'loan__branch')
     inst = installments.aggregate(
         soon_n=Count('id', filter=Q(due_date__gte=today, due_date__lte=soon)),
         soon_v=Coalesce(Sum('total_amount', filter=Q(due_date__gte=today, due_date__lte=soon)), Value(ZERO), output_field=MONEY),
@@ -189,7 +193,7 @@ def accounting_dashboard(request):
         'lock_date': accounting_lock_date(),
         'due_days': DUE_SOON_DAYS,
         'recent_entries': recent_entries,
-        'stock_value_alerts': (StockValueAlert.objects.filter(reviewed=False).count()
+        'stock_value_alerts': (scope_alerts(StockValueAlert.objects.filter(reviewed=False), request.user).count()
                                if request.user.has_perm('accounting.view_stockvaluealert') else None),
         # accounts with postings and no line in the financial statements («غير مصنّف»)
         'unclassified_accounts': len(__import__('apps.tenant.accounting.statement_lines', fromlist=['x'])

@@ -33,7 +33,8 @@ class ChequeBase(TestCase):
     def received(self, number='1001', amount='500', due=None, received=None, bank='بنك مصر', partner=None):
         c = Cheque.objects.create(cheque_type=ChequeType.RECEIVABLE, cheque_number=number, amount=D(amount),
                                   received_date=received or TODAY - 10 * DAY, due_date=due or TODAY - DAY,
-                                  partner=partner or self.w.customer, drawer_bank_name=bank)
+                                  partner=partner or self.w.customer, drawer_bank_name=bank,
+                                  treasury=self.w.treasury)          # the clerk's branch
         c.action_receive(user=self.manager)
         return Cheque.objects.get(pk=c.pk)
 

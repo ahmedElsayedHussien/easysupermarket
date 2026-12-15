@@ -24,6 +24,7 @@ PRODUCTION = {
     'SESSION_COOKIE_SECURE': 'False',
     'CSRF_COOKIE_SECURE': 'False',
     'SECURE_HSTS_SECONDS': '0',
+    'BEHIND_PROXY': 'False',
     'ALLOW_DEMO_RESET': 'False',
 }
 

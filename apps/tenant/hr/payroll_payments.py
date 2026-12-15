@@ -61,6 +61,17 @@ def approved(payrolls):
     return payrolls.filter(is_paid=True, journal_entry__isnull=False)
 
 
+def scope_payments(payments, user):
+    """The salary payments this user may see and undo: admins every one; a branch user the ones that paid his branch's
+    employees only (undoing one gives back the salaries of everybody in it)."""
+    from apps.tenant.core.access import filter_by_user_branch, is_tenant_admin
+    if is_tenant_admin(user):
+        return payments
+    own = filter_by_user_branch(Payroll.objects.all(), user, 'employee__branch')
+    others = Payroll.objects.exclude(pk__in=own.values('pk'))
+    return payments.filter(payrolls__in=own).exclude(payrolls__in=others).distinct()
+
+
 def _paid(kind):
     """A live (not cancelled) payment of ``kind`` covers the payroll."""
     from django.db.models import Exists, OuterRef

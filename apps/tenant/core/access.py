@@ -298,6 +298,18 @@ def filter_by_user_branch(queryset, user, field='branch'):
     return queryset.filter(**{field: emp.branch_id})
 
 
+def own_or_shared(queryset, user, field='branch'):
+    """filter_by_user_branch for records whose branch is optional (a bank account, an e-wallet, a fixed asset, a loan): the
+    user's branch's, and the ones of no branch (they belong to the whole company)."""
+    from django.db.models import Q
+    if is_tenant_admin(user):
+        return queryset
+    emp = get_employee(user)
+    if emp is None or not emp.branch_id:
+        return queryset.none()
+    return queryset.filter(Q(**{field: emp.branch_id}) | Q(**{f'{field}__isnull': True}))
+
+
 def allowed_branches(request):
     """Queryset of branches the user may see."""
     from apps.tenant.core.models import Branch

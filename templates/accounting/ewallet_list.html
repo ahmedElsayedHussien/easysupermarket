@@ -15,6 +15,7 @@
             <thead>
                 <tr>
                     <th>الاسم</th>
+                    <th>الفرع</th>
                     <th>الحساب</th>
                     <th style="text-align: center;">إجراءات</th>
                 </tr>
@@ -23,6 +24,7 @@
                 {% for ewallet in ewallets %}
                 <tr>
                     <td style="color: #00e5ff; font-weight: bold;">{{ ewallet.name }}</td>
+                    <td>{{ ewallet.branch.name|default:"كل الفروع" }}</td>
                     <td>{{ ewallet.account.name|default:"-" }}</td>
                     <td style="text-align: center; display: flex; justify-content: center; gap: 0.5rem;">
                         <a href="{% url 'accounting:ewallet_update' ewallet.pk %}" class="btn-action">

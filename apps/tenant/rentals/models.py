@@ -196,11 +196,14 @@ class Rental(models.Model):
         return [d for d in (self.service_invoice, self.refund_invoice, self.penalty_invoice) if d is not None]
 
     def _branch(self):
-        """The branch of its tax documents: the cash treasury's, else the first branch."""
+        """Its branch: its invoice's, else the cash treasury's, else the branch it was made in, else the first one."""
+        from apps.tenant.accounting.forms import working_branch_of
         from apps.tenant.core.models import Branch
+        if self.service_invoice_id:
+            return self.service_invoice.branch
         if self.treasury_id:
             return self.treasury.branch
-        return Branch.objects.order_by('id').first()
+        return working_branch_of(self.created_by) or Branch.objects.order_by('id').first()
 
     def _issue_document(self):
         from apps.tenant.einvoicing.service_documents import issue

@@ -68,7 +68,10 @@ def _allowed(user, kind, name):
     if kind == 'employee_docs':
         return _employee_doc_allowed(user, name)
     if kind == 'cheques':
-        return user.has_perm('accounting.view_cheque')
+        from apps.tenant.accounting.allocation_services import scope_cheques
+        from apps.tenant.accounting.models import Cheque
+        return (user.has_perm('accounting.view_cheque')
+                and scope_cheques(Cheque.objects.filter(attachment=name), user).exists())
     return kind in ('products', 'company')         # any logged-in user of the company
 
 

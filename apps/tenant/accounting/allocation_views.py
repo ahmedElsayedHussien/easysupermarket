@@ -24,11 +24,7 @@ def get_source(request, source_type, source_id):
     if source_type == 'voucher':
         return get_object_or_404(scope_vouchers(Voucher.objects.all(), request.user), pk=source_id)
     if source_type == 'cheque':
-        cheques = Cheque.objects.all()
-        allowed = _branch_ids(request)
-        if allowed is not None:
-            cheques = cheques.filter(svc.cheque_branch_q(allowed))
-        return get_object_or_404(cheques, pk=source_id)
+        return get_object_or_404(svc.scope_cheques(Cheque.objects.all(), request.user), pk=source_id)
     if source_type == 'return':
         from apps.tenant.invoicing.models import Invoice
         from apps.tenant.invoicing.views import _scope_by_allowed_branches

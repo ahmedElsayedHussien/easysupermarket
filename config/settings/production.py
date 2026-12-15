@@ -84,7 +84,10 @@ SILENCED_SYSTEM_CHECKS = [check for check, on in (
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = 'DENY'
 SECURE_REFERRER_POLICY = 'same-origin'
-SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+# Behind a reverse proxy that ends the HTTPS and always sets X-Forwarded-Proto itself: BEHIND_PROXY=True. Without one the
+# header comes from the browser — anybody could claim his plain-HTTP request is secure — so it is not read.
+BEHIND_PROXY = config('BEHIND_PROXY', default=False, cast=bool)
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https') if BEHIND_PROXY else None
 
 # The uploads are always served by the application's checked view (core.media.serve_media: login + the company's
 # own folder + permissions). Kept for old .env files; a web server in front must NOT serve MEDIA_ROOT itself.

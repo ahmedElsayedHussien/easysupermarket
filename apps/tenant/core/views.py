@@ -599,11 +599,21 @@ from django.urls import reverse_lazy
 from apps.tenant.core.models import Branch
 from django.contrib.auth.mixins import LoginRequiredMixin
 
+
+def _own_branches(user):
+    """The branches this user may manage: an admin every one, the others their own only."""
+    from apps.tenant.core.access import filter_by_user_branch
+    return filter_by_user_branch(Branch.objects.all(), user, 'pk')
+
+
 class BranchListView(LoginRequiredMixin, AdminRequiredMixin, ListView):
     model = Branch
     template_name = 'core/generic_list.html'
     context_object_name = 'objects'
-    
+
+    def get_queryset(self):
+        return _own_branches(self.request.user)
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['title'] = 'إدارة الفروع'
@@ -634,6 +644,9 @@ class BranchUpdateView(LoginRequiredMixin, AdminRequiredMixin, UpdateView):
     template_name = 'core/branch_form.html'
     success_url = reverse_lazy('core:branch_list')
 
+    def get_queryset(self):
+        return _own_branches(self.request.user)
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['title'] = 'تعديل الفرع'
@@ -653,7 +666,7 @@ def branch_delete(request, pk):
     from django.contrib import messages
     
     if request.method == 'POST':
-        branch = get_object_or_404(Branch, pk=pk)
+        branch = get_object_or_404(_own_branches(request.user), pk=pk)
         try:
             name = branch.name
             branch.delete()

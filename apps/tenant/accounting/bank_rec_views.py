@@ -11,13 +11,14 @@ from django.shortcuts import get_object_or_404, redirect, render
 from apps.tenant.core.decorators import custom_permission_required
 
 from . import bank_reconciliation as svc
-from .models import BankAccount, BankReconciliation
+from .forms import scoped_banks
+from .models import BankReconciliation
 
 
 @login_required
 @custom_permission_required('accounting.view_bankreconciliation', redirect_url='core:main_screen')
 def bank_reconciliation_list(request):
-    banks = list(BankAccount.objects.select_related('account').order_by('name'))
+    banks = list(scoped_banks(request.user).select_related('account').order_by('name'))
     if request.method == 'POST':
         if not request.user.has_perm('accounting.add_bankreconciliation'):
             messages.error(request, 'عفواً، لا تملك صلاحية عمل تسوية بنكية.')
@@ -35,7 +36,7 @@ def bank_reconciliation_list(request):
         except (ValueError, InvalidOperation):
             messages.error(request, 'التاريخ أو الرصيد غير صالح.')
         return redirect('accounting:bank_reconciliation_list')
-    recs = BankReconciliation.objects.select_related('bank_account').order_by('-statement_date', '-id')[:100]
+    recs = BankReconciliation.objects.filter(bank_account__in=scoped_banks(request.user)).select_related('bank_account').order_by('-statement_date', '-id')[:100]
     return render(request, 'accounting/bank_reconciliation_list.html', {
         'title': 'التسوية البنكية', 'banks': banks, 'recs': recs, 'today': timezone.localdate(),
         'can_add': request.user.has_perm('accounting.add_bankreconciliation'),
@@ -45,7 +46,8 @@ def bank_reconciliation_list(request):
 @login_required
 @custom_permission_required('accounting.view_bankreconciliation', redirect_url='core:main_screen')
 def bank_reconciliation_detail(request, pk):
-    rec = get_object_or_404(BankReconciliation.objects.select_related('bank_account'), pk=pk)
+    rec = get_object_or_404(BankReconciliation.objects.filter(bank_account__in=scoped_banks(request.user))
+                            .select_related('bank_account'), pk=pk)
     if request.method == 'POST':
         if not request.user.has_perm('accounting.change_bankreconciliation'):
             messages.error(request, 'عفواً، لا تملك صلاحية تعديل التسويات البنكية.')

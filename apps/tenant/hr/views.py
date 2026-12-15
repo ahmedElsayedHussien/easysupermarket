@@ -263,7 +263,7 @@ def payroll_list(request):
         'is_future': (year, month) > (today.year, today.month),
         'unpaid': unpaid, 'gov_insurance': gov_insurance, 'gov_tax': gov_tax,
         'gov_total': gov_insurance + gov_tax,
-        'payments': PayrollPayment.objects.filter(year=year, month=month).select_related(
+        'payments': pay.scope_payments(PayrollPayment.objects.filter(year=year, month=month), request.user).select_related(
             'treasury', 'bank_account', 'journal_entry', 'created_by').distinct(),
         'treasuries': scoped_treasuries(request.user), 'banks': BankAccount.objects.all(),
         'can_pay': request.user.has_perm('hr.add_payrollpayment'),
@@ -466,8 +466,8 @@ def payroll_payment_revert(request, pk):
     """«إلغاء صرف المسير»: the payment's entry reversed, its payrolls unpaid again."""
     from django.core.exceptions import ValidationError
     from .models import PayrollPayment
-    from .payroll_payments import revert_payment
-    payment = get_object_or_404(PayrollPayment, pk=pk)
+    from .payroll_payments import revert_payment, scope_payments
+    payment = get_object_or_404(scope_payments(PayrollPayment.objects.all(), request.user), pk=pk)
     try:
         revert_payment(payment, request.user, request.POST.get('reason'))
         messages.success(request, 'اتلغى الصرف بقيد عكسي، والفلوس رجعت للخزنة / البنك.')

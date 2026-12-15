@@ -4,10 +4,24 @@ from django.urls import reverse_lazy
 from django.contrib import messages
 from django.views.generic import ListView, CreateView, UpdateView, View, DetailView
 from django.contrib.auth.decorators import login_required
+from django.db.models import Q
+from apps.tenant.core.access import get_employee, is_tenant_admin, own_or_shared
 from apps.tenant.core.mixins import CustomPermissionRequiredMixin
 from apps.tenant.core.decorators import custom_permission_required
 from .models import Equipment, Rental
 from .forms import EquipmentForm, RentalForm
+
+def scope_rentals(qs, user):
+    """Rentals this user may see or act on: admins every one; a branch user his branch's (by its invoice, else by its
+    treasury) and the ones he made."""
+    if is_tenant_admin(user):
+        return qs
+    employee = get_employee(user)
+    if employee is None or not employee.branch_id:
+        return qs.none()
+    b = employee.branch_id
+    return qs.filter(Q(service_invoice__branch=b) | Q(treasury__branch=b) | Q(created_by=user))
+
 
 class RentalPrintView(CustomPermissionRequiredMixin, DetailView):
     permission_required = 'rentals.view_rental'
@@ -16,7 +30,7 @@ class RentalPrintView(CustomPermissionRequiredMixin, DetailView):
     context_object_name = 'rental'
     
     def get_queryset(self):
-        return Rental.objects.select_related('equipment', 'customer', 'created_by')
+        return scope_rentals(Rental.objects, self.request.user).select_related('equipment', 'customer', 'created_by')
 
 class EquipmentListView(CustomPermissionRequiredMixin, ListView):
     permission_required = 'rentals.view_equipment'
@@ -86,7 +100,7 @@ class RentalListView(CustomPermissionRequiredMixin, ListView):
     paginate_by = 25
     
     def get_queryset(self):
-        return Rental.objects.select_related('equipment', 'customer').order_by('-created_at')
+        return scope_rentals(Rental.objects, self.request.user).select_related('equipment', 'customer').order_by('-created_at')
 
 class RentalCreateView(CustomPermissionRequiredMixin, CreateView):
     permission_required = 'rentals.add_rental'
@@ -123,16 +137,22 @@ class RentalCreateView(CustomPermissionRequiredMixin, CreateView):
 class RentalDetailView(CustomPermissionRequiredMixin, View):
     permission_required = 'rentals.view_rental'
     def get(self, request, pk):
-        rental = get_object_or_404(Rental.objects.select_related('equipment', 'customer', 'accrual_journal_entry', 'payment_journal_entry'), pk=pk)
+        rental = get_object_or_404(scope_rentals(Rental.objects, request.user).select_related('equipment', 'customer', 'accrual_journal_entry', 'payment_journal_entry'), pk=pk)
         return render(request, 'rentals/rental_detail.html', {'rental': rental})
+
+def _refund_boxes(user):
+    """(treasuries, e-wallets) this user may refund a rental from."""
+    from apps.tenant.accounting.forms import document_treasuries
+    from apps.tenant.accounting.models import EWallet, Treasury
+    return (document_treasuries(user).filter(pk__in=Treasury.objects.business().values('pk')),
+            own_or_shared(EWallet.objects.all(), user))
+
 
 class RentalReturnView(CustomPermissionRequiredMixin, View):
     permission_required = 'rentals.change_rental'
     def get(self, request, pk):
-        rental = get_object_or_404(Rental, pk=pk)
-        from apps.tenant.accounting.models import Treasury, EWallet
-        treasuries = Treasury.objects.business()
-        ewallets = EWallet.objects.all()
+        rental = get_object_or_404(scope_rentals(Rental.objects.all(), request.user), pk=pk)
+        treasuries, ewallets = _refund_boxes(request.user)
         
         return render(request, 'rentals/rental_return.html', {
             'rental': rental,
@@ -141,16 +161,16 @@ class RentalReturnView(CustomPermissionRequiredMixin, View):
         })
 
     def post(self, request, pk):
-        rental = get_object_or_404(Rental, pk=pk)
+        rental = get_object_or_404(scope_rentals(Rental.objects.all(), request.user), pk=pk)
         refund_amount = request.POST.get('refund_amount', 0)
         penalty_amount = request.POST.get('penalty_amount', 0)
         refund_method = request.POST.get('refund_method', 'none')
         treasury_id = request.POST.get('treasury')
         ewallet_id = request.POST.get('ewallet')
         
-        from apps.tenant.accounting.models import Treasury, EWallet
-        treasury = Treasury.objects.business().filter(pk=treasury_id).first() if treasury_id else None
-        ewallet = EWallet.objects.filter(pk=ewallet_id).first() if ewallet_id else None
+        treasuries, ewallets = _refund_boxes(request.user)
+        treasury = treasuries.filter(pk=treasury_id).first() if treasury_id else None
+        ewallet = ewallets.filter(pk=ewallet_id).first() if ewallet_id else None
         
         try:
             rental.return_equipment(
@@ -173,14 +193,14 @@ class RentalReportsView(CustomPermissionRequiredMixin, View):
     permission_required = 'rentals.view_rental'
     def get(self, request):
         equipment_status = Equipment.objects.values('status').annotate(count=Count('id'))
-        active_rentals = Rental.objects.filter(status=Rental.STATUS_ACTIVE).select_related('equipment', 'customer').order_by('end_date')
+        active_rentals = scope_rentals(Rental.objects, request.user).filter(status=Rental.STATUS_ACTIVE).select_related('equipment', 'customer').order_by('end_date')
         
         from django.db.models import F
         equipment_profitability = Equipment.objects.annotate(
             total_revenue=Sum(F('rentals__total_amount') - F('rentals__refund_amount'))
         ).order_by('-total_revenue')
 
-        total_profits = Rental.objects.aggregate(
+        total_profits = scope_rentals(Rental.objects, request.user).aggregate(
             total=Sum(F('total_amount') - F('refund_amount'))
         )['total'] or 0
         
@@ -235,7 +255,7 @@ class OverdueRentalsReportView(CustomPermissionRequiredMixin, View):
         import datetime
         today = timezone.localdate()
         
-        overdue_rentals = Rental.objects.filter(
+        overdue_rentals = scope_rentals(Rental.objects, request.user).filter(
             status=Rental.STATUS_ACTIVE,
             end_date__lt=today
         ).select_related('equipment', 'customer').order_by('end_date')
@@ -270,7 +290,7 @@ class DetailedRentalsReportView(CustomPermissionRequiredMixin, View):
         status_filter = request.GET.get('status', '').strip()
         payment_method = request.GET.get('payment_method', '').strip()
 
-        qs = Rental.objects.select_related('equipment', 'customer', 'created_by').all()
+        qs = scope_rentals(Rental.objects, request.user).select_related('equipment', 'customer', 'created_by')
 
         if start_date_str:
             try:
@@ -371,7 +391,7 @@ def export_detailed_rentals_excel(request):
     status_filter = request.GET.get('status', '').strip()
     payment_method = request.GET.get('payment_method', '').strip()
 
-    qs = Rental.objects.select_related('equipment', 'customer', 'created_by').all()
+    qs = scope_rentals(Rental.objects, request.user).select_related('equipment', 'customer', 'created_by')
 
     if start_date_str:
         try:

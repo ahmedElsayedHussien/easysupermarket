@@ -63,6 +63,11 @@ class RentalForm(forms.ModelForm):
         # Only show available equipment
         if not self.instance.pk:
             self.fields['equipment'].queryset = Equipment.objects.filter(status=Equipment.STATUS_AVAILABLE, is_active=True)
+        if self.user is not None:
+            from apps.tenant.accounting.forms import document_treasuries
+            from apps.tenant.core.access import own_or_shared
+            self.fields['treasury'].queryset = document_treasuries(self.user)
+            self.fields['ewallet'].queryset = own_or_shared(EWallet.objects.all(), self.user)
 
     def clean(self):
         cleaned_data = super().clean()

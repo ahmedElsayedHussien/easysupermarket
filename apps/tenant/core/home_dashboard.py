@@ -204,8 +204,9 @@ def alerts(request, today, low_stock_count):
 
     from apps.tenant.accounting.accounting_dashboard_views import _can_view as can_accounting
     if can_accounting(user):
+        from apps.tenant.accounting.allocation_services import scope_cheques
         from apps.tenant.accounting.models import Cheque, ChequeStatus, ChequeType
-        add('📝', 'شيك استحق ولسه متسجلش تحصيله أو صرفه', lambda: Cheque.objects.filter(
+        add('📝', 'شيك استحق ولسه متسجلش تحصيله أو صرفه', lambda: scope_cheques(Cheque.objects, user).filter(
             Q(cheque_type=ChequeType.RECEIVABLE,
               status__in=[ChequeStatus.UNDER_COLLECTION, ChequeStatus.IN_PORTFOLIO])
             | Q(cheque_type=ChequeType.PAYABLE, status=ChequeStatus.ISSUED),

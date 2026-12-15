@@ -174,9 +174,10 @@ class PostgreSQLConcurrencyTests(TransactionTestCase):
         with connection.cursor() as cur:
             cur.execute(
                 """
-                SELECT tgname FROM pg_trigger
+                SELECT tgname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
                 WHERE NOT tgisinternal
                   AND tgname IN ('trg_prevent_posted_journalitem_mutation', 'trg_prevent_auditlog_mutation')
+                  AND c.relnamespace = current_schema()::regnamespace
                 ORDER BY tgname
                 """
             )

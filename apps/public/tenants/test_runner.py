@@ -46,12 +46,40 @@ def ensure_test_tenant(schema_name='test', domains=('testserver', 'localhost', '
         _restoring_tenant = False
 
 
+# the second company of the isolation tests (core.tests.test_tenant_isolation): its own schema and domain
+COMPANY_B = {'schema': 'test_b', 'domain': 'company-b.localhost'}
+
+
+def ensure_company_b(verbosity=0):
+    """The second company: its schema is created (all the migrations) once per database and kept by --keepdb. The
+    active company does not change."""
+    from apps.public.tenants.models import Domain, Tenant
+    global _restoring_tenant
+    active, was = connection.tenant, _restoring_tenant
+    _restoring_tenant = True                   # the new schema's own post_migrate must not switch the company
+    connection.set_schema_to_public()
+    try:
+        tenant = Tenant.objects.filter(schema_name=COMPANY_B['schema']).first()
+        if tenant is None:
+            tenant = Tenant(schema_name=COMPANY_B['schema'], name='Test Company B', owner_name='Owner B',
+                            owner_email='owner-b@test.local')
+            tenant.save(verbosity=verbosity)
+        Domain.objects.get_or_create(domain=COMPANY_B['domain'], defaults={'tenant': tenant, 'is_primary': True})
+        return tenant
+    finally:
+        _restoring_tenant = was
+        connection.set_tenant(active)
+
+
 def _post_migrate_restore_test_tenant(sender, **kwargs):
-    """Re-seed test tenant after TransactionTestCase flushes public schema tables."""
+    """Re-seed the test tenants after TransactionTestCase flushes public schema tables."""
     from django_tenants.utils import schema_exists
 
-    if schema_exists('test'):
-        ensure_test_tenant(verbosity=0)
+    if _restoring_tenant or not schema_exists('test'):
+        return
+    ensure_test_tenant(verbosity=0)
+    if schema_exists(COMPANY_B['schema']):
+        ensure_company_b()
 
 
 def _invoice_source_guard(sender, instance, **kwargs):
@@ -253,6 +281,8 @@ class TenantAwareTestRunner(DiscoverRunner):
         self._drop_worker_copies()
         old_config = super().setup_databases(**kwargs)
         ensure_test_tenant(verbosity=max(0, self.verbosity - 1))
+        if connection.vendor == 'postgresql':
+            ensure_company_b()                 # in the kept database: the next run's workers copy it ready
         post_migrate.connect(
             _post_migrate_restore_test_tenant,
             dispatch_uid='easysupermarket_restore_test_tenant',

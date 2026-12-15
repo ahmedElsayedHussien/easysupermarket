@@ -2061,11 +2061,11 @@ def process_invoice_return(request, invoice_id):
             
         original_invoice = get_object_or_404(Invoice, id=invoice_id, status=Invoice.POSTED)
         
-        if original_invoice.invoice_type not in [Invoice.SALE, Invoice.PURCHASE]:
-            return JsonResponse({'status': 'error', 'message': 'لا يمكن إرجاع هذه الفاتورة.'})
         other_branch = return_branch_refusal(request, original_invoice)
         if other_branch and not is_admin_user(request.user):
             return JsonResponse({'status': 'error', 'message': other_branch}, status=403)
+        if original_invoice.invoice_type not in [Invoice.SALE, Invoice.PURCHASE]:
+            return JsonResponse({'status': 'error', 'message': 'لا يمكن إرجاع هذه الفاتورة.'})
             
         return_type = Invoice.RETURN_SALE if original_invoice.invoice_type == Invoice.SALE else Invoice.RETURN_PURCHASE
         return_reason = None

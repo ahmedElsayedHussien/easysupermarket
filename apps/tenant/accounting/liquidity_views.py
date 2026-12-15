@@ -8,7 +8,8 @@ transfers, receipts/payments, machine recharge).
 
 Branch rule (core.access): treasuries and POS machines follow the header
 branch for admins ("all branches" shows every branch) and the own branch for
-users. Banks and e-wallets are company-wide (no branch).
+users. Banks and e-wallets too, by their own branch; one without a branch
+belongs to the whole company and shows to everyone.
 
 30-day flow: lines on our liquidity accounts, excluding
   * internal transfers (money only moves between our own accounts), and
@@ -28,7 +29,7 @@ from django.contrib.auth.decorators import login_required
 from django.db.models import Count, Max, Q, Sum
 from django.shortcuts import redirect, render
 
-from apps.tenant.core.access import filter_by_branch, get_branch_scope
+from apps.tenant.core.access import filter_by_branch, get_branch_scope, is_branch_unassigned
 
 from .models import (
     BankAccount, EWallet, InternalTransfer, JournalEntry, JournalItem, POSMachine, Treasury,
@@ -80,6 +81,14 @@ def _eservice_entry_filter():
             | Q(entry__reversal_of__eservice_transaction__isnull=False))
 
 
+def _own_or_shared(qs, request):
+    """Banks / e-wallets of the branch in view, plus the ones of no branch; a user without a branch sees none."""
+    if is_branch_unassigned(request):
+        return qs.none()
+    branch = get_branch_scope(request)
+    return qs if branch is None else qs.filter(Q(branch=branch) | Q(branch__isnull=True))
+
+
 @login_required
 def liquidity_dashboard(request):
     if not _can_view(request.user):
@@ -91,8 +100,8 @@ def liquidity_dashboard(request):
     from .views import incoming_transfers
 
     treasuries = filter_by_branch(Treasury.objects.select_related('branch', 'account'), request)
-    banks = BankAccount.objects.select_related('account')
-    ewallets = EWallet.objects.select_related('account')
+    banks = _own_or_shared(BankAccount.objects.select_related('account', 'branch'), request)
+    ewallets = _own_or_shared(EWallet.objects.select_related('account', 'branch'), request)
     machines = filter_by_branch(POSMachine.objects.select_related('branch', 'account'), request)
     _heal_accounts(treasuries, banks, ewallets)
 
@@ -160,7 +169,7 @@ def liquidity_dashboard(request):
     ).select_related('from_treasury__branch', 'to_treasury__branch')
     outgoing_stats = outgoing.aggregate(n=Count('id'), total=Sum('amount'))
     draft_transfers = InternalTransfer.objects.filter(status=InternalTransfer.DRAFT).filter(
-        Q(from_treasury__in=treasuries) | Q(from_account_type__in=[InternalTransfer.BANK, InternalTransfer.EWALLET])
+        Q(from_treasury__in=treasuries) | Q(from_bank_account__in=banks) | Q(from_ewallet__in=ewallets)
     ).count()
 
     recent = (posted_items.select_related('entry', 'account').order_by('-entry__date', '-entry_id', '-id')[:12])

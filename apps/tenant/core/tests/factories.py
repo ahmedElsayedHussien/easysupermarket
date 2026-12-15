@@ -135,6 +135,12 @@ def login(client, user):
 # Catalogue / partners
 # ---------------------------------------------------------------------------
 
+def close_file(response):
+    """Close the file a FileResponse serves. Never response.close() in a TestCase: it ends the database connection."""
+    for close in response._resource_closers:
+        close()
+
+
 def make_category(name='بقالة'):
     from apps.tenant.inventory.models import Category
     return Category.objects.create(name=name)

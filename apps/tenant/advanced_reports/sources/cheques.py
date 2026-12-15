@@ -26,6 +26,11 @@ def _cheque_link(value):
     return reverse('accounting:cheque_detail', args=[value]) if value else ''
 
 
+def _by_owner(field):
+    """A field of what decides the cheque's branch: the treasury (received) or the bank it is drawn on (issued)."""
+    return Case(When(cheque_type='PAYABLE', then=F(f'bank_account__{field}')), default=F(f'treasury__{field}'))
+
+
 class Cheques(Dataset):
     key = 'cheques'
     label = 'الشيكات'
@@ -43,12 +48,11 @@ class Cheques(Dataset):
     ratios = {}
 
     def base_queryset(self, request):
-        """A branch-restricted user: the cheques held in his branch's treasuries."""
+        """A branch-restricted user: his branch's cheques (allocation_services.scope_cheques). owner_branch_id: the same
+        rule as a column — a received cheque by its treasury, an issued one by its bank."""
+        from apps.tenant.accounting.allocation_services import scope_cheques
         from apps.tenant.accounting.models import Cheque
-        from apps.tenant.core.access import filter_by_branch, is_branch_restricted
-        qs = Cheque.objects.all()
-        if is_branch_restricted(request):
-            qs = filter_by_branch(qs, request, 'treasury__branch')
+        qs = scope_cheques(Cheque.objects.annotate(owner_branch_id=_by_owner('branch_id')), request.user)
         return qs if self.allowed(request.user) else qs.none()
 
     @cached_property
@@ -67,7 +71,8 @@ class Cheques(Dataset):
                                             default=NullIf(F('drawer_bank_name'), Value('')),
                                             output_field=CharField()),
                               kind='text', empty_label='بدون بنك'),
-            'branch': dims.branch('treasury__branch'),
+            'branch': Dimension('الفرع', 'owner_branch_id', _by_owner('branch__name'), drill_filter='owner_branch_id',
+                                lookup=Lookup('core.Branch', 'name', small=True, branch_field='pk')),
             'cheque': Dimension('الشيك', 'id', 'cheque_number', drill_filter='id', link=_cheque_link,
                                 order=('due_date', 'id'),
                                 attributes={

@@ -29,6 +29,8 @@ from django.db import transaction
 from django.core.exceptions import ValidationError
 from django.utils.decorators import method_decorator
 from apps.tenant.core.idempotency import idempotent_post
+from apps.tenant.core.access import own_or_shared
+from .allocation_services import scope_cheques
 
 
 # ---------------------------------------------------------------------------
@@ -52,6 +54,15 @@ def _branch_scoped(qs, user, make_q):
     if branch is None:
         return qs.none()
     return qs.filter(make_q(branch)).distinct()
+
+
+def scope_entries(qs, user):
+    """Journal entries: admins every one; the others their branch's and the ones they wrote — never another branch's,
+    nor the company's own (openings, closings), which have no branch."""
+    if is_admin_user(user):
+        return qs
+    branch = _user_branch(user)
+    return qs.filter(Q(branch=branch) | Q(created_by=user)) if branch is not None else qs.none()
 
 
 def scope_expenses(qs, user):
@@ -168,7 +179,7 @@ class JournalEntryListView(CustomPermissionRequiredMixin, ListView):
         from django.db.models import DecimalField, Sum, Value
         from django.db.models.functions import Coalesce
         money_field = DecimalField(max_digits=20, decimal_places=2)
-        queryset = (JournalEntry.objects.select_related('reversal_of', 'reversed_by')
+        queryset = (scope_entries(JournalEntry.objects, self.request.user).select_related('reversal_of', 'reversed_by')
                     .annotate(total_debit=Coalesce(Sum('items__debit'), Value(Decimal('0')), output_field=money_field),
                               total_credit=Coalesce(Sum('items__credit'), Value(Decimal('0')), output_field=money_field))
                     .order_by('-date', '-created_at'))
@@ -214,7 +225,8 @@ class JournalEntryDetailView(CustomPermissionRequiredMixin, DetailView):
     context_object_name = 'entry'
 
     def get_queryset(self):
-        return (JournalEntry.objects.select_related('reversal_of', 'reversed_by', 'created_by')
+        return (scope_entries(JournalEntry.objects, self.request.user)
+                .select_related('reversal_of', 'reversed_by', 'created_by')
                 .prefetch_related('items__account'))
 
     def get_context_data(self, **kwargs):
@@ -450,7 +462,7 @@ class EWalletListView(CustomPermissionRequiredMixin, ListView):
     permission_required = 'accounting.view_ewallet'
 
     model = EWallet
-    queryset = EWallet.objects.select_related('account')
+    queryset = EWallet.objects.select_related('account', 'branch')
     template_name = 'accounting/ewallet_list.html'
     context_object_name = 'ewallets'
     
@@ -2054,7 +2066,8 @@ class ChequeListView(CustomPermissionRequiredMixin, ListView):
     paginate_by = 25
 
     def get_queryset(self):
-        qs = Cheque.objects.select_related('partner', 'bank_account', 'treasury', 'collecting_bank').order_by('-received_date', '-created_at')
+        qs = scope_cheques(Cheque.objects.select_related('partner', 'bank_account', 'treasury', 'collecting_bank'),
+                           self.request.user).order_by('-received_date', '-created_at')
 
         # Filters
         c_type = self.request.GET.get('type')
@@ -2105,7 +2118,7 @@ class ChequeListView(CustomPermissionRequiredMixin, ListView):
         week_later = today + datetime.timedelta(days=7)
 
         # Quick stats
-        all_chqs = Cheque.objects.all()
+        all_chqs = scope_cheques(Cheque.objects.all(), self.request.user)
 
         rec_under_coll = all_chqs.filter(cheque_type=ChequeType.RECEIVABLE, status__in=[ChequeStatus.UNDER_COLLECTION, ChequeStatus.IN_PORTFOLIO])
         rec_collected = all_chqs.filter(cheque_type=ChequeType.RECEIVABLE, status=ChequeStatus.COLLECTED)
@@ -2160,6 +2173,9 @@ class ReceivableChequeCreateView(CustomPermissionRequiredMixin, CreateView):
     form_class = ReceivableChequeForm
     template_name = 'accounting/cheque_form.html'
 
+    def get_form_kwargs(self):
+        return {**super().get_form_kwargs(), 'user': self.request.user}
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['title'] = 'استلام شيك قبض جديد (ورقة قبض)'
@@ -2187,6 +2203,9 @@ class PayableChequeCreateView(CustomPermissionRequiredMixin, CreateView):
     model = Cheque
     form_class = PayableChequeForm
     template_name = 'accounting/cheque_form.html'
+
+    def get_form_kwargs(self):
+        return {**super().get_form_kwargs(), 'user': self.request.user}
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -2216,10 +2235,13 @@ class ChequeDetailView(CustomPermissionRequiredMixin, DetailView):
     template_name = 'accounting/cheque_detail.html'
     context_object_name = 'cheque'
 
+    def get_queryset(self):
+        return scope_cheques(super().get_queryset(), self.request.user)
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['title'] = f"تفاصيل {self.object.get_cheque_type_display()} #{self.object.cheque_number}"
-        context['collect_form'] = ChequeCollectForm()
+        context['collect_form'] = ChequeCollectForm(user=self.request.user)
         context['bounce_form'] = ChequeBounceForm()
         context['clear_payable_form'] = ChequeClearPayableForm()
         context['cancel_payable_form'] = ChequeCancelPayableForm()
@@ -2249,7 +2271,7 @@ class _ChequeFixView(CustomPermissionRequiredMixin, View):
         raise NotImplementedError
 
     def post(self, request, pk):
-        cheque = get_object_or_404(Cheque, pk=pk)
+        cheque = get_object_or_404(scope_cheques(Cheque.objects.all(), request.user), pk=pk)
         try:
             self.act(cheque, request)
             messages.success(request, self.done.format(n=cheque.cheque_number))
@@ -2290,8 +2312,8 @@ class ChequeCollectActionView(CustomPermissionRequiredMixin, View):
     permission_required = 'accounting.change_cheque'
 
     def post(self, request, pk):
-        cheque = get_object_or_404(Cheque, pk=pk)
-        form = ChequeCollectForm(request.POST)
+        cheque = get_object_or_404(scope_cheques(Cheque.objects.all(), request.user), pk=pk)
+        form = ChequeCollectForm(request.POST, user=request.user)
         if form.is_valid():
             dest_type = form.cleaned_data['destination_type']
             destination = form.cleaned_data['bank_account'] if dest_type == 'BANK' else form.cleaned_data['treasury']
@@ -2318,7 +2340,7 @@ class ChequeBounceActionView(CustomPermissionRequiredMixin, View):
     permission_required = 'accounting.change_cheque'
 
     def post(self, request, pk):
-        cheque = get_object_or_404(Cheque, pk=pk)
+        cheque = get_object_or_404(scope_cheques(Cheque.objects.all(), request.user), pk=pk)
         form = ChequeBounceForm(request.POST)
         if form.is_valid():
             reason = form.cleaned_data['bounce_reason']
@@ -2337,7 +2359,7 @@ class ChequeClearPayableActionView(CustomPermissionRequiredMixin, View):
     permission_required = 'accounting.change_cheque'
 
     def post(self, request, pk):
-        cheque = get_object_or_404(Cheque, pk=pk)
+        cheque = get_object_or_404(scope_cheques(Cheque.objects.all(), request.user), pk=pk)
         form = ChequeClearPayableForm(request.POST)
         if form.is_valid():
             date = form.cleaned_data['clearance_date']
@@ -2355,7 +2377,7 @@ class ChequeCancelPayableActionView(CustomPermissionRequiredMixin, View):
     permission_required = 'accounting.change_cheque'
 
     def post(self, request, pk):
-        cheque = get_object_or_404(Cheque, pk=pk)
+        cheque = get_object_or_404(scope_cheques(Cheque.objects.all(), request.user), pk=pk)
         form = ChequeCancelPayableForm(request.POST)
         if form.is_valid():
             reason = form.cleaned_data['cancel_reason']
@@ -2377,6 +2399,10 @@ class ChequeBookListView(CustomPermissionRequiredMixin, ListView):
     context_object_name = 'books'
     paginate_by = 25
 
+    def get_queryset(self):
+        from .forms import scoped_banks
+        return super().get_queryset().filter(bank_account__in=scoped_banks(self.request.user, shared=False))
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['title'] = 'دفاتر الشيكات البنكية'
@@ -2389,6 +2415,9 @@ class ChequeBookCreateView(CustomPermissionRequiredMixin, CreateView):
     form_class = ChequeBookForm
     template_name = 'accounting/cheque_book_form.html'
     success_url = reverse_lazy('accounting:cheque_book_list')
+
+    def get_form_kwargs(self):
+        return {**super().get_form_kwargs(), 'user': self.request.user}
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -2414,7 +2443,8 @@ class FixedAssetListView(CustomPermissionRequiredMixin, ListView):
     paginate_by = 25
 
     def get_queryset(self):
-        qs = FixedAsset.with_totals(FixedAsset.objects.select_related('branch', 'asset_account', 'accumulated_depreciation_account'))
+        qs = FixedAsset.with_totals(own_or_shared(FixedAsset.objects.select_related(
+            'branch', 'asset_account', 'accumulated_depreciation_account'), self.request.user))
         q = self.request.GET.get('q')
         cat = self.request.GET.get('category')
         st = self.request.GET.get('status')
@@ -2430,7 +2460,8 @@ class FixedAssetListView(CustomPermissionRequiredMixin, ListView):
         context = super().get_context_data(**kwargs)
         from django.db.models import Sum, Count
         from django.db.models.functions import Coalesce
-        active_assets = FixedAsset.objects.exclude(status=FixedAsset.AssetStatus.DISPOSED)
+        own = own_or_shared(FixedAsset.objects.all(), self.request.user)
+        active_assets = own.exclude(status=FixedAsset.AssetStatus.DISPOSED)
         asset_agg = active_assets.aggregate(
             total_cost=Coalesce(Sum('purchase_cost'), Decimal('0.00')),
             opening_dep=Coalesce(Sum('opening_accumulated_depreciation'), Decimal('0.00')),
@@ -2454,7 +2485,7 @@ class FixedAssetListView(CustomPermissionRequiredMixin, ListView):
             'total_accumulated_depreciation': total_acc_dep,
             'total_net_book_value': total_book_value,
             'active_count': asset_agg['active_count'],
-            'total_count': FixedAsset.objects.count(),
+            'total_count': own.count(),
         })
         return context
 
@@ -2551,6 +2582,9 @@ class FixedAssetUpdateView(CustomPermissionRequiredMixin, UpdateView):
     form_class = FixedAssetForm
     template_name = 'accounting/fixed_asset_form.html'
 
+    def get_queryset(self):
+        return own_or_shared(super().get_queryset(), self.request.user)
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['title'] = f"تعديل بيانات الأصل: {self.object.name}"
@@ -2571,6 +2605,9 @@ class FixedAssetDetailView(CustomPermissionRequiredMixin, DetailView):
     model = FixedAsset
     template_name = 'accounting/fixed_asset_detail.html'
     context_object_name = 'asset'
+
+    def get_queryset(self):
+        return own_or_shared(super().get_queryset(), self.request.user)
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -2595,7 +2632,7 @@ class FixedAssetDisposalView(CustomPermissionRequiredMixin, View):
         from apps.tenant.services.journal_service import _get_system_account
         from django.utils import timezone
 
-        asset = get_object_or_404(FixedAsset, pk=pk)
+        asset = get_object_or_404(own_or_shared(FixedAsset.objects.all(), request.user), pk=pk)
         if asset.status == FixedAsset.AssetStatus.DISPOSED:
             messages.error(request, 'هذا الأصل تم استبعاده دفترياً بالفعل مسبقاً.')
             return redirect('accounting:fixed_asset_detail', pk=asset.pk)
@@ -2879,7 +2916,7 @@ class LoanListView(CustomPermissionRequiredMixin, ListView):
     paginate_by = 25
 
     def get_queryset(self):
-        qs = Loan.with_totals(Loan.objects.select_related('branch', 'loan_account'))
+        qs = Loan.with_totals(own_or_shared(Loan.objects.select_related('branch', 'loan_account'), self.request.user))
         q = self.request.GET.get('q')
         lt = self.request.GET.get('loan_type')
         st = self.request.GET.get('status')
@@ -2898,7 +2935,9 @@ class LoanListView(CustomPermissionRequiredMixin, ListView):
         from django.db.models.functions import Coalesce
         from .models import LoanInstallment
 
-        loans_agg = Loan.objects.aggregate(
+        loans = own_or_shared(Loan.objects.all(), self.request.user)
+        installments = LoanInstallment.objects.filter(loan__in=loans)
+        loans_agg = loans.aggregate(
             total_principal=Coalesce(Sum('principal_amount'), Decimal('0.00')),
             active_principal=Coalesce(Sum('principal_amount', filter=Q(status=Loan.LoanStatus.ACTIVE)), Decimal('0.00')),
             active_count=Count('id', filter=Q(status=Loan.LoanStatus.ACTIVE)),
@@ -2906,7 +2945,7 @@ class LoanListView(CustomPermissionRequiredMixin, ListView):
         total_principal = loans_agg['total_principal']
 
         # إجمالي المسدد وأصل الدين المتبقي في استعلام تجميعي واحد
-        paid_agg = LoanInstallment.objects.filter(is_paid=True).aggregate(
+        paid_agg = installments.filter(is_paid=True).aggregate(
             total_paid_principal=Coalesce(Sum('principal_amount'), Decimal('0.00')),
             total_paid_interest=Coalesce(Sum('interest_amount'), Decimal('0.00')),
             active_paid_principal=Coalesce(Sum('principal_amount', filter=Q(loan__status=Loan.LoanStatus.ACTIVE)), Decimal('0.00')),
@@ -2916,7 +2955,7 @@ class LoanListView(CustomPermissionRequiredMixin, ListView):
 
         # الأقساط المتأخرة
         today = timezone.localdate()
-        total_overdue = LoanInstallment.objects.filter(
+        total_overdue = installments.filter(
             loan__status=Loan.LoanStatus.ACTIVE,
             is_paid=False,
             due_date__lt=today
@@ -3029,6 +3068,9 @@ class LoanDetailView(CustomPermissionRequiredMixin, DetailView):
     template_name = 'accounting/loan_detail.html'
     context_object_name = 'loan'
 
+    def get_queryset(self):
+        return own_or_shared(super().get_queryset(), self.request.user)
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['title'] = f"تفاصيل القرض: {self.object.name}"
@@ -3046,11 +3088,13 @@ class LoanInstallmentPayView(CustomPermissionRequiredMixin, View):
             return self._post_unlocked(request, pk)
         except ValidationError as e:  # e.g. payment date in the closed accounting period
             messages.error(request, _error_text(e))
-            installment = get_object_or_404(LoanInstallment, pk=pk)
+            installment = get_object_or_404(own_or_shared(LoanInstallment.objects.all(), request.user, 'loan__branch'),
+                                            pk=pk)
             return redirect('accounting:loan_detail', pk=installment.loan_id)
 
     def _post_unlocked(self, request, pk):
-        installment = get_object_or_404(LoanInstallment, pk=pk)
+        installment = get_object_or_404(own_or_shared(LoanInstallment.objects.all(), request.user, 'loan__branch'),
+                                            pk=pk)
         loan = installment.loan
 
         if installment.is_paid:
@@ -3222,7 +3266,7 @@ def _fix_action(request, run, back):
 @require_POST
 def fixed_asset_revert_depreciation(request, pk):
     from .asset_services import revert_last_depreciation
-    asset = get_object_or_404(FixedAsset, pk=pk)
+    asset = get_object_or_404(own_or_shared(FixedAsset.objects.all(), request.user), pk=pk)
     return _fix_action(request, lambda: revert_last_depreciation(asset, request.POST.get('reason'), request.user),
                        ('accounting:fixed_asset_detail', pk))
 
@@ -3232,7 +3276,7 @@ def fixed_asset_revert_depreciation(request, pk):
 @require_POST
 def fixed_asset_revert_disposal(request, pk):
     from .asset_services import revert_disposal
-    asset = get_object_or_404(FixedAsset, pk=pk)
+    asset = get_object_or_404(own_or_shared(FixedAsset.objects.all(), request.user), pk=pk)
     return _fix_action(request, lambda: revert_disposal(asset, request.POST.get('reason'), request.user),
                        ('accounting:fixed_asset_detail', pk))
 
@@ -3242,7 +3286,7 @@ def fixed_asset_revert_disposal(request, pk):
 @require_POST
 def loan_revert_installment(request, pk):
     from .asset_services import revert_last_installment
-    loan = get_object_or_404(Loan, pk=pk)
+    loan = get_object_or_404(own_or_shared(Loan.objects.all(), request.user), pk=pk)
     return _fix_action(request, lambda: revert_last_installment(loan, request.POST.get('reason'), request.user),
                        ('accounting:loan_detail', pk))
 

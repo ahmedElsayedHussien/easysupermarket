@@ -92,6 +92,18 @@ def cheque_branch(cheque):
     return holder.branch if holder is not None else None
 
 
+def scope_cheques(qs, user):
+    """``qs`` (Cheque) limited to what this user may see or act on — the one rule of every cheque screen, report, alert
+    and attachment: admins every cheque, a branch user his branch's (cheque_branch_q), without a branch none."""
+    from apps.tenant.core.access import get_employee, is_tenant_admin
+    if is_tenant_admin(user):
+        return qs
+    employee = get_employee(user)
+    if employee is None or not employee.branch_id:
+        return qs.none()
+    return qs.filter(cheque_branch_q([employee.branch_id]))
+
+
 def cheque_date(cheque):
     return cheque.entry_represent.date if cheque.entry_represent_id else cheque.received_date
 

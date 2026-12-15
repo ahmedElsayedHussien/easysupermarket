@@ -8,8 +8,14 @@ import logging
 
 logger = logging.getLogger(__name__)
 from .models import TaxIntegrationSettings, EInvoiceLog
+from apps.tenant.core.access import filter_by_user_branch
 from apps.tenant.core.mixins import CustomPermissionRequiredMixin
 from apps.tenant.core.decorators import custom_permission_required
+
+def scope_logs(qs, user):
+    """The e-invoices of the user's branch (by their invoice); admins every one."""
+    return filter_by_user_branch(qs, user, 'invoice__branch')
+
 
 class TaxIntegrationSettingsForm(forms.ModelForm):
     client_secret = forms.CharField(
@@ -113,7 +119,7 @@ class InvoiceApprovalListView(CustomPermissionRequiredMixin, ListView):
 
     def get_queryset(self):
         from apps.tenant.core.models import SystemSetting
-        qs = EInvoiceLog.objects.filter(status='WAITING_APPROVAL').select_related('invoice__partner').order_by('-created_at')
+        qs = scope_logs(EInvoiceLog.objects, self.request.user).filter(status='WAITING_APPROVAL').select_related('invoice__partner').order_by('-created_at')
         if not SystemSetting.get_settings().einvoice_rep_shortage:
             qs = qs.exclude(invoice__partner__is_rep_shortage=True)
         return qs
@@ -124,8 +130,8 @@ class InvoiceApprovalListView(CustomPermissionRequiredMixin, ListView):
         from apps.tenant.invoicing.models import Invoice
         if not SystemSetting.get_settings().einvoice_rep_shortage:
             # the reps' shortage invoices kept out by the setting: listed, never sendable
-            context['excluded'] = (Invoice.objects.filter(status=Invoice.POSTED, invoice_type=Invoice.SALE,
-                                                          partner__is_rep_shortage=True)
+            context['excluded'] = (filter_by_user_branch(Invoice.objects.filter(
+                status=Invoice.POSTED, invoice_type=Invoice.SALE, partner__is_rep_shortage=True), self.request.user)
                                    .select_related('sales_rep__employee__user').order_by('-date', '-id')[:30])
         return context
 
@@ -145,12 +151,13 @@ class EInvoiceHistoryListView(CustomPermissionRequiredMixin, ListView):
 
     def get_queryset(self):
         # Exclude 'WAITING_APPROVAL' so we only see ones that have entered the pipeline
-        return EInvoiceLog.objects.exclude(status='WAITING_APPROVAL').select_related('invoice__partner').order_by('-updated_at')
+        return (scope_logs(EInvoiceLog.objects, self.request.user).exclude(status='WAITING_APPROVAL')
+                .select_related('invoice__partner').order_by('-updated_at'))
 
 @custom_permission_required('einvoicing.change_einvoicelog', redirect_url='core:main_screen')
 def approve_invoice_for_eta(request, log_id):
     if request.method == 'POST':
-        log = get_object_or_404(EInvoiceLog, id=log_id)
+        log = get_object_or_404(scope_logs(EInvoiceLog.objects.all(), request.user), id=log_id)
         from .models import excluded_from_eta
         if excluded_from_eta(log.invoice):
             messages.error(request, f'الفاتورة {log.invoice.invoice_number} فاتورة عجز مندوب — مستثناة من '
@@ -208,7 +215,8 @@ def confirm_eta_submission(request, log_id):
         from django.db import transaction
         with transaction.atomic():
             # locked: a second click waits, then finds it sent — never two submissions of one document
-            log = get_object_or_404(EInvoiceLog.objects.select_for_update(of=('self',)), id=log_id)
+            log = get_object_or_404(scope_logs(EInvoiceLog.objects.select_for_update(of=('self',)), request.user),
+                                    id=log_id)
             if log.status != 'SIGNED' or not log.signed_payload:
                 if log.status in ('SUBMITTED',) + EInvoiceLog.ACCEPTED_STATES + ('INVALID', 'CANCELLED'):
                     messages.warning(request, f'الفاتورة {log.invoice.invoice_number} اتبعتت بالفعل.')
@@ -313,7 +321,8 @@ def resend_invoice(request, log_id):
     if request.method == 'POST':
         from django.db import transaction
         with transaction.atomic():
-            log = get_object_or_404(EInvoiceLog.objects.select_for_update(of=('self',)), id=log_id)
+            log = get_object_or_404(scope_logs(EInvoiceLog.objects.select_for_update(of=('self',)), request.user),
+                                    id=log_id)
             if log.status not in ('ERROR', 'INVALID'):
                 messages.error(request, f'الفاتورة {log.invoice.invoice_number} حالتها «{log.get_status_display()}» '
                                         '— الإعادة بس للي حصل فيها خطأ أو اترفضت.')
@@ -350,7 +359,7 @@ def refresh_eta_status(request, log_id):
     """Ask the Tax Authority whether the document was accepted (Valid) or not."""
     if request.method == 'POST':
         from .services import refresh_status
-        log = get_object_or_404(EInvoiceLog, id=log_id)
+        log = get_object_or_404(scope_logs(EInvoiceLog.objects.all(), request.user), id=log_id)
         try:
             refresh_status(log)
             messages.success(request, f'{log.invoice.invoice_number}: {log.get_status_display()}')
@@ -365,7 +374,7 @@ def refresh_all_eta_status(request):
     if request.method == 'POST':
         from .services import refresh_status
         done = failed = 0
-        for log in EInvoiceLog.objects.filter(status__in=['SUBMITTED', 'CANCEL_REQUESTED'],
+        for log in scope_logs(EInvoiceLog.objects, request.user).filter(status__in=['SUBMITTED', 'CANCEL_REQUESTED'],
                                               simulated=_simulation()).order_by('id')[:100]:
             try:
                 refresh_status(log)
@@ -383,7 +392,7 @@ def cancel_eta_document(request, log_id):
     cancelled in the program."""
     if request.method == 'POST':
         from .services import cancel_on_eta
-        log = get_object_or_404(EInvoiceLog, id=log_id)
+        log = get_object_or_404(scope_logs(EInvoiceLog.objects.all(), request.user), id=log_id)
         if log.status not in ('VALID', 'CANCEL_PENDING'):          # CANCEL_PENDING: old records only
             messages.error(request, 'هذه الفاتورة ليست في حالة تسمح بطلب الإلغاء.')
         else:

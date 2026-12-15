@@ -37,6 +37,25 @@ class DeployCheckTests(SimpleTestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
 
+class ProxyHeaderTests(SimpleTestCase):
+    """X-Forwarded-Proto is believed only with BEHIND_PROXY=True (otherwise any browser could send it)."""
+
+    def header(self, **values):
+        env = {k: v for k, v in os.environ.items() if k not in ('DJANGO_SETTINGS_MODULE', 'BEHIND_PROXY')}
+        env.update({**HTTPS, **values}, SECRET_KEY='k' * 60, ALLOWED_HOSTS='.localhost', PYTHONIOENCODING='utf-8')
+        res = subprocess.run([sys.executable, '-c', 'from config.settings import production as p; '
+                              'print(p.SECURE_PROXY_SSL_HEADER)'], cwd=ROOT, env=env, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return res.stdout.strip().splitlines()[-1]
+
+    def test_the_header_follows_the_setting(self):
+        self.assertEqual(self.header(BEHIND_PROXY='False'), 'None')
+        self.assertEqual(self.header(BEHIND_PROXY='True'), "('HTTP_X_FORWARDED_PROTO', 'https')")
+
+    def test_a_first_run_at_the_client_is_not_behind_a_proxy(self):
+        self.assertEqual(write_env.PRODUCTION['BEHIND_PROXY'], 'False')
+
+
 class ProfileTests(SimpleTestCase):
 
     def pick(self, value):

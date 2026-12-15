@@ -76,6 +76,23 @@ def scoped_treasuries(user):
     return branch_treasuries(user).filter(pk__in=Treasury.objects.business().values('pk'))
 
 
+def document_treasuries(user):
+    """Where a cheque may be kept / cashed, a rental paid: every treasury for an admin, the branch's business ones for the others."""
+    from apps.tenant.core.access import is_tenant_admin
+    return Treasury.objects.all() if user is None or is_tenant_admin(user) else scoped_treasuries(user)
+
+
+def scoped_banks(user, shared=True):
+    """Bank accounts this user may pick for a cheque: an admin every one; the others their branch's — and, with
+    ``shared``, the ones of no branch (company accounts). ``shared=False`` for the bank a cheque is DRAWN on: a cheque
+    of a bank without a branch belongs to the all-branches users only (allocation_services.scope_cheques)."""
+    from apps.tenant.core.access import filter_by_user_branch, own_or_shared
+    qs = BankAccount.objects.all()
+    if user is None:
+        return qs
+    return own_or_shared(qs, user) if shared else filter_by_user_branch(qs, user)
+
+
 def destination_treasuries(user):
     """
     Target treasuries of an internal transfer: any branch's treasury. Sending to
@@ -344,7 +361,7 @@ class BankAccountForm(OpeningBalanceDateMixin, BaseGlassForm):
 class EWalletForm(OpeningBalanceDateMixin, BaseGlassForm):
     class Meta:
         model = EWallet
-        fields = ['name', 'opening_balance', 'opening_balance_date']
+        fields = ['name', 'branch', 'opening_balance', 'opening_balance_date']
         widgets = {
             'opening_balance_date': forms.DateInput(attrs={'type': 'date'}),
         }
@@ -857,6 +874,10 @@ class ChequeBookForm(BaseGlassForm):
             'notes': forms.Textarea(attrs={'rows': 2}),
         }
 
+    def __init__(self, *args, user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['bank_account'].queryset = scoped_banks(user, shared=False)
+
     def clean(self):
         cleaned_data = super().clean()
         start = cleaned_data.get('start_number')
@@ -887,13 +908,16 @@ class ReceivableChequeForm(BaseGlassForm):
             'notes': forms.Textarea(attrs={'rows': 2}),
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, user=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['partner'].queryset = Partner.objects.filter(is_active=True).order_by('name')
         self.instance.cheque_type = ChequeType.RECEIVABLE
         self.fields['partner'].label = 'العميل / الشريك المستلم منه الشيك'
-        self.fields['treasury'].queryset = Treasury.objects.all()
+        self.fields['treasury'].queryset = document_treasuries(user)
         self.fields['treasury'].label = 'الخزينة / الحافظة لحفظ الشيك'
+        from apps.tenant.core.access import is_tenant_admin
+        if user is not None and not is_tenant_admin(user):
+            self.fields['treasury'].required = True          # no treasury = no branch: he would never see it again
         if not self.initial.get('received_date'):
             self.initial['received_date'] = timezone.localdate()
 
@@ -918,14 +942,18 @@ class PayableChequeForm(BaseGlassForm):
             'notes': forms.Textarea(attrs={'rows': 2}),
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, user=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['partner'].queryset = Partner.objects.filter(is_active=True).order_by('name')
         self.instance.cheque_type = ChequeType.PAYABLE
         self.fields['partner'].label = 'المورد / الشريك المستفيد'
-        self.fields['bank_account'].queryset = BankAccount.objects.all()
+        banks = scoped_banks(user, shared=False)
+        self.fields['bank_account'].queryset = banks
         self.fields['bank_account'].label = 'حساب بنك الشركة المسحوب منه'
-        self.fields['cheque_book'].queryset = ChequeBook.objects.filter(is_active=True)
+        self.fields['cheque_book'].queryset = ChequeBook.objects.filter(is_active=True, bank_account__in=banks)
+        from apps.tenant.core.access import is_tenant_admin
+        if user is not None and not is_tenant_admin(user):
+            self.fields['bank_account'].required = True
         self.fields['cheque_book'].label = 'دفتر الشيكات (اختياري)'
         self.fields['received_date'].label = 'تاريخ التحرير'
         self.fields['due_date'].label = 'تاريخ الاستحقاق'
@@ -976,10 +1004,10 @@ class ChequeCollectForm(forms.Form):
         widget=forms.NumberInput(attrs={'class': 'form-control bg-dark text-white border-secondary', 'step': '0.01'})
     )
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, user=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields['bank_account'].queryset = BankAccount.objects.all()
-        self.fields['treasury'].queryset = Treasury.objects.all()
+        self.fields['bank_account'].queryset = scoped_banks(user)
+        self.fields['treasury'].queryset = document_treasuries(user)
 
     def clean(self):
         cleaned_data = super().clean()

@@ -873,6 +873,9 @@ class BankAccount(models.Model):
 
 class EWallet(models.Model):
     name = models.CharField(max_length=100, verbose_name='اسم المحفظة')
+    branch = models.ForeignKey('core.Branch', on_delete=models.PROTECT, null=True, blank=True,
+                               related_name='ewallets', verbose_name='الفرع',
+                               help_text='فاضي = محفظة كل الفروع، وبتظهر للكل في لوحة السيولة.')
     opening_balance = models.DecimalField(max_digits=18, decimal_places=2, default=0, verbose_name='رصيد أول المدة')
     opening_balance_date = models.DateField(null=True, blank=True, verbose_name='تاريخ رصيد أول المدة')
     account = models.ForeignKey(Account, on_delete=models.PROTECT, null=True, blank=True, verbose_name='حساب الدليل')

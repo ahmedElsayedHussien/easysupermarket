@@ -94,7 +94,12 @@ class MediaTests(TestCase):
         self.assertEqual(self.get(name, self.clerk).status_code, 200)
 
     def test_cheque_needs_view_cheque(self):
+        import datetime
+        from apps.tenant.accounting.models import Cheque
         name = self.put(f'{self.folder}/cheques/c.webp')
+        today = datetime.date.today()
+        Cheque.objects.create(cheque_type='RECEIVABLE', cheque_number='1', amount=10, received_date=today, due_date=today,
+                              partner=self.w.customer, treasury=self.w.treasury, attachment=name)
         self.assertEqual(self.get(name, self.clerk).status_code, 403)
         add_perms(self.clerk, 'accounting.view_cheque')
         self.assertEqual(self.get(name, self.clerk).status_code, 200)
