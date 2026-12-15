@@ -191,14 +191,14 @@
                     <button class="btn btn-outline-warning btn-sm" style="font-weight:600;">🔁 إعادة تقديم الشيك</button>
                 </form>
                 {% endif %}
-                {% if can_revert and revertable %}
+                {% if can_revert and revertable and not cancel_block %}
                 <form method="post" action="{% url 'accounting:cheque_revert' cheque.pk %}" style="display:flex; gap:.4rem; align-items:flex-end;" onsubmit="return confirm('تراجع عن آخر مرحلة بقيد عكسي؟');">
                     {% csrf_token %}
                     <input type="text" name="reason" required minlength="3" placeholder="سبب التراجع (إجباري)" class="form-control form-control-sm">
                     <button class="btn btn-outline-danger btn-sm" style="font-weight:600;">↩️ تراجع عن آخر مرحلة</button>
                 </form>
                 {% endif %}
-                {% if can_revert and cancellable_receivable %}
+                {% if can_revert and cancellable_receivable and not cancel_block %}
                 <form method="post" action="{% url 'accounting:cheque_cancel_receivable' cheque.pk %}" style="display:flex; gap:.4rem; align-items:flex-end;" onsubmit="return confirm('إلغاء شيك القبض ورجوع مديونية العميل؟');">
                     {% csrf_token %}
                     <input type="text" name="reason" required minlength="3" placeholder="سبب الإلغاء (إجباري)" class="form-control form-control-sm">
@@ -207,6 +207,7 @@
                 {% endif %}
             </div>
             {% endif %}
+            {% if cancel_block %}<small style="flex-basis:100%; color:#fca5a5;">الارتداد والإلغاء والتراجع مقفولين: {{ cancel_block }}</small>{% endif %}
             <!-- أزرار الإجراءات بحسب حالة الشيك -->
             {% if cheque.cheque_type == 'RECEIVABLE' %}
                 {% if cheque.status == 'UNDER_COLLECTION' or cheque.status == 'IN_PORTFOLIO' %}
@@ -214,7 +215,7 @@
                     <button type="button" class="btn" style="background-color: #ff7300; border-color: #ff7300; color: #fff; font-weight: 700; border-radius: 8px; box-shadow: 0 4px 15px rgba(255,115,0,0.35); padding: 0.5rem 1.25rem;" onclick="openModal('collectModal')">
                         <i class="fas fa-check-circle me-1"></i> تحصيل الشيك
                     </button>
-                    <button type="button" class="btn btn-outline-danger" style="border-radius: 8px; font-weight: 600; padding: 0.5rem 1.1rem;" onclick="openModal('bounceModal')">
+                    <button type="button" class="btn btn-outline-danger" style="border-radius: 8px; font-weight: 600; padding: 0.5rem 1.1rem;"{% if cancel_block %} disabled title="{{ cancel_block }}"{% endif %} onclick="openModal('bounceModal')">
                         <i class="fas fa-times-circle me-1"></i> إثبات ارتداد الشيك
                     </button>
                 {% endif %}
@@ -224,13 +225,15 @@
                     <button type="button" class="btn" style="background-color: #ff7300; border-color: #ff7300; color: #fff; font-weight: 700; border-radius: 8px; box-shadow: 0 4px 15px rgba(255,115,0,0.35); padding: 0.5rem 1.25rem;" onclick="openModal('clearPayableModal')">
                         <i class="fas fa-check-circle me-1"></i> تأكيد صرف الشيك من البنك
                     </button>
-                    <button type="button" class="btn btn-outline-danger" style="border-radius: 8px; font-weight: 600; padding: 0.5rem 1.1rem;" onclick="openModal('cancelPayableModal')">
+                    <button type="button" class="btn btn-outline-danger" style="border-radius: 8px; font-weight: 600; padding: 0.5rem 1.1rem;"{% if cancel_block %} disabled title="{{ cancel_block }}"{% endif %} onclick="openModal('cancelPayableModal')">
                         <i class="fas fa-ban me-1"></i> إلغاء الشيك
                     </button>
                 {% endif %}
             {% endif %}
         </div>
     </div>
+
+    {% include "accounting/_settlement_box.html" %}
 
     <!-- بطاقات تفاصيل الشيك الأساسية -->
     <div class="row g-3 mb-4">

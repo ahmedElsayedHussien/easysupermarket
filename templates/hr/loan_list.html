@@ -124,7 +124,7 @@
                 <tr>
                     <td><strong>{{ l.employee.user|display_name }}</strong><span class="sub">{{ l.reason|default:"" }}</span></td>
                     <td>{{ l.date|date:"Y-m-d" }}</td>
-                    <td><span class="src">{% if l.source == 'SHORTAGE' %}⚠️ عجز وردية #{{ l.pos_session_id }}{% else %}💵 نقدية{% if l.treasury %}<span class="sub">{{ l.treasury.name }}</span>{% endif %}{% endif %}</span></td>
+                    <td><span class="src">{% if l.source == 'SHORTAGE' %}⚠️ عجز وردية #{{ l.pos_session_id }}{% elif l.source == 'PAYROLL' %}🧾 {{ l.reason }}{% else %}💵 نقدية{% if l.treasury %}<span class="sub">{{ l.treasury.name }}</span>{% endif %}{% endif %}</span></td>
                     <td>{{ l.amount|floatformat:"2g" }}</td>
                     <td>{{ l.monthly_installment|floatformat:"2g" }}<span class="sub">{{ l.installments_count }} شهر من {{ l.start_month }}/{{ l.start_year|stringformat:"d" }}</span></td>
                     <td>{{ l.deducted|floatformat:"2g" }}

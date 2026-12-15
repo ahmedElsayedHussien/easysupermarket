@@ -18,7 +18,7 @@
 <div class="ps">
     <div class="ps-panel">
         <h1>🔗 تسويات معلّقة</h1>
-        <p class="small text-muted" style="margin:.3rem 0 0;">سندات القبض والصرف والمرتجعات من غير فاتورة اللي فيها مبلغ «تحت الحساب» ما اتربطش بفاتورة — الأقدم الأول. «سوّي» بتفتح المستند وتربطه بالفواتير المفتوحة.</p>
+        <p class="small text-muted" style="margin:.3rem 0 0;">سندات القبض والصرف والشيكات والمرتجعات (اللي من غير فاتورة، وزيادة المرتجع عن الباقي على فاتورته) اللي فيها مبلغ «تحت الحساب» ما اتربطش بفاتورة — الأقدم الأول. «سوّي» بتفتح المستند وتربطه بالفواتير المفتوحة.</p>
         <form method="get" class="filters">
             <label>الجهة<select name="kind" class="form-select form-select-sm">
                 <option value="">الكل</option>
@@ -44,7 +44,7 @@
             {% for d in rows %}
             <tr>
                 <td>{{ d.partner.name }}</td>
-                <td>{% if d.type == 'voucher' %}🧾{% else %}↩️{% endif %} {{ d.number }}</td>
+                <td>{% if d.type == 'voucher' %}🧾{% elif d.type == 'cheque' %}📝{% else %}↩️{% endif %} {{ d.number }}</td>
                 <td>{{ d.date|date:"Y-m-d" }}</td>
                 <td>{{ d.total|floatformat:"2g" }}</td>
                 <td>{{ d.allocated|floatformat:"2g" }}</td>

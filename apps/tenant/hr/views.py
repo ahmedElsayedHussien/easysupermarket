@@ -401,11 +401,12 @@ def payroll_process(request):
                     'commission_pay': commission_pay,
                 }
             )
+            payroll.employee_due = payroll.uncovered      # on him (1135), off his next month — see post_payroll
             # loan instalments of the month (never below a zero net; the rest carries over)
             loan_total = apply_to_payroll(payroll, loan_dues.get(emp.id, []), net_salary)
             payroll.loan_deduction = loan_total
             payroll.net_salary = net_salary - loan_total
-            payroll.save(update_fields=['loan_deduction', 'net_salary'])
+            payroll.save(update_fields=['loan_deduction', 'net_salary', 'employee_due'])
             count += 1
 
     messages.success(request, f'تم إصدار مسير الرواتب لعدد {count} موظفين.')

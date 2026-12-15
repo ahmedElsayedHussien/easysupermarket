@@ -80,7 +80,9 @@ def tax_history(employee, year, month):
     # the window opens at the first approved payroll of the year (a month before the system ran is not a zero)
     first = approved.order_by('month').values_list('month', flat=True).first() or month
     agg = approved.aggregate(
-        taxable=Sum(F('net_salary') + F('loan_deduction') + F('income_tax')), withheld=Sum('income_tax'))
+        # = what the month earned − the employee's insurance share (employee_due: the part the month did not cover)
+        taxable=Sum(F('net_salary') + F('loan_deduction') + F('income_tax') - F('employee_due')),
+        withheld=Sum('income_tax'))
     return {'months': month - first, 'taxable': agg['taxable'] or ZERO, 'withheld': agg['withheld'] or ZERO}
 
 

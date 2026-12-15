@@ -54,7 +54,7 @@ class PayrollProcessTests(TestCase):
         self._process()
         p = Payroll.objects.get(employee=self.worker.employee_profile)
         if p.net_salary <= 0:
-            Payroll.objects.filter(pk=p.pk).update(net_salary=D('100'))
+            Payroll.objects.filter(pk=p.pk).update(deductions=D('2900'), net_salary=D('100'))
         url = reverse('hr:payroll_confirm', args=[p.pk])
         self.client.post(url)
         self.client.post(url)

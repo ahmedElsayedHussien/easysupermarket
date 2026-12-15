@@ -1,6 +1,6 @@
 """open_invoices: «الفواتير المفتوحة» — a picture on one date (``as_of``, default today) of every posted credit sale /
 purchase still owed, read from accounting.allocation_services.open_invoices itself (never a second rule), with the
-posted vouchers and returns without an invoice whose money is not all settled («تحت الحساب», the same function
+posted vouchers, live cheques and returns whose money is not all settled («تحت الحساب», the same function
 open_invoices reads it with) — the customers' and the suppliers' side by side («الجهة»).
 
 A Python-row source (Dataset.python_rows): one row per open invoice — outstanding, overdue (due on or before the
@@ -134,7 +134,7 @@ class OpenInvoices(Dataset):
             'has_overdue': Dimension('عليه مستحق', 'has_overdue', kind='text', choices=YES_NO),
             'suspended': Dimension('موقوف', 'suspended', kind='text', choices=YES_NO),
             'invoice': Dimension('الفاتورة', 'invoice', link=_invoice_link,
-                                 empty_label='تحت الحساب (سندات ومرتجعات ما اتسوّتش)',
+                                 empty_label='تحت الحساب (سندات وشيكات ومرتجعات ما اتسوّتش)',
                                  attributes={
                                      'date': Attribute('التاريخ', 'date', 'date'),
                                      'due': Attribute('الاستحقاق', 'due', 'date'),
@@ -187,11 +187,11 @@ class OpenInvoices(Dataset):
                               'invoices': inv.pk, 'balance': left},
                         's': inv.invoice_number or ''})
             for s in sources:
-                src = s['source']
+                branch = s['branch']
                 partner_rows.setdefault(s['partner_id'], []).append({
                     'g': {'due_year': None, 'due_month': None, 'due_bucket': None, 'age_bucket': None,
-                          'status': None, 'branch': src.branch_id, 'invoice': None},
-                    'l': {'branch': src.branch.name if src.branch_id else None},
+                          'status': None, 'branch': branch.pk if branch else None, 'invoice': None},
+                    'l': {'branch': branch.name if branch else None},
                     'o': {}, 'a': {},
                     'm': {'on_account': -s['unallocated'], 'balance': -s['unallocated']},
                     's': s['number'] or ''})

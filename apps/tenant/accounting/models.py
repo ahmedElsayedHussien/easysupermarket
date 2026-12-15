@@ -2725,6 +2725,11 @@ class Cheque(models.Model):
                   'entry_bounce_id', 'entry_endorse_id', 'entry_represent_id'):
             setattr(self, f, getattr(locked, f))
 
+    def _assert_not_settled(self):
+        """«التسويات»: no bounce, cancel or «تراجع» while the cheque settles an invoice — undo the settlement first."""
+        from .allocation_services import assert_no_live_allocation
+        assert_no_live_allocation(self)
+
     def _linked_entry_ids(self):
         return {eid for eid in (self.entry_receive_issue_id, self.entry_deposit_id, self.entry_clearance_id,
                                 self.entry_bounce_id, self.entry_endorse_id, self.entry_represent_id) if eid}
@@ -3003,6 +3008,7 @@ class Cheque(models.Model):
                 raise ValidationError("هذا الإجراء مخصص لشيكات القبض فقط.")
             if self.status not in (ChequeStatus.UNDER_COLLECTION, ChequeStatus.IN_PORTFOLIO):
                 raise ValidationError("لا يمكن إثبات ارتداد الشيك إلا وهو في حالة تحت التحصيل.")
+            self._assert_not_settled()
 
             bnc_date = bounce_date or timezone.localdate()
             self._check_date_not_before_received(bnc_date, 'تاريخ الارتداد')
@@ -3145,6 +3151,7 @@ class Cheque(models.Model):
                 raise ValidationError("هذا الإجراء مخصص لشيكات الصرف فقط.")
             if self.status != ChequeStatus.ISSUED:
                 raise ValidationError("لا يمكن إلغاء الشيك إلا إذا كان في حالة محرر ومُسلّم.")
+            self._assert_not_settled()
 
             notes_pay_acc = self.get_notes_payable_account()
             supplier_acc = self.get_partner_account()
@@ -3197,6 +3204,7 @@ class Cheque(models.Model):
         reason = self._reason(reason)
         with transaction.atomic():
             self._lock_and_refresh()
+            self._assert_not_settled()
             old_status = self.status
             if self.cheque_type == ChequeType.RECEIVABLE and self.status == ChequeStatus.COLLECTED:
                 entry, back, label = self.entry_clearance, ChequeStatus.UNDER_COLLECTION, 'التحصيل'
@@ -3232,6 +3240,7 @@ class Cheque(models.Model):
                 raise ValidationError('الإجراء ده لشيكات القبض بس — شيك الدفع ليه «إلغاء» بتاعه.')
             if self.status not in (ChequeStatus.UNDER_COLLECTION, ChequeStatus.IN_PORTFOLIO):
                 raise ValidationError('شيك القبض بيتلغي وهو تحت التحصيل بس — لو اتحصّل أو ارتد اتراجع عن المرحلة الأول.')
+            self._assert_not_settled()
             entry = self.entry_represent or self.entry_receive_issue
             if entry is None:
                 raise ValidationError('الشيك ده مالوش قيد استلام.')
@@ -3906,7 +3915,8 @@ class CustodyExpense(models.Model):
 class DocumentAllocation(models.Model):
     """«التسويات»: append-only movements linking a settling document to a credit invoice.
 
-    source: a receipt / payment voucher, or a return without an invoice (source_invoice).
+    source: a receipt / payment voucher, a cheque (received / issued), or a return (source_invoice: without an
+    invoice, or its excess over its own invoice) — exactly one.
     amount > 0 = settle, < 0 = undo («فك», with its reason). The live link between a source and an invoice is the
     net of their movements. No accounting entry — the money is already on the partner's account; this only says
     which invoice it paid (accounting.allocation_services: allocate / unallocate, the only writers)."""
@@ -3914,6 +3924,8 @@ class DocumentAllocation(models.Model):
                                 verbose_name='السند')
     source_invoice = models.ForeignKey('invoicing.Invoice', on_delete=models.PROTECT, null=True, blank=True,
                                        related_name='allocations_given', verbose_name='المرتجع')
+    cheque = models.ForeignKey(Cheque, on_delete=models.PROTECT, null=True, blank=True, related_name='allocations',
+                               verbose_name='الشيك')
     invoice = models.ForeignKey('invoicing.Invoice', on_delete=models.PROTECT, related_name='settlements',
                                 verbose_name='الفاتورة')
     amount = models.DecimalField(max_digits=18, decimal_places=2, verbose_name='المبلغ')
@@ -3928,19 +3940,20 @@ class DocumentAllocation(models.Model):
         ordering = ('created_at', 'id')
         constraints = [
             models.CheckConstraint(
-                condition=(models.Q(voucher__isnull=False, source_invoice__isnull=True)
-                           | models.Q(voucher__isnull=True, source_invoice__isnull=False)),
+                condition=(models.Q(cheque__isnull=True, source_invoice__isnull=True, voucher__isnull=False)
+                           | models.Q(cheque__isnull=True, source_invoice__isnull=False, voucher__isnull=True)
+                           | models.Q(cheque__isnull=False, source_invoice__isnull=True, voucher__isnull=True)),
                 name='allocation_one_source'),
         ]
 
     @property
     def source(self):
-        return self.voucher if self.voucher_id else self.source_invoice
+        return self.voucher if self.voucher_id else self.cheque if self.cheque_id else self.source_invoice
 
     @property
     def source_number(self):
-        s = self.source
-        return getattr(s, 'voucher_number', None) or getattr(s, 'invoice_number', '')
+        from .allocation_services import _source_info_number
+        return _source_info_number(self.source)
 
     def save(self, *args, **kwargs):
         if not self._state.adding:

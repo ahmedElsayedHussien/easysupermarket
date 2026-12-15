@@ -1043,13 +1043,14 @@ def invoice_detail(request, invoice_id):
         'return_reasons': reasons.choices(reasons.RETURN),
         'cancel_reasons': reasons.choices(reasons.CANCEL),
     }
-    # «التسويات»: why «إلغاء» is disabled; a return without an invoice settles like a voucher (the link component)
-    from apps.tenant.accounting.allocation_services import KIND_OF_RETURN, live_allocation_lines, live_allocation_message
+    # «التسويات»: why «إلغاء» is disabled; a return's amount on account settles like a voucher (the link component)
+    from apps.tenant.accounting.allocation_services import (KIND_OF_RETURN, excess_of, live_allocation_lines,
+                                                            live_allocation_message)
     if invoice.status != Invoice.CANCELLED:
         context['cancel_block'] = live_allocation_message(invoice)
         context['cancel_block_lines'] = live_allocation_lines(invoice)
     if (invoice.status == Invoice.POSTED and invoice.invoice_type in KIND_OF_RETURN
-            and not invoice.parent_invoice_id):
+            and (not invoice.parent_invoice_id or excess_of(invoice) > 0)):
         from apps.tenant.accounting.allocation_views import settle_context
         context['settle'] = settle_context(invoice)
         context['can_settle'] = request.user.has_perm('accounting.change_voucher')
@@ -1059,21 +1060,20 @@ def invoice_detail(request, invoice_id):
 def _invoice_credit_status(invoice):
     """A posted credit sale / purchase: its status, what is paid and still open, and «التسويات على الفاتورة» — every
     movement (settle / undo with its reason), from accounting.allocation_services."""
-    from django.urls import reverse
-    from apps.tenant.accounting.allocation_services import invoice_state, settled_on
+    from apps.tenant.accounting.allocation_services import invoice_state, settled_on, source_type
+    from apps.tenant.accounting.allocation_views import source_url
     state = invoice_state(invoice)
     if state is None:
         return None
     live = settled_on(invoice)
-    moves = list(invoice.settlements.select_related('voucher', 'source_invoice', 'created_by')
+    moves = list(invoice.settlements.select_related('voucher', 'source_invoice', 'cheque', 'created_by')
                  .order_by('created_at', 'id'))
     last = {}
     for m in moves:
-        key = ('voucher', m.voucher_id) if m.voucher_id else ('return', m.source_invoice_id)
+        key = m.source_key = (source_type(m.source), m.source.pk)
         m.live = live.get(key, Decimal('0'))
         m.show_undo = False
-        m.source_url = (reverse('accounting:voucher_detail', args=[m.voucher_id]) if m.voucher_id
-                        else reverse('invoicing:invoice_detail', args=[m.source_invoice_id]))
+        m.source_url = source_url(m.source)
         last[key] = m
     for key, m in last.items():                    # «فك» once per document still linked: on its latest movement
         m.show_undo = m.live > 0
@@ -1096,7 +1096,7 @@ def confirm_invoice_view(request, invoice_id):
 
     from apps.tenant.services.invoice_service import confirm_invoice
     try:
-        invoice = confirm_invoice(invoice_id)
+        invoice = confirm_invoice(invoice_id, user=request.user)
         return JsonResponse({'success': True, 'invoice_number': invoice.invoice_number})
     except Exception as e:
         return JsonResponse({'success': False, 'error': str(e)})
@@ -1144,6 +1144,8 @@ def update_invoice_payment_method_view(request, invoice_id):
         })
     except ClosedShiftInvoiceError as e:
         return JsonResponse({'success': False, 'error': e.messages[0], 'return_url': e.return_url})
+    except ValidationError as e:
+        return JsonResponse({'success': False, 'error': ' '.join(e.messages)})
     except Exception as e:
         logger.exception("Error updating invoice payment method")
         return JsonResponse({'success': False, 'error': str(e)})
@@ -1836,7 +1838,7 @@ def complete_sale(request):
                 invoice.rounding_amount = money(rounding_amount)
                 invoice.save(update_fields=list(paid.keys()) + ['rounding_amount', 'updated_at'])
 
-                return confirm_invoice(invoice.id)
+                return confirm_invoice(invoice.id, user=request.user)
 
         confirmed_invoice, deduplicated = run_idempotent(
             Invoice, raw_idem_key, _execute_sale, select_related=('partner',)

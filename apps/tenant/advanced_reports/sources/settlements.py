@@ -19,7 +19,7 @@ from ..engine.expressions import plain_sum
 from .open_invoices import DEBTS, PERMISSION_OF, SIDES
 
 SOURCE_TYPES = {'RECEIPT': 'سند قبض', 'PAYMENT': 'سند صرف', 'RETURN_SALE': 'مرتجع مبيعات',
-                'RETURN_PURCHASE': 'مرتجع مشتريات'}
+                'RETURN_PURCHASE': 'مرتجع مشتريات', 'RECEIVABLE': 'شيك قبض', 'PAYABLE': 'شيك صرف'}
 MOVEMENTS = {'SETTLE': 'تسوية', 'UNDO': 'فك'}
 STATUSES = {'OPEN': 'مفتوحة', 'PARTIAL': 'متسوّاة جزئيًا', 'FULL': 'متسوّاة بالكامل'}
 
@@ -29,11 +29,13 @@ def _invoice_link(value):
 
 
 def _source_link(value):
-    """'v<id>' — a voucher, 'i<id>' — a return without an invoice."""
+    """'v<id>' — a voucher, 'c<id>' — a cheque, 'i<id>' — a return."""
     if not value or value[1:] == '' or not value[1:].isdigit():
         return ''
     if value[0] == 'v':
         return reverse('accounting:voucher_detail', args=[int(value[1:])])
+    if value[0] == 'c':
+        return reverse('accounting:cheque_detail', args=[int(value[1:])])
     return reverse('invoicing:invoice_detail', args=[int(value[1:])])
 
 
@@ -55,7 +57,7 @@ class Settlements(Dataset):
     section = DEBTS
     date_field = 'local_date'
     search_fields = ('invoice__invoice_number', 'voucher__voucher_number', 'source_invoice__invoice_number',
-                     'invoice__partner__name', 'reason')
+                     'cheque__cheque_number', 'invoice__partner__name', 'reason')
     default_dims = ('partner',)
     default_measures = ('amount', 'allocated', 'unallocated', 'count')
     drill_end = 'movement_row'
@@ -80,11 +82,17 @@ class Settlements(Dataset):
     @cached_property
     def dimensions(self):
         source_type = Case(When(voucher__isnull=False, then=F('voucher__voucher_type')),
+                           When(cheque__isnull=False, then=F('cheque__cheque_type')),
                            default=F('source_invoice__invoice_type'), output_field=CharField())
         source = Case(When(voucher__isnull=False, then=Concat(Value('v'), F('voucher_id'), output_field=CharField())),
+                      When(cheque__isnull=False, then=Concat(Value('c'), F('cheque_id'), output_field=CharField())),
                       default=Concat(Value('i'), F('source_invoice_id'), output_field=CharField()),
                       output_field=CharField())
-        number = Coalesce(F('voucher__voucher_number'), F('source_invoice__invoice_number'), output_field=CharField())
+        # (Concat skips nulls, so the cheque's label needs its own When)
+        number = Case(When(cheque__isnull=False, then=Concat(Value('شيك '), F('cheque__cheque_number'),
+                                                             output_field=CharField())),
+                      default=Coalesce(F('voucher__voucher_number'), F('source_invoice__invoice_number')),
+                      output_field=CharField())
         return {
             **dims.dates('local_date'),
             'partner': Dimension('العميل / المورد', 'invoice__partner_id', 'invoice__partner__name',
@@ -95,7 +103,9 @@ class Settlements(Dataset):
             'source_type': Dimension('نوع المستند', source_type, kind='text', choices=SOURCE_TYPES),
             'source': Dimension('المستند', source, number, kind='text', link=_source_link,
                                 attributes={'date': Attribute('تاريخه', Coalesce(F('voucher__date'),
-                                                                                 F('source_invoice__date')), 'date')}),
+                                                                                 F('source_invoice__date'),
+                                                                                 F('cheque__entry_represent__date'),
+                                                                                 F('cheque__received_date')), 'date')}),
             'invoice': Dimension('الفاتورة', 'invoice_id', 'invoice__invoice_number', drill_filter='invoice_id',
                                  link=_invoice_link, order=('invoice__date', 'invoice_id'),
                                  attributes={

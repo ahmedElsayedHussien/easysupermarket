@@ -157,6 +157,8 @@ def revert_payroll(payroll, user, reason):
             raise ValidationError('المسير اتصرف (أو اتسددت تأميناته وضرايبه) — الغي الصرف الأول.')
         entry = p.journal_entry
         _reverse(entry, f'إلغاء اعتماد مسير {p.month}/{p.year}: {reason}', user)
+        from .loan_services import drop_due_of_payroll
+        drop_due_of_payroll(p)
         loan_ids = list(p.loan_deductions.values_list('loan_id', flat=True))
         EmployeeLoan.objects.filter(id__in=loan_ids, status=EmployeeLoan.SETTLED).update(status=EmployeeLoan.ACTIVE)
         Payroll.objects.filter(pk=p.pk).update(is_paid=False, paid_at=None, journal_entry=None)

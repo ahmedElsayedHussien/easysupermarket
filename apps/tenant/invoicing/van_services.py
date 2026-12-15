@@ -857,8 +857,6 @@ def rep_sale(rep, user, rows, partner=None, payment='CASH', paid_amount=None, di
         if cash >= total:
             raise ValidationError('المدفوع مغطّي الفاتورة كلها — اختار نقدي.')
     credit = total - cash
-    from .credit_control import check_credit_limit
-    check_credit_limit(partner, credit)                           # never overridden from the van
 
     def _create_sale(idem_key):
         with transaction.atomic():
@@ -867,8 +865,8 @@ def rep_sale(rep, user, rows, partner=None, payment='CASH', paid_amount=None, di
             SalesRep.objects.select_for_update().filter(pk=rep.pk).first()
             _check_stock(rep.van_warehouse, goods, 'رصيد العربية مش كفاية (بعد اللي محجوز في طلبات تفريغ مفتوحة)',
                          have=sellable_van_stock(rep, [p.id for p in goods]))
-            check_credit_limit(partner, credit)                   # again, the customer's row locked this time
-            # حد الآجل: checked by confirm_invoice below (check_rep_credit), under this same lock
+            # حد الآجل and حد ائتمان العميل: checked by confirm_invoice below, under this same lock (no user passed:
+            # never overridden from the van)
             invoice, confirm = _new_invoice(rep, user, Invoice.SALE, partner, cart, notes, treasury=rep.treasury,
                                             payment_type='CASH', due_date=due_date if credit > 0 else None,
                                             idempotency_key=idem_key)

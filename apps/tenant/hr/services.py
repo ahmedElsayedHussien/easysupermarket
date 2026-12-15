@@ -21,10 +21,15 @@ def payroll_entry_date(payroll):
 @transaction.atomic
 def post_payroll(payroll):
     """
-    Creates a journal entry for a confirmed payroll.
-    Debits '5210' (Salaries Expense).
-    Credits '2160' (Accrued Salaries Liability).
+    The accrual entry of a confirmed payroll, from its own figures (never backwards from the net):
+      Dr 5210 / 5215  what the month earned: base + overtime + commission − deductions
+      Dr 5212         the company's insurance share
+      Dr 1135         the employee's insurance share and tax that the month did not cover — a debt on him, deducted
+                      from his next payroll (loan_services.due_from_payroll), never a cost of the company
+      Cr 2165 / 2166  insurance and tax owed · Cr 1135 loan instalments · Cr 2160 the net
+    None when there is nothing to book.
     """
+    from apps.tenant.hr.loan_services import due_from_payroll
     from apps.tenant.hr.models import Payroll
 
     # Lock the payroll row and re-check so concurrent confirms cannot post twice
@@ -39,16 +44,19 @@ def post_payroll(payroll):
     insurance = payroll.social_insurance or 0
     employer = payroll.employer_insurance or 0
     tax = payroll.income_tax or 0
-    gross = payroll.net_salary + loans + insurance + tax   # salary cost before deductions
-    if gross <= 0:
+    earned = payroll.earned
+    due = payroll.uncovered
+    if earned <= 0 and insurance + employer + tax <= 0:
         return None
 
     salaries_exp_acc = _get_system_account('5210')
     accrued_salaries_acc = _get_system_account('2160')
 
     month = f"{payroll.month}/{payroll.year}"
-    commission = payroll.commission_pay or 0
-    lines = [(salaries_exp_acc, gross - commission, 0, f"مصروف راتب لشهر {month}")]
+    commission = min(payroll.commission_pay or 0, earned)
+    lines = []
+    if earned > commission:
+        lines.append((salaries_exp_acc, earned - commission, 0, f"مصروف راتب لشهر {month}"))
     if commission > 0:
         lines.append((_get_system_account('5215'), commission, 0, f"عمولة مبيعات {month}"))
     # Company share of social insurance: an extra cost, owed to the insurance authority
@@ -59,6 +67,9 @@ def post_payroll(payroll):
                       f"تأمينات اجتماعية مستحقة (الموظف + المنشأة) {month}"))
     if tax > 0:
         lines.append((_get_system_account('2166'), 0, tax, f"ضريبة كسب العمل المستحقة {month}"))
+    if due > 0:
+        lines.append((_get_system_account('1135'), due, 0,
+                      f"تأمينات وضريبة على {display_username(payroll.employee.user)} ما كفّاهاش راتب {month}"))
     # the employee's loan instalments deducted this month (1135)
     if loans > 0:
         lines.append((_get_system_account('1135'), 0, loans, f"أقساط سلف مخصومة من راتب {month}"))
@@ -71,7 +82,10 @@ def post_payroll(payroll):
                        lines=lines, source=payroll)
 
     payroll.journal_entry = entry
-    payroll.save(update_fields=['journal_entry'])
+    payroll.employee_due = due
+    payroll.save(update_fields=['journal_entry', 'employee_due'])
     payroll_obj.journal_entry = entry  # keep the caller's instance in sync
+    payroll_obj.employee_due = due
+    due_from_payroll(payroll, due, entry)
 
     return entry

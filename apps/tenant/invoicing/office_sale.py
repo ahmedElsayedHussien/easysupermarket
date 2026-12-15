@@ -463,12 +463,10 @@ def save_office_sale(data, user, invoice=None):
 
 
 def post_office_sale(invoice, user):
-    """Post an office draft: the customer's credit limit (overridable by invoicing.override_overdue_block, logged),
-    then confirm_invoice — stock, the rep's credit limit, a suspended customer («إيقاف»), the bonus. Returns the posted invoice."""
+    """Post an office draft through confirm_invoice — the customer's credit limit (overridable by
+    invoicing.override_overdue_block, logged), stock, the rep's credit limit, a suspended customer («إيقاف»), the bonus. Returns the posted invoice."""
     from apps.tenant.core.settings_helpers import is_date_locked, lock_error_message
     from apps.tenant.services.invoice_service import confirm_invoice
-    from .credit_control import check_credit_limit
-    from .rep_services import credit_part
     _check_perm(user)
     with transaction.atomic():
         inv = Invoice.objects.select_for_update(of=('self',)).select_related('partner').get(pk=invoice.pk)
@@ -478,18 +476,13 @@ def post_office_sale(invoice, user):
             raise ValidationError(f'الفاتورة {inv.invoice_number} مش مسودة — اترحّلت أو اتلغت.')
         if is_date_locked(inv.date):
             raise ValidationError(lock_error_message(inv.date))
-        if inv.sales_rep_id:
-            # the rep's row before the customer's — the order of the rep app (rep, then customer): no dead-lock
-            from .models import SalesRep
-            SalesRep.objects.select_for_update().filter(pk=inv.sales_rep_id).first()
-        check_credit_limit(inv.partner, credit_part(inv), user=user, invoice=inv)   # locks the customer's row
         from .models import Quotation
         quotation = Quotation.objects.select_for_update(of=('self',)).filter(converted_invoice=inv).first()
         if quotation is not None and quotation.status in (Quotation.CANCELLED, Quotation.CONVERTED):
             raise ValidationError(f'عرض السعر {quotation.quotation_number} '
                                   f'{"ملغى" if quotation.status == Quotation.CANCELLED else "اتحوّل قبل كده"}.')
         try:
-            confirm_invoice(inv.pk)
+            confirm_invoice(inv.pk, user=user)
         except ValueError as e:                                   # stock / serial messages of the FIFO engine
             raise ValidationError(str(e))
         if quotation is not None:                                 # the same mark as the old «تحويل»

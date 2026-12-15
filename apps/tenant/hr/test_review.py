@@ -87,27 +87,7 @@ class PayrollBase(TestCase):
         return r
 
 
-class PayrollEntryDateTests(PayrollBase):
-    """2) the accrual entry is dated the payroll month's last day; a closed month refuses the approval."""
-
-    def test_dated_on_the_last_day_of_the_month(self):
-        p = self.process()
-        self.confirm(p)
-        self.assertEqual(p.journal_entry.date, datetime.date(2025, 2, 28))
-
-    def test_a_closed_month_refuses_the_approval(self):
-        from apps.tenant.core.tests.factories import system_settings
-        p = self.process()
-        system_settings(accounting_lock_date=datetime.date(2025, 2, 28))
-        r = self.confirm(p)
-        self.assertIsNone(p.journal_entry_id)
-        self.assertFalse(p.is_paid)
-        self.assertContains(r, 'افتح فترة الشهر ده')
-
-
-class PayrollRevertTests(PayrollBase):
-    """3) «إلغاء اعتماد المسير» and «إلغاء صرف المسير»: reversed, balances back, the loan active again."""
-
+class FundedPayrollBase(PayrollBase):
     def setUp(self):
         super().setUp()
         from apps.tenant.accounting.models import JournalEntry, JournalItem
@@ -128,6 +108,28 @@ class PayrollRevertTests(PayrollBase):
             out[code] = (agg['d'] or D('0')) - (agg['c'] or D('0'))
         out['box'] = self.w.treasury.ensure_account().current_balance
         return out
+
+
+class PayrollEntryDateTests(PayrollBase):
+    """2) the accrual entry is dated the payroll month's last day; a closed month refuses the approval."""
+
+    def test_dated_on_the_last_day_of_the_month(self):
+        p = self.process()
+        self.confirm(p)
+        self.assertEqual(p.journal_entry.date, datetime.date(2025, 2, 28))
+
+    def test_a_closed_month_refuses_the_approval(self):
+        from apps.tenant.core.tests.factories import system_settings
+        p = self.process()
+        system_settings(accounting_lock_date=datetime.date(2025, 2, 28))
+        r = self.confirm(p)
+        self.assertIsNone(p.journal_entry_id)
+        self.assertFalse(p.is_paid)
+        self.assertContains(r, 'افتح فترة الشهر ده')
+
+
+class PayrollRevertTests(FundedPayrollBase):
+    """3) «إلغاء اعتماد المسير» and «إلغاء صرف المسير»: reversed, balances back, the loan active again."""
 
     def loan(self):
         from apps.tenant.hr.loan_services import create_cash_loan
@@ -239,3 +241,78 @@ class CumulativeTaxTests(PayrollBase):
         history['withheld'] = D('2000')                                          # more than this month's due
         s.tax_overpaid_carry = True
         self.assertEqual(compute(self.emp, D('10000'), s, history)['income_tax'], D('0'))
+
+
+class DeductionsBeyondTheSalaryTests(FundedPayrollBase):
+    """The employee's insurance share and tax his month did not cover: a debt on him (1135) deducted from the next
+    month — never a cost of the company."""
+    SHARE, EMPLOYER = D('1100'), D('1875')                              # 10000 x 11% / 18.75%
+
+    def setUp(self):
+        super().setUp()
+        from apps.tenant.hr.models import PayrollTaxSettings
+        s = PayrollTaxSettings.get()
+        s.insurance_enabled = True
+        s.save()
+        from apps.tenant.core.tests.factories import system_settings
+        system_settings(payroll_day_basis='WORKING_DAYS')                # absent all month = the whole salary
+
+    def absent_month(self, month=None):
+        """no attendance at all: the whole month is deducted."""
+        month = month or self.MONTH
+        self.client.post(reverse('hr:payroll_process'), {'month': month, 'year': self.YEAR})
+        return Payroll.objects.get(employee=self.emp, month=month, year=self.YEAR)
+
+    def moved(self, before):
+        return {k: v - before[k] for k, v in self.balances().items()}
+
+    def test_absent_all_month_then_deducted_from_the_next(self):
+        from apps.tenant.core.tests.factories import account
+        from apps.tenant.hr.models import EmployeeLoan
+        p = self.absent_month()
+        self.assertEqual((p.absent_days, p.deductions), (p.working_days, D('10000')))
+        before = self.balances()
+        self.confirm(p)
+        moved = self.moved(before)
+        self.assertEqual((moved['5210'], moved['1135'], moved['2165'], moved['2160']),
+                         (D('0'), self.SHARE, -(self.SHARE + self.EMPLOYER), D('0')))
+        self.assertTrue(p.journal_entry.items.filter(account=account('5212'), debit=self.EMPLOYER).exists())
+        self.assertEqual(p.employee_due, self.SHARE)
+        loan = EmployeeLoan.objects.get(source=EmployeeLoan.PAYROLL)
+        self.assertEqual((loan.amount, loan.start_year, loan.start_month), (self.SHARE, self.YEAR, self.MONTH + 1))
+        self.assertContains(self.client.get(reverse('hr:loan_list')), loan.reason)
+        self.assertContains(self.client.get(reverse('hr:payroll_list'), {'month': self.MONTH, 'year': self.YEAR}),
+                            'تأمينات وضريبة ما كفّاهاش الراتب')
+        march = self.process(month=self.MONTH + 1)
+        self.assertEqual((march.loan_deduction, march.net_salary), (self.SHARE, D('10000') - 2 * self.SHARE))
+        self.confirm(march)
+        self.assertEqual(self.moved(before)['1135'], D('0'))
+        loan.refresh_from_db()
+        self.assertEqual(loan.status, EmployeeLoan.SETTLED)
+
+    def test_a_month_that_covers_a_part(self):
+        p = self.absent_month()
+        Payroll.objects.filter(pk=p.pk).update(deductions=D('9700'), net_salary=D('0'))
+        p.refresh_from_db()
+        before = self.balances()
+        self.confirm(p)
+        moved = self.moved(before)
+        self.assertEqual((moved['5210'], moved['1135'], moved['2160']), (D('300'), D('800'), D('0')))
+
+    def test_revert_takes_the_debt_back(self):
+        from django.core.exceptions import ValidationError
+        from apps.tenant.hr.models import EmployeeLoan
+        from apps.tenant.hr.payroll_payments import revert_payroll
+        p = self.absent_month()
+        before = self.balances()
+        self.confirm(p)
+        march = self.process(month=self.MONTH + 1)                       # a draft that deducted it
+        self.confirm(march)
+        with self.assertRaisesMessage(ValidationError, f'مسير {self.MONTH + 1}/{self.YEAR}'):
+            revert_payroll(p, self.w.admin, 'غلط')
+        revert_payroll(march, self.w.admin, 'غلط')
+        revert_payroll(p, self.w.admin, 'غلط')
+        self.assertEqual(self.balances(), before)
+        march.refresh_from_db()
+        self.assertEqual((march.loan_deduction, march.net_salary), (D('0'), D('10000') - self.SHARE))
+        self.assertEqual(EmployeeLoan.objects.get(source=EmployeeLoan.PAYROLL).status, EmployeeLoan.CANCELLED)

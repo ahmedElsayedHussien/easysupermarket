@@ -247,7 +247,7 @@
             <td>{{ m.reason|default:"" }}</td>
             {% if perms.accounting.change_voucher %}
             <td>{% if m.show_undo %}
-                <form method="post" action="{% if m.voucher_id %}{% url 'accounting:unsettle' 'voucher' m.voucher_id invoice.pk %}{% else %}{% url 'accounting:unsettle' 'return' m.source_invoice_id invoice.pk %}{% endif %}" class="inv-undo" style="display:inline;">
+                <form method="post" action="{% url 'accounting:unsettle' m.source_key.0 m.source_key.1 invoice.pk %}" class="inv-undo" style="display:inline;">
                     {% csrf_token %}<input type="hidden" name="reason"><input type="hidden" name="confirm_closed"><input type="hidden" name="next" value="{{ request.get_full_path }}">
                     <button type="submit" class="btn btn-sm btn-outline-danger">فك ({{ m.live|floatformat:"2g" }})</button>
                 </form>

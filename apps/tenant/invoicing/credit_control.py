@@ -26,15 +26,16 @@ def worst_overdue(partner, block_days):
 
 def check_credit_limit(partner, new_credit, user=None, invoice=None):
     """حد ائتمان العميل (Partner.credit_limit > 0): his balance + the new credit part must not pass it. One rule for
-    the rep app and the office sale. ``user`` holding invoicing.override_overdue_block goes through and it is logged
-    on ``invoice`` (AuditLog); pass no user where nobody may override (the rep from his van). The POS and the
-    quotation conversion do not call it.
+    every sale, called by the posting gate (_confirm_invoice_core: the office, the POS, the rep app, the quotation
+    conversion), by a payment change on the increase in credit only (update_invoice_payment_method), and by a
+    maintenance ticket's delivery. ``user`` holding invoicing.override_overdue_block goes through and it is logged
+    on ``invoice`` (AuditLog); pass no user where nobody may override (the rep from his van).
 
     Inside a transaction (the posting) the customer's row is locked first and his balance read fresh: two credit
     sales of one customer at the same moment are counted one after the other, never both against the same room
     (like check_rep_credit with the rep's row). Called outside a transaction it reads the balance unlocked —
     good enough for a screen (the customer panel's «المتاح»), never the judgement: THE check is the one inside the
-    posting (post_office_sale / rep_sale), under the lock."""
+    posting, under the lock."""
     from django.db import transaction
     from apps.tenant.partners.models import Partner
     new_credit = money(new_credit or ZERO)

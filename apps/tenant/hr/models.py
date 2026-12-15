@@ -105,6 +105,9 @@ class Payroll(models.Model):
     employer_insurance = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal('0.00'), verbose_name=_('تأمينات (حصة صاحب العمل)'))
     income_tax = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal('0.00'), verbose_name=_('ضريبة كسب العمل'))
     commission_pay = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal('0.00'), verbose_name=_('عمولة مبيعات'))
+    # the employee's insurance share and tax his month did not cover: a debt on him (1135), deducted from next month
+    employee_due = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal('0.00'),
+                                       verbose_name=_('تأمينات وضريبة على الموظف (ما كفّاش الراتب)'))
     is_paid = models.BooleanField(default=False, verbose_name=_('تم الصرف'))
     paid_at = models.DateTimeField(null=True, blank=True, verbose_name=_('تاريخ الصرف'))
     
@@ -123,8 +126,21 @@ class Payroll(models.Model):
     # figures behind the accrual entry: never changed once the payroll is confirmed
     LOCKED_FIELDS = ('employee_id', 'month', 'year', 'base_pay', 'overtime_pay', 'deductions', 'net_salary',
                      'absence_deduction', 'delay_deduction', 'loan_deduction', 'social_insurance',
-                     'employer_insurance', 'income_tax', 'commission_pay')
+                     'employer_insurance', 'income_tax', 'commission_pay', 'employee_due')
     LOCKED_MSG = 'المسير اتعمد واترحّل قيده — أرقامه متتعدّلش ومينفعش يتمسح.'
+
+    @property
+    def earned(self):
+        """What the month really cost: base + overtime + commission − deductions (never below zero)."""
+        zero = Decimal('0')
+        return max((self.base_pay or zero) + (self.overtime_pay or zero) + (self.commission_pay or zero)
+                   - (self.deductions or zero), zero)
+
+    @property
+    def uncovered(self):
+        """The employee's insurance share and tax beyond what the month earned (see employee_due)."""
+        zero = Decimal('0')
+        return max((self.social_insurance or zero) + (self.income_tax or zero) - self.earned, zero)
 
     def _confirmed_in_db(self, fields=()):
         if not self.pk:
@@ -151,12 +167,15 @@ class EmployeeLoan(models.Model):
 
     CASH      سلفة نقدية اتصرفت من خزينة (قيد: مدين 1135 ذمم الموظفين / دائن الخزينة)
     SHORTAGE  عجز وردية اتحمّل على الكاشير (القيد اتعمل وقت التحميل على 1135)
+    PAYROLL   حصته في التأمينات والضريبة اللي راتب الشهر ما كفّاهاش (القيد هو قيد المسير نفسه)
     The remaining balance = amount - instalments deducted in payrolls (PayrollLoanDeduction).
     """
     CASH = 'CASH'
     SHORTAGE = 'SHORTAGE'
     CUSTODY = 'CUSTODY'
-    SOURCE_CHOICES = ((CASH, _('سلفة نقدية')), (SHORTAGE, _('عجز وردية')), (CUSTODY, _('عهدة لم تُسوَّ')))
+    PAYROLL = 'PAYROLL'
+    SOURCE_CHOICES = ((CASH, _('سلفة نقدية')), (SHORTAGE, _('عجز وردية')), (CUSTODY, _('عهدة لم تُسوَّ')),
+                      (PAYROLL, _('تأمينات وضريبة ما كفّاهاش الراتب')))
     ACTIVE = 'ACTIVE'
     SETTLED = 'SETTLED'
     CANCELLED = 'CANCELLED'
@@ -177,6 +196,8 @@ class EmployeeLoan(models.Model):
                                  related_name='+', verbose_name=_('الخزينة'))
     pos_session = models.OneToOneField('invoicing.POSSession', on_delete=models.PROTECT, null=True, blank=True,
                                        related_name='shortage_loan', verbose_name=_('الوردية'))
+    source_payroll = models.ForeignKey(Payroll, on_delete=models.SET_NULL, null=True, blank=True,
+                                       related_name='due_loans', verbose_name=_('المسير'))
     journal_entry = models.ForeignKey('accounting.JournalEntry', on_delete=models.SET_NULL, null=True, blank=True,
                                       related_name='+', verbose_name=_('قيد الصرف'))
     created_by = models.ForeignKey('auth.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='+',

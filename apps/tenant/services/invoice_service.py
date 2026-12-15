@@ -37,7 +37,7 @@ def check_rep_cash_box(invoice, treasury_id):
         raise ValueError('دي خزنة مندوب — بتتحرك بس من مبيعات المندوب وتحصيلاته وتوريده. اختار خزنة تانية.')
 
 
-def _confirm_invoice_core(invoice_id: int):
+def _confirm_invoice_core(invoice_id: int, user=None):
     """
     Confirms/posts a DRAFT invoice, triggering all financial and inventory effects.
 
@@ -65,6 +65,7 @@ def _confirm_invoice_core(invoice_id: int):
 
     Args:
         invoice_id: Primary key of the Invoice to confirm
+        user: who posts it, where the path lets him pass the customer's credit limit with the permission
 
     Returns:
         The confirmed Invoice instance (status=POSTED)
@@ -134,6 +135,12 @@ def _confirm_invoice_core(invoice_id: int):
         # the rep's row is locked here, in this transaction
         from apps.tenant.invoicing.rep_services import check_rep_credit, credit_part
         check_rep_credit(invoice.sales_rep, credit_part(invoice))
+    if invoice.invoice_type == Invoice.SALE:
+        # حد ائتمان العميل: every sale with a credit part, whatever the screen — the customer's row is locked here,
+        # after the rep's (one order everywhere); ``user`` may override it with the permission, logged
+        from apps.tenant.invoicing.credit_control import check_credit_limit
+        from apps.tenant.invoicing.rep_services import credit_part
+        check_credit_limit(invoice.partner, credit_part(invoice), user=user, invoice=invoice)
     if invoice.invoice_type in (Invoice.SALE, Invoice.RETURN_PURCHASE):
         _process_sale_invoice(invoice, lines)
 
@@ -145,6 +152,11 @@ def _confirm_invoice_core(invoice_id: int):
 
     else:
         raise ValueError(f'نوع فاتورة غير معروف: {invoice.invoice_type}')
+
+    if invoice.parent_invoice_id:
+        # what this return closes on its own invoice; its excess goes on account
+        from apps.tenant.accounting.allocation_services import close_on_parent
+        close_on_parent(invoice)
 
     logger.info(
         f'Invoice confirmed: {invoice.invoice_number} '
@@ -633,6 +645,14 @@ def update_invoice_payment_method(
         increase = money(new_credit) - credit_part(invoice)
         if increase > 0:
             check_rep_credit(invoice.sales_rep, increase)
+    # حد ائتمان العميل: the same — the increase only (all of it on a new customer, who does not owe it yet)
+    if invoice.invoice_type == Invoice.SALE and invoice.status == Invoice.POSTED:
+        from apps.tenant.invoicing.credit_control import check_credit_limit
+        from apps.tenant.invoicing.rep_services import credit_part
+        new_credit = (total if payment_type == 'CREDIT' else paid_credit if payment_type == 'SPLIT'
+                      else Decimal('0'))
+        check_credit_limit(invoice.partner, money(new_credit) - (Decimal('0') if partner_changed else credit_part(invoice)),
+                           user=user, invoice=invoice)
 
     # 1. If invoice is POSTED, reverse its active entries (audit trail: posted lines are never
     #    edited or deleted). The new entry posted in step 3 uses the (possibly new) partner's
@@ -682,6 +702,9 @@ def update_invoice_payment_method(
             je = post_purchase_invoice(invoice)
         invoice.journal_entry = je
         invoice.save(update_fields=['journal_entry'])
+        if invoice.parent_invoice_id:
+            from apps.tenant.accounting.allocation_services import close_on_parent
+            close_on_parent(invoice)                      # a linked return: another credit part, another split
 
     return invoice
 
@@ -1041,8 +1064,10 @@ def _queue_einvoice(invoice):
     create_einvoice_log(type(invoice), invoice)
 
 
-def confirm_invoice(invoice_id: int):
-    """Post a DRAFT invoice (see _confirm_invoice_core), then queue it for the e-invoice system."""
+def confirm_invoice(invoice_id: int, user=None):
+    """Post a DRAFT invoice (see _confirm_invoice_core), then queue it for the e-invoice system. ``user``: passed by
+    the paths where the customer's credit limit may be overridden with the permission (office, POS, quotation) —
+    never by the rep app."""
     from django.db import transaction
     from apps.tenant.inventory.movement_date import stock_document_date
     from apps.tenant.invoicing.models import Invoice
@@ -1050,7 +1075,7 @@ def confirm_invoice(invoice_id: int):
     from apps.tenant.inventory.stock_value import stock_operation
     with transaction.atomic(), stock_document_date(date), stock_operation(reference=f'invoice #{invoice_id}'):
         # its stock movements carry the invoice's date; what its entry puts on 1140 beyond them is a cost adjustment
-        invoice = _guarded_money_out(invoice_id, lambda: _confirm_invoice_core(invoice_id))
+        invoice = _guarded_money_out(invoice_id, lambda: _confirm_invoice_core(invoice_id, user=user))
         if invoice.invoice_type == Invoice.RETURN_SALE and invoice.return_reason_id:
             # the stock it brought back says why (core.reasons) — the movements this return just made
             from apps.tenant.inventory.models import StockMovement

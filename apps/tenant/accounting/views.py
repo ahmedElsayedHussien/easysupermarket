@@ -2231,6 +2231,12 @@ class ChequeDetailView(CustomPermissionRequiredMixin, DetailView):
         context['cancellable_receivable'] = c.cheque_type == ChequeType.RECEIVABLE and c.status in (
             ChequeStatus.UNDER_COLLECTION, ChequeStatus.IN_PORTFOLIO)
         context['representable'] = c.cheque_type == ChequeType.RECEIVABLE and c.status == ChequeStatus.BOUNCED
+        # «التسويات»: the link component + why bounce / cancel / «تراجع» are disabled while a settlement stands
+        from .allocation_services import live_allocation_message
+        from .allocation_views import settle_context
+        context['settle'] = settle_context(c)
+        context['can_settle'] = self.request.user.has_perm('accounting.change_voucher')
+        context['cancel_block'] = live_allocation_message(c)
         return context
 
 

@@ -286,18 +286,47 @@ class CreditLimitTests(OfficeSaleBase):
         inv = make_invoice(self.w, lines=[(self.w.product, 1, 10)], confirm=False)
         check_credit_limit(self.w.customer, D('41'), user=manager, invoice=inv)
 
-    def test_the_pos_is_untouched_by_the_customer_credit_limit(self):
+    def pos_credit_sale(self, user, qty=6):
         from apps.tenant.invoicing.models import POSSession
-        POSSession.objects.create(branch=self.w.branch, treasury=self.w.treasury, user=self.w.admin)
-        login(self.client, self.w.admin)
-        r = self.client.post(reverse('invoicing:complete_sale'), content_type='application/json', data=json.dumps({
-            'idempotency_key': str(uuid.uuid4()), 'cart': [{'product_id': self.w.product.id, 'quantity': 6}],
+        POSSession.objects.create(branch=self.w.branch, treasury=self.w.treasury, user=user)
+        login(self.client, user)
+        return self.client.post(reverse('invoicing:complete_sale'), content_type='application/json', data=json.dumps({
+            'idempotency_key': str(uuid.uuid4()), 'cart': [{'product_id': self.w.product.id, 'quantity': qty}],
             'payment_type': 'CREDIT', 'warehouse_id': self.w.warehouse.id, 'branch_id': self.w.branch.id,
-            'invoice_type': 'SALE', 'discount_percentage': 0, 'partner_id': self.w.customer.pk}))
-        pos = Invoice.objects.get(pk=r.json()['invoice_id'])
-        # over the customer's limit on credit, and the POS posts exactly as it always did
+            'invoice_type': 'SALE', 'discount_percentage': 0, 'partner_id': self.w.customer.pk})).json()
+
+    def test_the_pos_is_refused_over_the_customer_credit_limit(self):
+        cashier = make_user(role='CASHIER', branch=self.w.branch, perms=('invoicing.add_invoice',))
+        before = Invoice.objects.count()
+        r = self.pos_credit_sale(cashier)
+        self.assertFalse(r['success'])
+        self.assertIn('هيعدّي حد الائتمان', r['error'])
+        self.assertEqual(Invoice.objects.count(), before)
+        assertInventoryMatchesLedger(self)
+
+    def test_the_pos_passes_the_limit_with_the_permission_and_it_is_logged(self):
+        from apps.tenant.core.models import AuditLog
+        cashier = make_user(role='CASHIER', branch=self.w.branch, perms=('invoicing.add_invoice', 'invoicing.override_overdue_block',))
+        r = self.pos_credit_sale(cashier)
+        pos = Invoice.objects.get(pk=r['invoice_id'])
         self.assertEqual((pos.source, pos.status, pos.payment_type), (Invoice.SOURCE_POS, Invoice.POSTED, 'CREDIT'))
-        self.assertGreater(pos.total_amount + D('10'), D('50'))
+        logged = [x for x in AuditLog.objects.filter(object_id=str(pos.pk)) if 'تجاوز حد ائتمان العميل' in (x.changes or {})]
+        self.assertEqual([x.user for x in logged], [cashier])
+        assertInventoryMatchesLedger(self)
+
+    def test_a_payment_change_counts_the_increase_in_credit_only(self):
+        from apps.tenant.services.invoice_service import update_invoice_payment_method
+        clerk = make_user(role='ACCOUNTANT', branch=self.w.branch)
+        partner = self.w.customer.__class__.objects.get(pk=self.w.customer.pk)
+        owed = D(str(partner.customer_balance))
+        cash = make_invoice(self.w, lines=[(self.w.product, 1, 100)])
+        with self.assertRaisesMessage(ValidationError, 'هيعدّي حد الائتمان'):
+            update_invoice_payment_method(cash.pk, 'CREDIT', user=clerk)
+        type(partner).objects.filter(pk=partner.pk).update(credit_limit=owed + D('100'))
+        update_invoice_payment_method(cash.pk, 'CREDIT', user=clerk)           # exactly the limit
+        type(partner).objects.filter(pk=partner.pk).update(credit_limit=D('1'))      # lowered under what he owes
+        update_invoice_payment_method(cash.pk, 'SPLIT', user=clerk, paid_cash=D('60'), paid_credit=D('40'),
+                                      treasury_id=self.w.treasury.pk)          # less credit: nothing to check
         assertInventoryMatchesLedger(self)
 
 

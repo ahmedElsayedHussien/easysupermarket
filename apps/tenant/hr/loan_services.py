@@ -5,6 +5,7 @@ Accounting (account 1135 ذمم الموظفين والعهد):
   cash loan      Dr 1135 / Cr treasury                     (when it is paid out)
   shift shortage Dr 1135 / Cr drawer                       (already booked by the shift close)
   payroll        Dr 5210 (salary before instalments) / Cr 1135 (instalments) / Cr 2160 (net)
+  payroll due    Dr 1135 the employee's insurance share and tax his month did not cover (in the payroll's entry)
 """
 from decimal import Decimal
 
@@ -90,6 +91,36 @@ def shortage_loan_for_session(session, user=None):
     return loan
 
 
+def due_from_payroll(payroll, amount, entry):
+    """The employee's insurance share and tax his month did not cover (already on 1135 in the payroll's own entry)
+    become a loan deducted from the next month's payroll."""
+    if amount < CENT:
+        return None
+    year, month = (payroll.year + 1, 1) if payroll.month == 12 else (payroll.year, payroll.month + 1)
+    return EmployeeLoan.objects.create(
+        employee=payroll.employee, source=EmployeeLoan.PAYROLL, amount=amount, installments_count=1,
+        monthly_installment=amount, start_year=year, start_month=month, date=entry.date, source_payroll=payroll,
+        journal_entry=entry, reason=f'تأمينات وضريبة ما كفّاهاش راتب {payroll.month}/{payroll.year}')
+
+
+def drop_due_of_payroll(payroll):
+    """«إلغاء اعتماد المسير»: the debt its entry booked goes with the reversed entry. A draft payroll that had
+    deducted it gives it back; an approved one refuses (revert that month first)."""
+    for loan in EmployeeLoan.objects.select_for_update(of=('self',)).filter(source_payroll=payroll).exclude(
+            status=EmployeeLoan.CANCELLED):
+        for d in loan.deductions.select_related('payroll'):
+            p = d.payroll
+            if p.journal_entry_id or p.is_paid:
+                raise ValidationError(f'التأمينات والضريبة اللي على الموظف من المسير ده اتخصمت في مسير {p.month}/{p.year} '
+                                      'المعتمد — الغي اعتماد المسير ده الأول.')
+            p.loan_deduction -= d.amount
+            p.net_salary += d.amount
+            d.delete()
+            p.save(update_fields=['loan_deduction', 'net_salary'])
+        loan.status = EmployeeLoan.CANCELLED
+        loan.save(update_fields=['status'])
+
+
 def cancel_loan(loan, user=None):
     """Cancel a loan nothing was deducted from yet (a cash loan's entry is reversed)."""
     from apps.tenant.services.journal_service import reverse_entry_if_active
@@ -101,6 +132,8 @@ def cancel_loan(loan, user=None):
             raise ValidationError('اتخصم منها أقساط في مسير — مينفعش تتلغي.')
         if loan.source == EmployeeLoan.SHORTAGE:
             raise ValidationError('سلفة عجز الوردية بتتسدد من المرتب ومينفعش تتلغي من هنا.')
+        if loan.source == EmployeeLoan.PAYROLL:
+            raise ValidationError('دي تأمينات وضريبة على الموظف من مسير — بتتلغي بإلغاء اعتماد المسير نفسه.')
         if loan.journal_entry_id:
             reverse_entry_if_active(loan.journal_entry, reason=f'إلغاء سلفة #{loan.pk}', user=user)
         loan.status = EmployeeLoan.CANCELLED

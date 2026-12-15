@@ -331,6 +331,10 @@ class Invoice(_TaxDisplay, models.Model):
         verbose_name='الفاتورة الأصلية (للمرتجعات)'
     )
 
+    # a linked return: what its credit part closed on its own invoice when it was posted — the rest is «تحت الحساب»
+    # (written by accounting.allocation_services.close_on_parent only)
+    closed_on_parent = MoneyField(default=Decimal('0'), editable=False, verbose_name='اتقفل على فاتورته')
+
     # Financial totals (auto-calculated from lines)
     subtotal = MoneyField(
         default=Decimal('0'),
@@ -502,15 +506,7 @@ class Invoice(_TaxDisplay, models.Model):
         if self.status == self.POSTED:
             if not self.pk or not self.lines.exists():
                 raise ValidationError('لا يمكن ترحيل فاتورة بدون بنود.')
-
-        if self.payment_type == self.CREDIT and self.partner_id and getattr(self.partner, 'credit_limit', 0) > 0:
-            if self.invoice_type == self.SALE:
-                new_balance = self.partner.outstanding_balance + self.total_amount
-                if new_balance > self.partner.credit_limit:
-                    from apps.tenant.core.decorators import is_admin_user
-                    is_manager = bool(self.cashier) and is_admin_user(self.cashier)
-                    if not is_manager:
-                        raise ValidationError(f'الفاتورة تتجاوز حد الائتمان للعميل. الحد: {self.partner.credit_limit}، الرصيد مع الفاتورة: {new_balance}')
+        # (حد ائتمان العميل: the posting gate — credit_control.check_credit_limit)
 
 
 # ---------------------------------------------------------------------------

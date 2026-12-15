@@ -1,5 +1,5 @@
 """«التسويات» screens: settle / undo / change the amount of a link between a settling document (a receipt / payment
-voucher, or a return without an invoice) and a credit invoice — only through allocation_services (allocate /
+voucher, a cheque, or a return with an amount on account) and a credit invoice — only through allocation_services (allocate /
 unallocate / set_allocation). Permission: «تعديل سند» (accounting.change_voucher); the documents are scoped to the
 user's branches."""
 from decimal import Decimal, InvalidOperation
@@ -15,7 +15,7 @@ from django.views.decorators.http import require_POST
 from apps.tenant.core.decorators import custom_permission_required
 
 from . import allocation_services as svc
-from .models import Voucher
+from .models import Cheque, Voucher
 
 
 def get_source(request, source_type, source_id):
@@ -23,18 +23,25 @@ def get_source(request, source_type, source_id):
     from .views import scope_vouchers
     if source_type == 'voucher':
         return get_object_or_404(scope_vouchers(Voucher.objects.all(), request.user), pk=source_id)
+    if source_type == 'cheque':
+        cheques = Cheque.objects.all()
+        allowed = _branch_ids(request)
+        if allowed is not None:
+            cheques = cheques.filter(treasury__branch_id__in=list(allowed))
+        return get_object_or_404(cheques, pk=source_id)
     if source_type == 'return':
         from apps.tenant.invoicing.models import Invoice
         from apps.tenant.invoicing.views import _scope_by_allowed_branches
         return get_object_or_404(_scope_by_allowed_branches(
-            Invoice.objects.filter(invoice_type__in=list(svc.KIND_OF_RETURN), parent_invoice__isnull=True), request),
-            pk=source_id)
+            Invoice.objects.filter(invoice_type__in=list(svc.KIND_OF_RETURN)), request), pk=source_id)
     raise ValidationError('مستند مش معروف للتسوية.')
 
 
 def source_url(source):
     if isinstance(source, Voucher):
         return reverse('accounting:voucher_detail', args=[source.pk])
+    if isinstance(source, Cheque):
+        return reverse('accounting:cheque_detail', args=[source.pk])
     return reverse('invoicing:invoice_detail', args=[source.pk])
 
 
@@ -131,8 +138,8 @@ def settle_context(source):
     rows = [{'invoice': invoices[i], 'amount': a} for i, a in live.items()]
     rows.sort(key=lambda r: (r['invoice'].date, r['invoice'].pk))
     allocated = sum(live.values(), Decimal('0'))
-    posted = getattr(source, 'status', '') == 'POSTED'
-    return {'type': 'voucher' if isinstance(source, Voucher) else 'return', 'id': source.pk, 'kind': kind,
+    posted = isinstance(source, Cheque) or source.status == 'POSTED'      # _source_info takes live cheques only
+    return {'type': svc.source_type(source), 'id': source.pk, 'kind': kind,
             'partner': partner, 'total': total, 'allocated': allocated, 'left': total - allocated, 'rows': rows,
             'locked': bool(is_date_locked(date)), 'posted': posted,
             'voucher_type': svc.VOUCHER_OF_KIND[kind], 'number': number}
@@ -152,8 +159,7 @@ def _branch_ids(request):
 @login_required
 @custom_permission_required('accounting.change_voucher', redirect_url='core:main_screen')
 def pending_settlements(request):
-    """«تسويات معلّقة»: every posted receipt / payment voucher and return without an invoice with an unallocated
-    part — partner, document, date, what is left; oldest first; «سوّي» opens the document's link component.
+    """«تسويات معلّقة»: every posted receipt / payment voucher, live cheque and return with an unallocated part — partner, document, date, what is left; oldest first; «سوّي» opens the document's link component.
     Filters: side, partner, rep, branch (within the user's branches)."""
     from django.shortcuts import render
     from apps.tenant.core.models import Branch
