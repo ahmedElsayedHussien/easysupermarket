@@ -395,7 +395,7 @@ class StockPermissionTests(Base):
     def test_the_section_page_is_split_by_source(self):
         r = self.client.get(reverse('advanced_reports:index'))
         self.assertEqual(list(r.context['sections']), ['المبيعات', 'المشتريات', 'المخزون', 'الحسابات',
-                                                       'الخزن والشيكات', 'الديون والتسويات',
+                                                       'الخزن والشيكات', 'الديون والتسويات', 'تقارير مركّبة',
                                                        'القوائم المالية'])
         self.assertIn('قيمة المخزون حسب الفئة', [p['title'] for p in r.context['sections']['المخزون']['presets']])
 

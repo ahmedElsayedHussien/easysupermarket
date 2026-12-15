@@ -193,6 +193,6 @@ class LedgerSourcesTests(TestCase):
                 self.assertIsNotNone(r.context['result'], key)
         r = self.client.get(reverse('advanced_reports:index'))
         self.assertEqual(list(r.context['sections']), ['المبيعات', 'المشتريات', 'المخزون', 'الحسابات',
-                                                       'الخزن والشيكات', 'الديون والتسويات',
+                                                       'الخزن والشيكات', 'الديون والتسويات', 'تقارير مركّبة',
                                                        'القوائم المالية'])
         assertInventoryMatchesLedger(self)
