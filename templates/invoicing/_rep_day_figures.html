@@ -1,0 +1,16 @@
+{# the figures of a rep's day: live (rep_day.day_summary) or as kept when it was closed (RepDay.summary) #}
+<div class="meta">
+    <div>المبيعات<b>{{ s.sales|floatformat:"2g" }}</b>{{ s.sales_n }} فاتورة</div>
+    <div>نقدي<b>{{ s.sales_cash|floatformat:"2g" }}</b></div>
+    <div>آجل<b>{{ s.sales_credit|floatformat:"2g" }}</b></div>
+    <div>المرتجعات<b>{{ s.ret|floatformat:"2g" }}</b>{{ s.ret_n }} مرتجع · رد نقدي {{ s.ret_cash|floatformat:"2g" }}</div>
+    <div>التحصيلات<b>{{ s.collected|floatformat:"2g" }}</b>{{ s.collected_n }} سند</div>
+    <div>الإلغاءات<b>{{ s.cancelled|floatformat:"2g" }}</b>{{ s.cancelled_n }} فاتورة</div>
+    <div>التحميل<b>{% for o in s.loads %}{{ o.number }} ({{ o.items }} صنف · {{ o.qty|floatformat:"-3" }}){% if not forloop.last %}، {% endif %}{% empty %}—{% endfor %}</b></div>
+    <div>التفريغ<b>{% for o in s.unloads %}{{ o.number }} ({{ o.items }} صنف · {{ o.qty|floatformat:"-3" }}){% if not forloop.last %}، {% endif %}{% empty %}—{% endfor %}</b></div>
+    <div>رصيد النقدية أول اليوم<b>{{ s.opening|floatformat:"2g" }}</b></div>
+    <div>تسليم النقدية<b>{{ s.handed|floatformat:"2g" }}</b>{{ s.handed_n }} تسليم{% if s.handed_charged and s.handed_charged != '0' %} · عجز اتحمّل عليه {{ s.handed_charged|floatformat:"2g" }}{% endif %}</div>
+    {% if s.shortage_invoices_n %}<div>فواتير عجز عليه<b>{{ s.shortage_invoices|floatformat:"2g" }}</b>داخلة في رصيد نقديته</div>{% endif %}
+    <div>رصيد النقدية آخر اليوم<b>{{ s.closing|floatformat:"2g" }}</b></div>
+    <div>رصيد العربية<b>{{ s.van_items }} صنف · {{ s.van_qty|floatformat:"-3" }}</b>توالف {{ s.damaged_items }} صنف · {{ s.damaged_qty|floatformat:"-3" }}</div>
+</div>

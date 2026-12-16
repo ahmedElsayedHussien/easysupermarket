@@ -1,0 +1,56 @@
+{% load user_tags %}<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>ورقة يوم {{ day }}</title>
+<style>
+    @page { size: A4; margin: 12mm; }
+    body { font-family: "Segoe UI", Tahoma, sans-serif; color: #111; margin: 0; font-size: 12.5px; }
+    .head { display: flex; justify-content: space-between; border-bottom: 2px solid #111; padding-bottom: 8px; }
+    .head h1 { margin: 0; font-size: 19px; } .head .co { font-size: 15px; font-weight: 700; }
+    h2 { font-size: 14px; margin: 14px 0 4px; }
+    .meta { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 10px; font-size: 11px; color: #444; }
+    .meta div { border: 1px solid #999; padding: 4px 6px; } .meta b { display: block; font-size: 13px; color: #111; }
+    table { width: 100%; border-collapse: collapse; } tr { break-inside: avoid; }
+    th, td { border: 1px solid #333; padding: 4px 6px; text-align: center; } th { background: #eee; }
+    td:first-child { text-align: right; } .diff td { font-weight: 700; background: #f3f3f3; }
+    .sign { display: grid; grid-template-columns: repeat(2, 1fr); gap: 60px; margin-top: 46px; text-align: center; break-inside: avoid; }
+    .sign div { border-top: 1px solid #333; padding-top: 6px; }
+    .tools { margin: 10px 0; } @media print { .tools { display: none; } }
+</style>
+</head>
+<body>
+<div class="tools"><button onclick="window.print()">🖨️ طباعة</button> <a href="{% url 'invoicing:rep_day_detail' day.id %}">↩ رجوع</a></div>
+<div class="head">
+    <div><div class="co">{{ company.name|default:"" }}</div><h1>ورقة يوم المندوب</h1></div>
+    <div style="text-align:left;"><b>{{ day.rep }}</b><div>{{ day.date|date:"l j/n/Y" }}</div><div>اتقفل {{ day.closed_at|date:"Y-m-d H:i" }}{% if day.closed_by %} — {{ day.closed_by|display_name }}{% endif %}</div></div>
+</div>
+{% include "invoicing/_rep_day_figures.html" %}
+{% for store in stores %}{% if store.rows %}
+<h2>جرد {{ store.label }}</h2>
+<table>
+    <thead><tr><th>الصنف</th><th>الوحدة</th><th>رصيد النظام</th><th>الفعلي</th><th>الفرق</th><th>السبب</th></tr></thead>
+    <tbody>{% for r in store.rows %}<tr{% if r.diff != '0' %} class="diff"{% endif %}><td>{{ r.name }}</td><td>{{ r.unit }}</td><td>{{ r.system }}</td><td>{{ r.actual }}</td>
+        <td dir="ltr">{% if r.diff == '0' %}—{% else %}{{ r.diff }}{% endif %}</td><td>{{ r.reason }}</td></tr>{% endfor %}</tbody>
+</table>
+{% endif %}{% endfor %}
+<h2>مستندات القفل</h2>
+{% if documents %}
+<table>
+    <thead><tr><th>المستند</th><th>الرقم</th><th>القيمة</th><th>الحالة</th></tr></thead>
+    <tbody>{% for e in documents %}<tr><td>{{ e.note }}</td>
+        {% if e.invoice %}<td>{{ e.invoice.invoice_number }}</td><td>{{ e.invoice.total_amount|floatformat:"2g" }}</td><td>{{ e.invoice.get_status_display }}</td>
+        {% else %}<td>تسوية #{{ e.adjustment_id }}</td><td>{{ e.value|floatformat:"2g" }}</td><td>{{ e.adjustment.get_status_display }}</td>{% endif %}</tr>{% endfor %}</tbody>
+</table>
+<p>العجز: <b>{{ s.shortage|floatformat:"2g" }}</b> — الزيادة بالتكلفة: <b>{{ s.surplus|floatformat:"2g" }}</b></p>
+{% else %}<p>مفيش فروق — القفل ماعملش مستندات.</p>{% endif %}
+{% if after %}
+<h2>تعديلات بعد القفل</h2>
+<table>
+    <thead><tr><th>التعديل</th><th>بواسطة</th><th>الوقت</th></tr></thead>
+    <tbody>{% for e in after %}<tr><td>{% if e.kind == 'REOPENED' %}إعادة فتح اليوم: {% endif %}{{ e.note }}</td><td>{% if e.created_by %}{{ e.created_by|display_name }}{% endif %}</td><td>{{ e.created_at|date:"Y-m-d H:i" }}</td></tr>{% endfor %}</tbody>
+</table>
+{% endif %}
+<div class="sign"><div>المندوب</div><div>المشرف</div></div>
+</body>
+</html>

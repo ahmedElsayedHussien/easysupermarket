@@ -29,6 +29,9 @@
         {% if is_today %}<p class="note">الأرقام بتتحدّث لوحدها كل دقيقة.</p>
         {% else %}<p class="note" id="pastNote">يوم فات: «الفلوس معاه» = رصيده في آخر اليوم ده، والتنبيهات اللي بتعتمد على الوقت مش ظاهرة.</p>{% endif %}
     </div>
+    {% if late_days %}<div class="vn-panel" id="lateDays"><h2>🌙 أيام ماتقفلتش ({{ late_days|length }})</h2>
+        {% for d in late_days|slice:":20" %}{% if perms.invoicing.close_rep_day %}<a class="vn-btn" style="margin:0 0 .3rem .3rem;" href="{% url 'invoicing:rep_day_detail' d.id %}">{{ d.rep }} — {{ d.date|date:"j/n" }}</a>{% else %}<span class="alert-chip yellow">{{ d.rep }} — {{ d.date|date:"j/n" }}</span>{% endif %}{% endfor %}
+        {% if perms.invoicing.close_rep_day and late_days|length > 20 %}<a href="{% url 'invoicing:rep_days' %}?status=LATE">الكل</a>{% endif %}</div>{% endif %}
     <div id="dashBody">{% include "invoicing/_rep_dashboard_cards.html" %}</div>
 </div>
 {% if is_today %}

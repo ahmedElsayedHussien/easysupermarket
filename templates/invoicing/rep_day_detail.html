@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+{% load user_tags %}
+{% block title %}{{ title }}{% endblock %}
+{% block extra_css %}{% include "invoicing/_van_css.html" %}
+<style>
+    .st.OPEN { background: rgba(0,229,255,.12); color: var(--neon-cyan); } .st.CLOSING { background: rgba(251,191,36,.15); color: var(--neon-gold); } .st.CLOSED { background: rgba(46,213,115,.15); color: var(--neon-green); }
+    tr.short td { background: rgba(255,71,87,.08); } tr.over td { background: rgba(251,191,36,.08); }
+    .why { display: none; } tr.over .why { display: inline-block; }
+    #found { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .5rem; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="vn">
+    <div class="vn-panel">
+        <div class="vn-head"><h1>🌙 يوم {{ day.rep }} — {{ day.date|date:"j/n/Y" }}</h1><span class="st {{ day.status }}">{{ day.get_status_display }}</span>
+            <a class="vn-btn" style="margin-inline-start:auto;" href="{% url 'invoicing:rep_days' %}">↩ يوميات المناديب</a>
+            {% if closed %}<a class="vn-btn" href="{% url 'invoicing:rep_day_print' day.id %}" target="_blank">🖨️ ورقة اليوم</a>{% endif %}</div>
+        {% if closed %}<p class="note">اتقفل {{ day.closed_at|date:"Y-m-d H:i" }}{% if day.closed_by %} — {{ day.closed_by|display_name }}{% endif %}. الأرقام زي ما كانت وقت القفل.</p>
+        {% elif closing %}<p class="note">المندوب واقف: مفيش بيع ولا مرتجع ولا تحصيل ولا إلغاء لليوم ده لحد ما تأكّد القفل أو ترجّعه مفتوح.</p>
+        {% else %}<p class="note">المندوب لسه شغّال في اليوم ده{% if day.date < today %} — <span class="warn">فات تاريخه وماتقفلش</span>{% endif %}. ابدأ القفل لما يخلّص (أو هو يدوس «إنهاء اليوم»).</p>{% endif %}
+        {% include "invoicing/_rep_day_figures.html" %}
+        {% if not closed %}
+        <p class="note">النقدية للعرض بس — تسليمها مش شرط للقفل. مع المندوب دلوقتي: <b>{{ s.cash_now|floatformat:"2g" }}</b>
+            {% if perms.invoicing.view_repcashhandover %}<a class="vn-btn" href="{% url 'invoicing:handover_list' %}?rep={{ day.rep_id }}">💵 تسليم نقدية</a>{% endif %}</p>
+        <form method="post" class="actions">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ form_key }}">
+            {% if closing %}<button class="vn-btn" name="action" value="return_open">↩ يرجّعه مفتوح</button>
+            {% else %}<button class="vn-btn primary" name="action" value="end">🌙 ابدأ القفل</button>{% endif %}
+        </form>{% endif %}
+    </div>
+
+    {% if closing %}
+    <form method="post" class="vn-panel" id="countForm">
+        {% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ form_key }}">
+        <input type="hidden" name="action" value="close"><input type="hidden" name="version" value="{{ sheet.version }}">
+        <h2>📋 ورقة جرد العربية</h2>
+        <p class="note">«الفعلي» مكتوب زي رصيد النظام — عدّل اللي فيه فرق بس. الناقص بيتعمل بيه فاتورة عجز بسعر البيع العادي، والزيادة بتدخل المخزون بالتكلفة ولازم ليها سبب. الكميات بالوحدة الأساسية.</p>
+        {% for store in sheet.stores %}
+        <h2 style="margin-top:1rem;">{{ store.label }}</h2>
+        <div style="overflow-x:auto;"><table class="tbl" data-store="{{ store.key }}">
+            <thead><tr><th>الصنف</th><th>رصيد النظام</th><th>الفعلي</th><th>الفرق</th><th>سبب الزيادة</th></tr></thead>
+            <tbody>{% for r in store.rows %}
+                <tr class="cnt" data-system="{{ r.system_text }}"{% if r.extra %} data-extra="1"{% endif %}><td>{{ r.product.name }}{% if r.product.barcode %} <span class="note">{{ r.product.barcode }}</span>{% endif %}</td>
+                    <td>{{ r.system_text }}</td>
+                    <td><input class="qty-in act" type="number" min="0" step="any" required name="actual_{{ store.key }}_{{ r.product.id }}" value="{{ r.actual }}" aria-label="الفعلي من {{ r.product.name }}"></td>
+                    <td class="diff" dir="ltr"></td>
+                    <td><select class="why" name="reason_{{ store.key }}_{{ r.product.id }}" aria-label="سبب زيادة {{ r.product.name }}"><option value="">— اختار السبب —</option>{% for x in reasons %}<option value="{{ x.id }}"{% if x.id|stringformat:"s" == r.reason %} selected{% endif %}>{{ x.name }}</option>{% endfor %}</select></td></tr>
+            {% endfor %}</tbody>
+        </table></div>
+        {% if not store.rows %}<p class="note">فاضي في النظام.</p>{% endif %}
+        {% endfor %}
+        <h2 style="margin-top:1rem;">➕ صنف موجود في العربية ومش في الورقة</h2>
+        <div class="frm" style="display:flex; flex-wrap:wrap;">
+            <label>المكان<select id="addStore">{% for store in sheet.stores %}<option value="{{ store.key }}">{{ store.label }}</option>{% endfor %}</select></label>
+            <label>الصنف<input type="search" id="addSearch" placeholder="اسم أو باركود" autocomplete="off"></label>
+        </div>
+        <div id="found"></div>
+        <div class="actions"><button class="vn-btn green" id="confirmBtn">✅ تأكيد القفل</button><span class="note" id="countNote"></span></div>
+    </form>
+    <template id="reasonTpl"><select class="why" aria-label="سبب الزيادة"><option value="">— اختار السبب —</option>{% for x in reasons %}<option value="{{ x.id }}">{{ x.name }}</option>{% endfor %}</select></template>
+    {% endif %}
+
+    {% if closed %}
+    <div class="vn-panel">
+        <h2>📋 فروق الجرد</h2>
+        {% if diffs %}<table class="tbl"><thead><tr><th>الصنف</th><th>المكان</th><th>النظام</th><th>الفعلي</th><th>الفرق</th><th>السبب</th></tr></thead>
+            <tbody>{% for r in diffs %}<tr><td>{{ r.name }}</td><td>{% if r.source == 'VAN' %}العربية{% else %}التوالف{% endif %}</td><td>{{ r.system }}</td><td>{{ r.actual }}</td><td dir="ltr">{{ r.diff }}</td><td>{{ r.reason }}</td></tr>{% endfor %}</tbody></table>
+        {% else %}<p class="note">الجرد طلع مظبوط — مفيش فروق ولا مستندات.</p>{% endif %}
+        {% if documents %}<h2 style="margin-top:1rem;">🧾 المستندات اللي اتعملت من القفل</h2>
+        <table class="tbl"><thead><tr><th>المستند</th><th>القيمة</th><th>الحالة</th><th></th></tr></thead>
+            <tbody>{% for e in documents %}<tr><td>{{ e.note }}</td>
+                {% if e.invoice %}<td>{{ e.invoice.total_amount|floatformat:"2g" }}</td><td>{{ e.invoice.get_status_display }}</td>
+                <td>{% if perms.invoicing.view_invoice %}<a class="vn-btn" href="{% url 'invoicing:invoice_detail' e.invoice_id %}">{{ e.invoice.invoice_number }}</a>{% else %}{{ e.invoice.invoice_number }}{% endif %}</td>
+                {% else %}<td>{{ e.value|floatformat:"2g" }}</td><td>{{ e.adjustment.get_status_display }}</td>
+                <td>{% if e.adjustment.status == 'POSTED' %}<form method="post" style="display:flex; gap:.4rem; justify-content:center;">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ form_key }}"><input type="hidden" name="action" value="cancel_surplus"><input type="hidden" name="adjustment" value="{{ e.adjustment_id }}">
+                    <input name="reason" required minlength="3" maxlength="200" placeholder="سبب الإلغاء" aria-label="سبب إلغاء التسوية"><button class="vn-btn danger" onclick="return confirm('تلغي تسوية الزيادة دي؟ البضاعة هتخرج من رصيد العربية.');">إلغاء #{{ e.adjustment_id }}</button></form>{% else %}#{{ e.adjustment_id }}{% endif %}</td>{% endif %}</tr>{% endfor %}</tbody></table>{% endif %}
+    </div>
+    {% if after %}<div class="vn-panel"><h2>✏️ تعديلات بعد القفل</h2>
+        <table class="tbl"><tbody>{% for e in after %}<tr><td>{{ e.note }}</td><td>{% if e.created_by %}{{ e.created_by|display_name }}{% endif %}</td><td>{{ e.created_at|date:"Y-m-d H:i" }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+    <div class="vn-panel"><h2>🔓 إعادة فتح اليوم</h2>
+        {% if live_documents %}<p class="note">الأول الغي المستندات اللي اتعملت من القفل: {% for e in live_documents %}{% if e.invoice %}فاتورة العجز {{ e.invoice.invoice_number }}{% else %}تسوية الزيادة #{{ e.adjustment_id }}{% endif %}{% if not forloop.last %}، {% endif %}{% endfor %}.</p>
+        {% else %}<form method="post" class="actions">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ form_key }}"><input type="hidden" name="action" value="reopen">
+            <input name="reason" required minlength="3" maxlength="255" placeholder="سبب إعادة الفتح" aria-label="سبب إعادة الفتح" style="min-width:16rem;"><button class="vn-btn danger">إعادة فتح اليوم</button></form>{% endif %}
+    </div>
+    {% endif %}
+
+    {% if events %}<div class="vn-panel"><h2>🕓 سجل اليوم</h2>
+        <table class="tbl"><tbody>{% for e in events %}<tr><td>{{ e.get_kind_display }}</td><td>{{ e.note }}</td><td>{% if e.created_by %}{{ e.created_by|display_name }}{% endif %}</td><td>{{ e.created_at|date:"Y-m-d H:i" }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+</div>
+{% if closing %}
+<script>
+(function () {
+    var form = document.getElementById('countForm'), note = document.getElementById('countNote');
+    function diff(tr) {
+        var v = tr.querySelector('.act').value;
+        return v === '' ? NaN : Math.round((parseFloat(v) - parseFloat(tr.dataset.system)) * 10000) / 10000;
+    }
+    function show() {
+        var short = 0, over = 0;
+        form.querySelectorAll('tr.cnt').forEach(function (tr) {
+            var d = diff(tr);
+            tr.classList.toggle('short', d < 0); tr.classList.toggle('over', d > 0);
+            tr.querySelector('.why').required = d > 0;
+            tr.querySelector('.diff').textContent = d ? (d > 0 ? '+' : '') + d : '—';
+            if (d < 0) { short++; } if (d > 0) { over++; }
+        });
+        note.textContent = short || over ? 'ناقص في ' + short + ' صنف، وزيادة في ' + over + ' صنف' : 'مفيش فروق';
+    }
+    form.addEventListener('input', show);
+    form.addEventListener('submit', function (e) {
+        if (!confirm('تأكّد قفل اليوم؟ ' + note.textContent + '.')) { e.preventDefault(); return; }
+        // only the rows with a difference are sent: a big van never passes the server's limit of form fields
+        form.querySelectorAll('tr.cnt').forEach(function (tr) {
+            if (diff(tr) === 0) { tr.querySelectorAll('input, select').forEach(function (el) { el.disabled = true; }); }
+        });
+    });
+    window.addEventListener('pageshow', function () {
+        form.querySelectorAll('tr.cnt input, tr.cnt select').forEach(function (el) { el.disabled = false; });
+        show();
+    });
+    // a product counted in the van that the books do not have there
+    var search = document.getElementById('addSearch'), found = document.getElementById('found'), timer = null;
+    function add(p) {
+        var key = document.getElementById('addStore').value, name = 'actual_' + key + '_' + p.id;
+        var old = form.querySelector('[name="' + name + '"]');
+        if (!old) {
+            var tr = document.createElement('tr');
+            tr.className = 'cnt'; tr.dataset.system = '0';
+            for (var i = 0; i < 5; i++) { tr.appendChild(document.createElement('td')); }
+            tr.cells[0].textContent = p.name; tr.cells[1].textContent = '0';
+            old = document.createElement('input');
+            old.type = 'number'; old.min = '0'; old.step = 'any'; old.required = true; old.name = name; old.value = '0';
+            old.className = 'qty-in act'; old.setAttribute('aria-label', 'الفعلي من ' + p.name);
+            tr.cells[2].appendChild(old); tr.cells[3].className = 'diff'; tr.cells[3].dir = 'ltr';
+            var why = document.getElementById('reasonTpl').content.firstElementChild.cloneNode(true);
+            why.name = 'reason_' + key + '_' + p.id; tr.cells[4].appendChild(why);
+            form.querySelector('table[data-store="' + key + '"] tbody').appendChild(tr);
+            show();
+        }
+        found.textContent = ''; search.value = ''; old.focus(); old.select();
+    }
+    search.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); } });
+    search.addEventListener('input', function () {
+        clearTimeout(timer);
+        var q = search.value.trim();
+        if (q.length < 2) { found.textContent = ''; return; }
+        timer = setTimeout(function () {
+            fetch('?product_q=' + encodeURIComponent(q), {credentials: 'same-origin'}).then(function (r) { return r.json(); }).then(function (d) {
+                if (search.value.trim() !== q) { return; }
+                found.textContent = d.items.length ? '' : 'مفيش صنف بالاسم ده';
+                d.items.forEach(function (p) {
+                    var b = document.createElement('button');
+                    b.type = 'button'; b.className = 'vn-btn'; b.textContent = p.name;
+                    b.addEventListener('click', function () { add(p); }); found.appendChild(b);
+                });
+            }).catch(function () { found.textContent = 'البحث مش شغّال دلوقتي'; });
+        }, 250);
+    });
+    show();
+})();
+</script>
+{% endif %}
+{% endblock %}

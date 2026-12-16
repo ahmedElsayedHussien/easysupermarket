@@ -1366,24 +1366,6 @@ def adjustment_create(request):
         'title': 'إضافة تسوية مخزون جديدة'
     })
 
-def _mark_reason(adj, line, ref, stocktake_code=None):
-    """The line's reason on the stock movements it just made (a stock-take line: «زيادة جرد» / «عجز جرد» by the
-    sign of its variance when it has none)."""
-    from apps.tenant.core import reasons
-    reason = line.reason_code
-    if reason is None and stocktake_code:
-        reason = reasons.system(stocktake_code)
-        line.reason_code = reason
-        line.save(update_fields=['reason_code'])
-    if reason is not None:
-        StockMovement.objects.filter(reference=ref, product=line.product, warehouse=adj.warehouse,
-                                     reason__isnull=True).update(reason=reason)
-
-
-class _AdjustmentAbort(Exception):
-    """Raised inside adjustment_confirm's atomic block so every partial write is rolled back."""
-
-
 def _locked_stock(product, warehouse):
     """Current on-hand base quantity, computed from batch rows locked FOR UPDATE."""
     if product.product_type == 'SERIALIZED':
@@ -1393,18 +1375,6 @@ def _locked_stock(product, warehouse):
         )))
     rows = list(InventoryBatch.objects.select_for_update(of=('self',)).filter(product=product, warehouse=warehouse))
     return sum((b.quantity_remaining for b in rows), Decimal('0'))
-
-
-def _post_adjustment_journal(adj, user, reference, description, items):
-    """items: list of (account, debit, credit, description) — posted through accounting.posting."""
-    from apps.tenant.accounting.posting import post_entry
-    try:
-        return post_entry(date=adj.date, reference=reference, description=description, lines=items, user=user,
-                          source=adj)
-    except ValidationError as e:
-        raise _AdjustmentAbort(
-            f'حدث خطأ محاسبي أثناء ترحيل القيد: {e.message if hasattr(e, "message") else str(e)}'
-        )
 
 
 @login_required
@@ -1419,6 +1389,8 @@ def adjustment_confirm(request, pk):
     from apps.tenant.services.fifo_engine import consume_fifo_batches, add_inventory_batch
     from apps.tenant.services.journal_service import _get_system_account
 
+    from .adjustment_services import (AdjustmentAbort, base_cost, mark_reason, post_adjustment_journal, post_increase,
+                                      require_reasons)
     from .movement_date import stock_document_date
     adj_date = StockAdjustment.objects.filter(pk=pk).values_list('date', flat=True).first()
     try:
@@ -1427,19 +1399,19 @@ def adjustment_confirm(request, pk):
             # Lock the draft: a second concurrent confirm waits here and then sees POSTED.
             adj = StockAdjustment.objects.select_for_update(of=('self',)).filter(pk=pk, status='DRAFT').first()
             if adj is None:
-                raise _AdjustmentAbort('هذه التسوية تم ترحيلها بالفعل أو لم تعد مسودة.')
+                raise AdjustmentAbort('هذه التسوية تم ترحيلها بالفعل أو لم تعد مسودة.')
             if not adj.lines.exists():
-                raise _AdjustmentAbort('لا يمكن ترحيل تسوية لا تحتوي على أي أصناف!')
+                raise AdjustmentAbort('لا يمكن ترحيل تسوية لا تحتوي على أي أصناف!')
             if adj.adjustment_type == 'STOCKTAKE' and not request.user.has_perm('inventory.perform_stocktake'):
-                raise _AdjustmentAbort('اعتماد الجرد الفعلي محتاج صلاحية «الجرد الفعلي واعتماد فروقاته».')
+                raise AdjustmentAbort('اعتماد الجرد الفعلي محتاج صلاحية «الجرد الفعلي واعتماد فروقاته».')
             from .models import VAN_WAREHOUSE_MESSAGE, van_warehouse_ids
             if adj.warehouse_id in van_warehouse_ids():
-                raise _AdjustmentAbort(VAN_WAREHOUSE_MESSAGE)
+                raise AdjustmentAbort(VAN_WAREHOUSE_MESSAGE)
             # serial-tracked goods are counted by their serials, never by batches
             serial_lines = [l.product.name for l in adj.lines.select_related('product')
                             if l.product.product_type == 'SERIALIZED' and adj.adjustment_type != 'STOCKTAKE']
             if serial_lines:
-                raise _AdjustmentAbort('الأصناف بالسيريال مالهاش تسوية كمية — سوّي السيريالات نفسها: '
+                raise AdjustmentAbort('الأصناف بالسيريال مالهاش تسوية كمية — سوّي السيريالات نفسها: '
                                        + '، '.join(serial_lines))
 
             ref = f'تسوية {adj.id}'
@@ -1447,21 +1419,9 @@ def adjustment_confirm(request, pk):
             total_gain_cost = Decimal('0')
             total_loss_cost = Decimal('0')
 
-            def _base_cost(line, factor):
-                if line.unit_cost > Decimal('0') and factor > Decimal('0'):
-                    return (line.unit_cost / factor)
-                cost = line.product.get_average_cost(adj.warehouse) or line.product.last_purchase_price or Decimal('0')
-                if cost <= Decimal('0'):
-                    # goods at cost 0 would make every later sale of them look like pure profit
-                    raise _AdjustmentAbort(f'الصنف "{line.product.name}" مالوش تكلفة (لا متوسط ولا آخر سعر شراء) — '
-                                           'اكتب تكلفة الوحدة في سطر التسوية.')
-                return cost
-
             # أسباب الحركات — the one gate: every line says why (a stock-take's take «عجز / زيادة جرد» on their own)
             if adj.adjustment_type != 'STOCKTAKE':
-                missing = [l.product.name for l in adj.lines.select_related('product') if l.reason_code_id is None]
-                if missing:
-                    raise _AdjustmentAbort('لازم سبب التسوية لكل صنف: ' + '، '.join(missing))
+                require_reasons(adj)
 
             if adj.adjustment_type == 'STOCKTAKE':
                 for line in adj.lines.select_related('product', 'uom').order_by('product_id', 'id'):
@@ -1486,12 +1446,12 @@ def adjustment_confirm(request, pk):
                         base_variance = line.quantity * factor
 
                     if line.product.product_type == 'SERIALIZED' and base_variance != 0:
-                        raise _AdjustmentAbort(
+                        raise AdjustmentAbort(
                             f'لا يمكن تسوية الصنف المسلسل "{line.product.name}" بالجرد الكمي؛ '
                             'يرجى تسوية السيريالات يدوياً.'
                         )
 
-                    cost_per_base_unit = _base_cost(line, factor)
+                    cost_per_base_unit = base_cost(adj, line, factor)
 
                     if base_variance > Decimal('0'):
                         # تسوية زيادة: محرك الـ FIFO يغلق أي عجز سالب سابق ويرصد الباقي
@@ -1507,7 +1467,7 @@ def adjustment_confirm(request, pk):
                             notes=adj.reason,
                         )
                         total_gain_cost += (base_variance * cost_per_base_unit)
-                        _mark_reason(adj, line, ref, 'ADJ_SURPLUS')
+                        mark_reason(adj, line, ref, 'ADJ_SURPLUS')
 
                     elif base_variance < Decimal('0'):
                         try:
@@ -1520,9 +1480,9 @@ def adjustment_confirm(request, pk):
                                 movement_type='ADJUSTMENT_OUT',
                             )
                         except ValueError as e:
-                            raise _AdjustmentAbort(str(e))
+                            raise AdjustmentAbort(str(e))
                         total_loss_cost += sum((c['total_cost'] for c in consumptions), Decimal('0'))
-                        _mark_reason(adj, line, ref, 'ADJ_SHORTAGE')
+                        mark_reason(adj, line, ref, 'ADJ_SHORTAGE')
 
                 if total_gain_cost > Decimal('0') or total_loss_cost > Decimal('0'):
                     inventory_acc = _get_system_account('1140')
@@ -1539,7 +1499,7 @@ def adjustment_confirm(request, pk):
                             (loss_acc, total_loss_cost, Decimal('0'), f'مصروف عجز جرد تسوية #{adj.id}'),
                             (inventory_acc, Decimal('0'), total_loss_cost, f'عجز بضاعة جرد تسوية #{adj.id}'),
                         ]
-                    _post_adjustment_journal(
+                    post_adjustment_journal(
                         adj, request.user, f'STK-{adj.id}', f'تسوية جرد فعلي رقم {adj.id}: {adj.reason}', items
                     )
 
@@ -1547,7 +1507,7 @@ def adjustment_confirm(request, pk):
                 for line in adj.lines.select_related('product', 'uom').order_by('product_id', 'id'):
                     base_qty = line.quantity * line.factor
                     if base_qty <= Decimal('0'):
-                        raise _AdjustmentAbort(f'كمية النقص للصنف "{line.product.name}" لازم تكون أكبر من صفر.')
+                        raise AdjustmentAbort(f'كمية النقص للصنف "{line.product.name}" لازم تكون أكبر من صفر.')
                     if line.product.product_type == 'SERVICE':
                         continue
                     try:
@@ -1560,14 +1520,14 @@ def adjustment_confirm(request, pk):
                             movement_type='ADJUSTMENT_OUT',
                         )
                     except ValueError as e:
-                        raise _AdjustmentAbort(str(e))
+                        raise AdjustmentAbort(str(e))
                     total_cost += sum((c['total_cost'] for c in consumptions), Decimal('0'))
-                    _mark_reason(adj, line, ref)
+                    mark_reason(adj, line, ref)
 
                 if total_cost > Decimal('0'):
                     exp_acc = _get_system_account('5250')
                     inv_acc = _get_system_account('1140')
-                    _post_adjustment_journal(
+                    post_adjustment_journal(
                         adj, request.user, f'ADJ-{adj.id}', f'تسوية عجز/إعدام مخزون #{adj.id}: {adj.reason}',
                         [
                             (exp_acc, total_cost, Decimal('0'), f'عجز بضاعة تسوية {adj.id}'),
@@ -1576,46 +1536,11 @@ def adjustment_confirm(request, pk):
                     )
 
             else:
-                # IN or OPENING: add_inventory_batch offsets any prior deficit batches
-                m_type = 'ADJUSTMENT_IN' if adj.adjustment_type == 'IN' else 'OPENING_BALANCE'
-                for line in adj.lines.select_related('product', 'uom').order_by('product_id', 'id'):
-                    factor = line.factor
-                    base_qty = line.quantity * factor
-                    if line.product.product_type == 'SERVICE':
-                        continue                                  # a service has no stock to add (nor its value)
-                    if base_qty <= Decimal('0'):
-                        raise _AdjustmentAbort(f'كمية الزيادة للصنف "{line.product.name}" لازم تكون أكبر من صفر.')
-                    cost_per_base_unit = _base_cost(line, factor)
-                    add_inventory_batch(
-                        product=line.product,
-                        warehouse=adj.warehouse,
-                        quantity=base_qty,
-                        unit_cost=cost_per_base_unit,
-                        batch_number=ref,
-                        reference=ref,
-                        movement_type=m_type,
-                        update_last_purchase_price=False,
-                        notes=adj.reason,
-                    )
-                    total_cost += (base_qty * cost_per_base_unit)
-                    _mark_reason(adj, line, ref)
-
-                if total_cost > Decimal('0'):
-                    inv_acc = _get_system_account('1140')
-                    offset_code = '4999' if adj.adjustment_type == 'IN' else '3999'
-                    offset_acc = _get_system_account(offset_code)
-                    desc = f'زيادة بضاعة تسوية {adj.id}' if adj.adjustment_type == 'IN' else f'رصيد افتتاحي بضاعة تسوية {adj.id}'
-                    _post_adjustment_journal(
-                        adj, request.user, f'ADJ-{adj.id}', f'تسوية مخزون رقم {adj.id}: {adj.reason}',
-                        [
-                            (inv_acc, total_cost, Decimal('0'), desc),
-                            (offset_acc, Decimal('0'), total_cost, desc),
-                        ],
-                    )
+                post_increase(adj, request.user)
 
             adj.status = 'POSTED'
             adj.save()
-    except _AdjustmentAbort as e:
+    except AdjustmentAbort as e:
         messages.error(request, str(e))
         return redirect('inventory:adjustment_list')
     except ValueError as e:

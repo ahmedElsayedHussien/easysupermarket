@@ -2,7 +2,7 @@ from django.urls import path
 from . import views
 from . import po_views
 from . import rep_views
-from . import rep_app, van_views
+from . import rep_app, rep_day_views, van_views
 from . import route_views
 from . import office_sale_views
 
@@ -30,6 +30,9 @@ urlpatterns = [
     path('sales-reps/dashboard/', rep_views.rep_dashboard_view, name='rep_dashboard'),
     path('sales-reps/dashboard/data/', rep_views.rep_dashboard_data, name='rep_dashboard_data'),
     path('sales-reps/<int:pk>/route/', route_views.rep_route, name='rep_route'),
+    path('sales-reps/days/', rep_day_views.rep_days, name='rep_days'),
+    path('sales-reps/days/<int:pk>/', rep_day_views.rep_day_detail, name='rep_day_detail'),
+    path('sales-reps/days/<int:pk>/print/', rep_day_views.rep_day_print, name='rep_day_print'),
     path('loading-orders/', van_views.loading_list, name='loading_list'),
     path('loading-orders/<int:pk>/', van_views.loading_detail, name='loading_detail'),
     path('loading-orders/<int:pk>/print/', van_views.loading_print, name='loading_print'),
@@ -39,6 +42,7 @@ urlpatterns = [
     path('rep-app/', rep_app.home, name='rep_app_home'),
     path('rep-app/sell/', rep_app.sell, name='rep_app_sell'),
     path('rep-app/day/', rep_app.day, name='rep_app_day'),
+    path('rep-app/day/end/', rep_app.end_day, name='rep_app_end_day'),
     path('rep-app/invoice/<int:pk>/', rep_app.invoice, name='rep_app_invoice'),
     path('rep-app/customers/', rep_app.customers, name='rep_app_customers'),
     path('rep-app/due/', rep_app.due, name='rep_app_due'),

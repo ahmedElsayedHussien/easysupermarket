@@ -317,8 +317,11 @@ def rep_aging(request):
 @custom_permission_required('invoicing.view_rep_dashboard', redirect_url='core:main_screen')
 def rep_dashboard_view(request):
     """لوحة المناديب: a card per active rep of the user's branches for today (rep_dashboard: one batch for all)."""
+    from .rep_day import unclosed_days
     date, alerts_only, data = _rep_dashboard_data(request)
+    late = filter_by_branch(unclosed_days().select_related('rep__employee__user'), request, 'rep__employee__branch')
     return render(request, 'invoicing/rep_dashboard.html', {
+        'late_days': list(late.order_by('date', 'pk')),
         'title': 'لوحة المناديب', 'date': date, 'today': timezone.localdate(), 'alerts_only': alerts_only,
         'is_today': date == timezone.localdate(), **data})
 

@@ -181,6 +181,12 @@ def alerts(request, today, low_stock_count):
                                      'rep__employee__branch').count(),
             reverse('invoicing:unloading_list'), 'warning', 'استلم')
 
+    if can(user, 'invoicing.close_rep_day'):
+        from apps.tenant.invoicing.rep_day import unclosed_days
+        add('🌙', 'يوم مندوب فات تاريخه ولسه مااتقفلش',
+            lambda: filter_by_branch(unclosed_days(today), request, 'rep__employee__branch').count(),
+            reverse('invoicing:rep_days') + '?status=LATE', 'warning', 'اقفل')
+
     if is_admin_user(user):
         from apps.tenant.invoicing.models import POSSession
         midnight = datetime.datetime.combine(today, datetime.time.min)

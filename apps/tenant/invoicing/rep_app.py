@@ -22,8 +22,8 @@ from django.views.decorators.cache import never_cache
 
 from apps.tenant.inventory.models import Product
 
-from . import van_services as van
-from .models import Invoice, InvoiceLine, LoadingOrder, RepCashHandover, UnloadingOrder
+from . import rep_day, van_services as van
+from .models import Invoice, InvoiceLine, LoadingOrder, RepCashHandover, RepDay, UnloadingOrder
 from .rep_services import (rep_credit_exposure, rep_for_user, rep_open_rows, rep_receivables,
                            rep_unsettled_collections)
 from apps.tenant.core.money import money
@@ -57,8 +57,14 @@ def rep_app_view(view):
 
 
 def _ctx(request, tab, **kw):
+    today = timezone.localdate()
+    days = list(RepDay.objects.filter(Q(date=today) | ~Q(status=RepDay.CLOSED), rep=request.rep, date__lte=today)
+                .order_by('date'))
     return {'rep': request.rep, 'tab': tab, 'rep_name': van.rep_name(request.rep),
-            'rep_branch': getattr(request, 'rep_branch', None), **kw}
+            'rep_branch': getattr(request, 'rep_branch', None),
+            # the strip on every page: days that passed unclosed (an alert only), and today once it is being closed
+            'late_days': [d for d in days if d.date < today],
+            'today_day': next((d for d in days if d.date == today), None), **kw}
 
 
 def _credit(rep):
@@ -551,17 +557,6 @@ def _decorate(invoices):
     return invoices
 
 
-def _box_balance_until(rep, day, inclusive=True):
-    """The rep's cash box balance at the end of ``day`` (or at its start)."""
-    from apps.tenant.accounting.models import JournalEntry, JournalItem
-    if not rep.treasury_id or not rep.treasury.account_id:
-        return ZERO
-    flt = {'entry__date__lte': day} if inclusive else {'entry__date__lt': day}
-    s = JournalItem.objects.filter(account_id=rep.treasury.account_id, entry__status=JournalEntry.POSTED, **flt) \
-        .aggregate(d=Sum('debit'), c=Sum('credit'))
-    return money((s['d'] or ZERO) - (s['c'] or ZERO))
-
-
 @rep_app_view
 def day(request):
     """يوميتي: what the rep sold, took back, collected and handed over on a day, and his cash box."""
@@ -582,30 +577,12 @@ def day(request):
                     .select_related('partner').order_by('-id'))
     shortage_invoices = list(Invoice.objects.filter(sales_rep=rep, status=Invoice.POSTED, date=d,
                                                     partner__is_rep_shortage=True).order_by('id'))
-    shortage_cash = sum((i.paid_cash or ZERO for i in shortage_invoices), ZERO)
     _decorate(invoices)
-    agg = Invoice.objects.filter(sales_rep=rep, status=Invoice.POSTED, date=d).exclude(
-        partner__is_rep_shortage=True).aggregate(
-        sales=Coalesce(Sum('total_amount', filter=Q(invoice_type=Invoice.SALE)), ZERO, output_field=money_field),
-        sales_n=Count('id', filter=Q(invoice_type=Invoice.SALE)),
-        sales_cash=Coalesce(Sum('paid_cash', filter=Q(invoice_type=Invoice.SALE)), ZERO, output_field=money_field),
-        sales_credit=Coalesce(Sum('paid_credit', filter=Q(invoice_type=Invoice.SALE)), ZERO, output_field=money_field),
-        ret=Coalesce(Sum('total_amount', filter=Q(invoice_type=Invoice.RETURN_SALE)), ZERO, output_field=money_field),
-        ret_n=Count('id', filter=Q(invoice_type=Invoice.RETURN_SALE)),
-        ret_cash=Coalesce(Sum('total_amount', filter=Q(invoice_type=Invoice.RETURN_SALE, payment_type='CASH')),
-                          ZERO, output_field=money_field),
-        customers=Count('partner', filter=Q(invoice_type=Invoice.SALE), distinct=True))
-    agg['ret_credit'] = agg['ret'] - agg['ret_cash']
-    agg['net'] = agg['sales'] - agg['ret']
+    agg = rep_day.day_summary(rep, d)                 # the same figures the day is closed with
     receipts = list(Voucher.objects.filter(voucher_type=Voucher.RECEIPT, status=Voucher.POSTED, date=d,
                                            treasury_id=rep.treasury_id).select_related('partner').order_by('-id')) \
         if rep.treasury_id else []
-    collected = sum((v.amount for v in receipts), ZERO)
     handovers = list(RepCashHandover.objects.filter(rep=rep, date=d).select_related('treasury', 'bank_account'))
-    handed = sum((h.amount for h in handovers), ZERO)
-    shortage = sum((h.shortage_charged for h in handovers), ZERO)
-    opening = _box_balance_until(rep, d, inclusive=False)
-    closing = _box_balance_until(rep, d)
     base = F('quantity') * Coalesce(F('uom__conversion_factor'), Decimal('1'))
     qty = DecimalField(max_digits=20, decimal_places=4)
     items = list(InvoiceLine.objects.filter(is_bonus=False, invoice__in=[i.id for i in invoices if i.status == Invoice.POSTED]).order_by()
@@ -628,7 +605,24 @@ def day(request):
     return render(request, 'rep_app/day.html', _ctx(
         request, 'home', title='يوميتي', d=d, today=today,
         prev=d - datetime.timedelta(days=1), next=(d + datetime.timedelta(days=1)) if d < today else None,
-        invoices=invoices, a=agg, receipts=receipts, collected=collected, handovers=handovers, handed=handed,
-        shortage=shortage, opening=opening, closing=closing, items=items, cash_now=van.cash_balance(rep),
-        unload_short=unload_short, condition_changes=condition_changes,
-        shortage_invoices=shortage_invoices, shortage_cash=shortage_cash, credit=_credit(rep)))
+        invoices=invoices, a=agg, receipts=receipts, collected=agg['collected'], handovers=handovers,
+        handed=agg['handed'], shortage=agg['handed_charged'], opening=agg['opening'], closing=agg['closing'], items=items,
+        cash_now=agg['cash_now'], unload_short=unload_short, condition_changes=condition_changes,
+        shortage_invoices=shortage_invoices, shortage_cash=agg['shortage_cash'], credit=_credit(rep),
+        rep_day=RepDay.objects.filter(rep=rep, date=d).first()))
+
+
+@rep_app_view
+def end_day(request):
+    """«إنهاء اليوم»: the rep is done — nothing more that day until a supervisor counts and closes it (or returns it
+    open). Also for a day of his that passed and was never closed."""
+    from django.utils.dateparse import parse_date
+    if request.method != 'POST':
+        return redirect('invoicing:rep_app_day')
+    date = parse_date(request.POST.get('date') or '') or timezone.localdate()
+    try:
+        rep_day.end_day(request.rep, date, request.user)
+        messages.success(request, f'يوم {date:%d/%m/%Y} دخل في القفل — المشرف هيجرد العربية ويقفله.')
+    except ValidationError as e:
+        messages.error(request, _err(e))
+    return redirect(f"{reverse('invoicing:rep_app_day')}?date={date:%Y-%m-%d}")

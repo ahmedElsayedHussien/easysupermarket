@@ -486,6 +486,10 @@ class Movements:
         if cash > 0:
             van.post_handover(d.rep, cash, user=d.users['admin'], treasury=d.box_main)
             d.count('توريدات المندوب')
+        from apps.tenant.invoicing import rep_day
+        day = rep_day.end_day(d.rep, user=d.users['rep1'])
+        rep_day.close_rep_day(day, {}, rep_day.version(d.rep), d.users['admin'])            # the van counted as the books
+        d.count('أيام مندوب مقفولة')
 
     # returns, cancellations --------------------------------------------------------------------------------------
     def returns(self):

@@ -77,6 +77,8 @@ SECTIONS = (
         Item('طلبات التفريغ', 'invoicing:unloading_list', '⬇️', nav='unloading_orders', perm='invoicing.view_unloadingorder',
              active=('invoicing:unloading*',)),
         Item('توريدات المناديب', 'invoicing:handover_list', '💵', nav='rep_handovers', perm='invoicing.view_repcashhandover'),
+        Item('يوميات المناديب', 'invoicing:rep_days', '🌙', nav='rep_days', perm='invoicing.close_rep_day',
+             active=('invoicing:rep_days', 'invoicing:rep_day_*')),
         Item('واجهة المندوب', 'invoicing:rep_app_home', '📱', nav='rep_app', active=('invoicing:rep_app*',)),
         Item('قواعد العمولات', 'maintenance:commission_rules', '⚖️', nav='commission_rules', perm='maintenance.view_commissionrule'),
         Item('تقرير العمولات', 'maintenance:commission_report', '📈', nav='commission_report', perm='maintenance.view_commissionrecord'),

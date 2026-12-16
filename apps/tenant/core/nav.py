@@ -37,6 +37,7 @@ NAV_ITEMS = {
     'loading_orders': ('show_nav_loading_orders', 'invoicing.view_loadingorder'),
     'unloading_orders': ('show_nav_unloading_orders', 'invoicing.view_unloadingorder'),
     'rep_handovers': ('show_nav_rep_handovers', 'invoicing.view_repcashhandover'),
+    'rep_days': ('show_nav_rep_days', 'invoicing.close_rep_day'),
     'rep_app': ('show_nav_rep_app', 'invoicing.use_rep_app'),
 
     # Purchases
@@ -105,7 +106,7 @@ NAV_SECTIONS = {
     'quick': ('dashboard', 'pos'),
     'sales': (
         'quotations', 'sales_invoices', 'pricelists',
-        'sales_reps', 'loading_orders', 'unloading_orders', 'rep_handovers', 'rep_app',
+        'sales_reps', 'loading_orders', 'unloading_orders', 'rep_handovers', 'rep_days', 'rep_app',
     ),
     'purchases': ('purchase_invoices', 'purchase_orders', 'create_purchase'),
     'inventory': ('inventory_dashboard',),

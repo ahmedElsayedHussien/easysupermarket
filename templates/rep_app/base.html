@@ -111,6 +111,10 @@
     <div class="offline" id="offline" hidden>📡 مفيش نت — استنى لحد ما يرجع قبل ما تحفظ</div>
     <main>
         {% for m in messages %}<div class="msg {{ m.tags }}">{{ m }}</div>{% endfor %}
+        {% for d in late_days|slice:":3" %}<a class="msg" id="lateDay{{ d.id }}" style="display:block; text-decoration:none; color:var(--warn); background:rgba(183,121,31,.14);" href="{% url 'invoicing:rep_app_day' %}?date={{ d.date|date:'Y-m-d' }}">⚠️ يوم {{ d.date|date:"j/n" }} لسه مااتقفلش{% if d.status == 'CLOSING' %} — مستني المشرف{% endif %}</a>{% endfor %}
+        {% if late_days|length > 3 %}<div class="muted">و{{ late_days|length|add:"-3" }} يوم كمان ماتقفلوش.</div>{% endif %}
+        {% if today_day.status == 'CLOSING' %}<div class="msg error" id="dayClosing">🌙 اليوم في القفل — كلّم المشرف لو لسه محتاج تشتغل.</div>
+        {% elif today_day.status == 'CLOSED' %}<div class="msg success" id="dayClosed">✅ يوم النهارده اتقفل — اليوم الجديد بيفتح لوحده بكرة.</div>{% endif %}
         {% block content %}{% endblock %}
     </main>
     <nav class="bottom">

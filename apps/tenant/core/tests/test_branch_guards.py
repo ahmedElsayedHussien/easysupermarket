@@ -188,6 +188,7 @@ class Documents:
         self.sale_return = self.invoice(invoice_type='RETURN_SALE')
         self.pos_sale = self.invoice(invoice_type='SALE', pos_session__isnull=False)
         self.rep_sale = self.invoice(invoice_type='SALE', source='REP_APP')
+        self.rep_day = self.rep.days.filter(status='CLOSED').first()
         self.sale_entry = self.sale.journal_entry
         self.log = EInvoiceLog.objects.filter(invoice__branch=self.a).order_by('-pk').first()
         self.shift = POSSession.objects.filter(branch=self.a).order_by('-pk').first()
@@ -238,6 +239,7 @@ TARGETS = {
     **urls('invoicing', 'rep_detail rep_route', pk('rep')),
     **urls('invoicing', 'loading_detail loading_print rep_app_loading_order', pk('loading')),
     **urls('invoicing', 'unloading_detail rep_app_unloading_order', pk('unloading')),
+    **urls('invoicing', 'rep_day_detail rep_day_print', pk('rep_day')),
     **urls('invoicing', 'rep_app_invoice', pk('rep_sale')),
     **urls('invoicing', 'purchase_order_detail', pk('po')),
     **urls('invoicing', 'confirm_invoice process_invoice_return invoice_detail update_invoice_payment_method '

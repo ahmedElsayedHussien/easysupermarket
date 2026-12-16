@@ -65,6 +65,7 @@ TRACKED = {
                       'only': lambda obj: getattr(obj, 'source', '') == 'MANUAL'},
     'hr.Payroll': {'fields': ['is_paid', 'net_salary'], 'create': False, 'delete': True,
                    'skip': lambda old, new: not (old.is_paid != new.is_paid)},
+    'invoicing.RepDay': {'fields': ['status', 'closed_by', 'close_reason'], 'create': False, 'delete': True},
     'invoicing.SalesRep': {'fields': ['credit_limit', 'commission_rate', 'monthly_target', 'van_warehouse',
                                       'van_damaged_warehouse', 'source_warehouse', 'treasury', 'is_active'],
                            'create': True, 'delete': True},

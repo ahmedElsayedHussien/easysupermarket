@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block extra_css %}{% include "invoicing/_van_css.html" %}
+<style>.st.OPEN { background: rgba(0,229,255,.12); color: var(--neon-cyan); } .st.CLOSING { background: rgba(251,191,36,.15); color: var(--neon-gold); } .st.CLOSED { background: rgba(46,213,115,.15); color: var(--neon-green); }</style>
+{% endblock %}
+{% block content %}
+<div class="vn">
+    <div class="vn-panel">
+        <div class="vn-head"><h1>🌙 يوميات المناديب</h1>
+            <a class="vn-btn" style="margin-inline-start:auto;" href="?status=LATE">⚠️ أيام ماتقفلتش</a></div>
+        <p class="note">اليوم بيتفتح لوحده مع أول شغل للمندوب، وبيتقفل بعد ما المشرف يجرد العربية. اليوم المقفول أرقامه زي ما كانت وقت القفل.</p>
+        <form method="get" class="frm">
+            {% if branches|length > 1 %}<label>الفرع<select name="branch"><option value="">كل الفروع</option>{% for b in branches %}<option value="{{ b.id }}"{% if b.id == branch_id %} selected{% endif %}>{{ b.name }}</option>{% endfor %}</select></label>{% endif %}
+            <label>المندوب<select name="rep"><option value="">كل المناديب</option>{% for r in reps %}<option value="{{ r.id }}"{% if r.id == rep_id %} selected{% endif %}>{{ r }}</option>{% endfor %}</select></label>
+            <label>من<input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></label>
+            <label>إلى<input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></label>
+            <label>الحالة<select name="status"><option value="">الكل</option>{% for k, v in statuses %}<option value="{{ k }}"{% if k == status %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+            <div class="actions" style="margin:0;"><button class="vn-btn primary">عرض</button><a class="vn-btn" href="?{{ query }}{% if query %}&{% endif %}export=excel">⬇ Excel</a></div>
+        </form>
+    </div>
+    <div class="vn-panel" style="overflow-x:auto;">
+        {% if rows %}
+        <table class="tbl">
+            <thead><tr><th>المندوب</th><th>التاريخ</th><th>الحالة</th><th>المبيعات</th><th>التحصيل</th><th>العجز</th><th>الزيادة</th><th>رصيد النقدية</th><th></th></tr></thead>
+            <tbody>{% for r in rows %}
+                <tr><td>{{ r.day.rep }}</td><td>{{ r.day.date|date:"Y-m-d" }}</td>
+                    <td><span class="st {{ r.day.status }}">{{ r.day.get_status_display }}</span>{% if r.day.status != 'CLOSED' and r.day.date < today %} <span class="warn">ماتقفلش</span>{% endif %}{% if r.day.after_n %}<div class="note" style="margin:0;">{{ r.day.after_n }} تعديل بعد القفل</div>{% endif %}</td>
+                    <td>{{ r.sales|floatformat:"2g" }}</td><td>{{ r.collected|floatformat:"2g" }}</td>
+                    <td{% if r.shortage %} class="warn"{% endif %}>{{ r.shortage|floatformat:"2g" }}</td><td>{{ r.surplus|floatformat:"2g" }}</td><td>{{ r.closing|floatformat:"2g" }}</td>
+                    <td><a class="vn-btn" href="{% url 'invoicing:rep_day_detail' r.day.id %}">{% if r.day.status == 'CLOSED' %}اعرض{% else %}قفل اليوم{% endif %}</a>
+                        {% if r.day.status == 'CLOSED' %}<a class="vn-btn" href="{% url 'invoicing:rep_day_print' r.day.id %}" target="_blank">🖨️</a>{% endif %}</td></tr>
+            {% endfor %}</tbody>
+        </table>
+        {% else %}<p class="note">مفيش أيام بالفلتر ده.</p>{% endif %}
+        {% if page_obj.has_other_pages %}<div class="actions" style="justify-content:center;">
+            {% if page_obj.has_previous %}<a class="vn-btn" href="?{{ query }}&page={{ page_obj.previous_page_number }}">السابق</a>{% endif %}
+            {% if page_obj.has_next %}<a class="vn-btn" href="?{{ query }}&page={{ page_obj.next_page_number }}">التالي</a>{% endif %}</div>{% endif %}
+    </div>
+</div>
+{% endblock %}

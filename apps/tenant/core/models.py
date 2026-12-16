@@ -293,6 +293,7 @@ class SystemSetting(models.Model):
     show_nav_loading_orders = models.BooleanField(default=True, verbose_name=_('طلبات التحميل'))
     show_nav_unloading_orders = models.BooleanField(default=True, verbose_name=_('طلبات التفريغ'))
     show_nav_rep_handovers = models.BooleanField(default=True, verbose_name=_('توريدات المناديب'))
+    show_nav_rep_days = models.BooleanField(default=True, verbose_name=_('يوميات المناديب'))
     show_nav_rep_app = models.BooleanField(default=True, verbose_name=_('واجهة المندوب'))
 
     # Purchases

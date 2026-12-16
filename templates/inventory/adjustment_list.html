@@ -90,6 +90,8 @@
                     <td style="text-align: center;">
                         {% if adj.status == 'DRAFT' %}
                         <span class="badge-status badge-warning">مسودة</span>
+                        {% elif adj.status == 'CANCELLED' %}
+                        <span class="badge-status badge-danger">ملغاة</span>
                         {% else %}
                         <span class="badge-status badge-success">مرحل</span>
                         {% endif %}

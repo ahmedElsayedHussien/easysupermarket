@@ -283,8 +283,12 @@ def record_no_sale(rep, partner, date, reason, note='', user=None):
         if _assigned_only():
             raise ValidationError(f'العميل ده تبع المندوب {partner.sales_rep}.')      # = check_rep_customer
         raise ValidationError('العميل ده مش في خط سيرك ولا من عملائك.')
-    visit, _ = RepVisit.objects.update_or_create(rep=rep, partner=partner, date=date,
-                                                 defaults={'reason': reason, 'note': note, 'created_by': user})
+    from django.db import transaction
+    from .rep_day import gate
+    with transaction.atomic():
+        gate(rep, date)                                  # nothing is added to a day being closed, or closed
+        visit, _ = RepVisit.objects.update_or_create(rep=rep, partner=partner, date=date,
+                                                     defaults={'reason': reason, 'note': note, 'created_by': user})
     return visit
 
 

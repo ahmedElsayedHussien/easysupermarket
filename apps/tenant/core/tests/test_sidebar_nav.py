@@ -47,6 +47,7 @@ class SidebarNavTests(TestCase):
             show_nav_loading_orders=False,
             show_nav_unloading_orders=False,
             show_nav_rep_handovers=False,
+            show_nav_rep_days=False,
             show_nav_rep_app=False,
         )
         resp = self.client.get(self.url)

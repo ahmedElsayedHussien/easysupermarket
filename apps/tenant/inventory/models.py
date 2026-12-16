@@ -637,7 +637,7 @@ class StockMovement(models.Model):
         ('RETURN_IN', 'مرتجع وارد'),
         ('RETURN_OUT', 'مرتجع صادر'),
         ('CANCEL_IN', 'إلغاء بيع — رجوع للدفعة الأصلية'),
-        ('CANCEL_OUT', 'إلغاء مرتجع — خروج من دفعة المرتجع'),
+        ('CANCEL_OUT', 'إلغاء وارد (مرتجع / تسوية زيادة) — خروج من دفعته'),
         ('OPENING_ADJ_IN', 'تعديل رصيد أول المدة — زيادة'),
         ('OPENING_ADJ_OUT', 'تعديل رصيد أول المدة — نقص'),
         # quantity 0, value only: what the ledger moved on the inventory account (1140) with no goods moving —
@@ -725,9 +725,11 @@ class StockMovement(models.Model):
 # ---------------------------------------------------------------------------
 
 class StockAdjustment(models.Model):
+    DRAFT, POSTED, CANCELLED = 'DRAFT', 'POSTED', 'CANCELLED'
     STATUS_CHOICES = [
-        ('DRAFT', 'مسودة'),
-        ('POSTED', 'مرحل'),
+        (DRAFT, 'مسودة'),
+        (POSTED, 'مرحل'),
+        (CANCELLED, 'ملغاة'),            # a surplus the rep's day close made (adjustment_services.cancel_surplus)
     ]
     ADJUSTMENT_TYPE_CHOICES = [
         ('OUT', 'إعدام / تسوية نقص'),

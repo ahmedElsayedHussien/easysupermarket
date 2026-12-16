@@ -1473,3 +1473,73 @@ class QuotationLineTax(_LineTaxBase):
         verbose_name = 'ضريبة سطر عرض سعر'
         verbose_name_plural = 'ضرايب سطور عروض الأسعار'
 
+
+
+# ---------------------------------------------------------------------------
+# قفل يوم المندوب
+# ---------------------------------------------------------------------------
+
+class RepDay(models.Model):
+    """يوم المندوب: opened by itself with the rep's first operation of a date (rep_day.get_or_open_day), ended by him
+    (CLOSING — nothing more is sold, returned, collected or cancelled that day) and closed by a supervisor after the
+    van is counted. Everything about it goes through invoicing.rep_day; a day never closed is an alert, not a block."""
+    OPEN, CLOSING, CLOSED = 'OPEN', 'CLOSING', 'CLOSED'
+    STATUS_CHOICES = [(OPEN, 'مفتوح'), (CLOSING, 'في القفل'), (CLOSED, 'مقفول')]
+
+    rep = models.ForeignKey(SalesRep, on_delete=models.PROTECT, related_name='days', verbose_name='المندوب')
+    date = models.DateField(default=timezone.localdate, verbose_name='التاريخ')
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=OPEN, db_index=True, verbose_name='الحالة')
+    closed_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+                                  verbose_name='قفله')
+    closed_at = models.DateTimeField(null=True, blank=True, verbose_name='وقت القفل')
+    close_reason = models.CharField(max_length=255, blank=True, default='', verbose_name='سبب إعادة الفتح')
+    # the figures as they were when it was closed (rep_day.day_summary + the count sheet), money as text
+    summary = models.JSONField(default=dict, blank=True, verbose_name='أرقام اليوم وقت القفل')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'يوم مندوب'
+        verbose_name_plural = 'يوميات المناديب'
+        ordering = ['-date', '-id']
+        constraints = [models.UniqueConstraint(fields=['rep', 'date'], name='uniq_rep_day')]
+        permissions = [('close_rep_day', 'قفل يوم المندوب (الجرد والتأكيد وإعادة الفتح)')]
+
+    def __str__(self):
+        return f'{self.rep} — {self.date:%d/%m/%Y}'
+
+
+class RepDayEvent(models.Model):
+    """What happened to a rep's day: who ended, closed and reopened it, the documents the close made (a shortage
+    invoice and a surplus adjustment per store: the van and «توالف العربية») and what was changed after the close."""
+    ENDED, RETURNED_OPEN, CLOSED, REOPENED = 'ENDED', 'RETURNED_OPEN', 'CLOSED', 'REOPENED'
+    SHORTAGE_INVOICE, SURPLUS_ADJUSTMENT, AFTER_CLOSE = 'SHORTAGE_INVOICE', 'SURPLUS_ADJUSTMENT', 'AFTER_CLOSE'
+    KIND_CHOICES = [(ENDED, 'إنهاء اليوم'), (RETURNED_OPEN, 'رجع مفتوح'), (CLOSED, 'تأكيد القفل'),
+                    (REOPENED, 'إعادة فتح اليوم'), (SHORTAGE_INVOICE, 'فاتورة عجز'),
+                    (SURPLUS_ADJUSTMENT, 'تسوية زيادة'), (AFTER_CLOSE, 'تعديل بعد القفل')]
+
+    day = models.ForeignKey(RepDay, on_delete=models.CASCADE, related_name='events', verbose_name='اليوم')
+    kind = models.CharField(max_length=20, choices=KIND_CHOICES, verbose_name='الحدث')
+    invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, null=True, blank=True, related_name='rep_day_events',
+                                verbose_name='الفاتورة')
+    adjustment = models.ForeignKey('inventory.StockAdjustment', on_delete=models.PROTECT, null=True, blank=True,
+                                   related_name='rep_day_events', verbose_name='التسوية')
+    note = models.CharField(max_length=500, blank=True, default='', verbose_name='البيان')
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+                                   verbose_name='بواسطة')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'حدث في يوم مندوب'
+        verbose_name_plural = 'أحداث أيام المناديب'
+        ordering = ['id']
+
+    def __str__(self):
+        return f'{self.day} — {self.get_kind_display()}'
+
+    @property
+    def value(self):
+        """What its document is worth: the invoice's total, or the goods of the adjustment at cost."""
+        if self.invoice_id:
+            return self.invoice.total_amount
+        return sum((ln.quantity * ln.unit_cost for ln in self.adjustment.lines.all()), Decimal('0')) \
+            if self.adjustment_id else None

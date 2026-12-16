@@ -1618,6 +1618,9 @@ class Voucher(models.Model):
             self.journal_entry = None
             self.status = self.CANCELLED
             self.save(update_fields=['status', 'journal_entry', 'updated_at'])
+            if locked.status == self.POSTED and self.voucher_type == self.RECEIPT:
+                from apps.tenant.invoicing.rep_day import receipt_cancelled
+                receipt_cancelled(self, user)               # a rep's, of a day already closed: «تعديل بعد القفل»
 
 
 # ---------------------------------------------------------------------------

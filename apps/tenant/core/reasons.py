@@ -24,6 +24,7 @@ DEFAULTS = [
     ('DIS_PROMOTION', DISCOUNT, 'عرض'), ('DIS_VIP', DISCOUNT, 'عميل مميز'), ('DIS_CLEARANCE', DISCOUNT, 'تصفية'),
     ('DIS_OTHER', DISCOUNT, 'أخرى'),
     ('SYS_CANCEL', CANCEL, 'تلقائي من النظام'),
+    ('ADJ_VAN_SURPLUS', STOCK_ADJ, 'زيادة جرد عربية'),
 ]
 SYSTEM_CODES = {'SYS_CANCEL'}           # the program's own: never offered to a user
 _BY_CODE = {code: (kind, name, n) for n, (code, kind, name) in enumerate(DEFAULTS)}

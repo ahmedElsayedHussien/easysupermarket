@@ -198,7 +198,7 @@
           <td>{{ a.get_adjustment_type_display }}</td>
           <td style="color:var(--lq-text-2)">{{ a.warehouse.name }}</td>
           <td style="color:var(--lq-text-2); max-width: 320px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap" title="{{ a.reason }}">{{ a.reason }}</td>
-          <td>{% if a.status == 'DRAFT' %}<span style="color:var(--st-warning)">📝 مسودة</span>{% else %}<span style="color:var(--lq-text-2)">✓ مرحل</span>{% endif %}</td>
+          <td>{% if a.status == 'DRAFT' %}<span style="color:var(--st-warning)">📝 مسودة</span>{% elif a.status == 'CANCELLED' %}<span style="color:var(--lq-text-2)">✖ ملغاة</span>{% else %}<span style="color:var(--lq-text-2)">✓ مرحل</span>{% endif %}</td>
         </tr>
         {% empty %}<tr><td colspan="6" class="lq-empty">لا توجد تسويات بعد</td></tr>{% endfor %}
       </tbody>

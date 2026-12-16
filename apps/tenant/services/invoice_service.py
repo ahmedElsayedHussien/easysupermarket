@@ -705,6 +705,8 @@ def update_invoice_payment_method(
         if invoice.parent_invoice_id:
             from apps.tenant.accounting.allocation_services import close_on_parent
             close_on_parent(invoice)                      # a linked return: another credit part, another split
+        from apps.tenant.invoicing.rep_day import invoice_changed
+        invoice_changed(invoice, 'تغيير طريقة سداد', user)         # a rep's, of a day already closed
 
     return invoice
 
@@ -1115,10 +1117,11 @@ def cancel_invoice(invoice_id: int, user=None, reason=None):
     reasons.check(reasons.CANCEL, reason, f'إلغاء الفاتورة رقم {invoice_id}')    # the one gate (أسباب الحركات)
     from apps.tenant.inventory.stock_value import stock_operation
     with transaction.atomic(), stock_operation(reference=f'cancel invoice #{invoice_id}'):
-        from apps.tenant.invoicing import rep_shortage
+        from apps.tenant.invoicing import rep_day, rep_shortage
         from apps.tenant.invoicing.models import Invoice
         before = Invoice.objects.select_related('partner', 'sales_rep__treasury').filter(pk=invoice_id).first()
         if before is not None:
+            rep_day.lock_invoice_rep(before)         # a rep's: waits for his day's close
             rep_shortage.before_cancel(before)       # a shortage invoice: only while its money is in the rep's box
         invoice = _guarded_money_out(invoice_id, lambda: _cancel_invoice_core(invoice_id, user=user), cancelling=True)
         if invoice.invoice_type == Invoice.PURCHASE and invoice.purchase_order_id:
@@ -1127,6 +1130,8 @@ def cancel_invoice(invoice_id: int, user=None, reason=None):
         rep_shortage.after_cancel(invoice)
         Invoice.objects.filter(pk=invoice.pk).update(cancel_reason=reason)
         invoice.cancel_reason = reason
+        if before.status == Invoice.POSTED:
+            rep_day.invoice_changed(invoice, f'إلغاء ({reason.name})', user)       # «تعديل بعد القفل» on a closed day
         _queue_einvoice(invoice)
     return invoice
 

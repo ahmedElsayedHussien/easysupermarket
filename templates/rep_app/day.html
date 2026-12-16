@@ -53,6 +53,17 @@
     <div class="r end" id="creditLine"><span>📒 المتاح من حد الآجل (دلوقتي)</span><span class="num">{% if credit.available is None %}مفيش حد{% else %}{{ credit.available|floatformat:"2g" }} من {{ credit.limit|floatformat:"2g" }}{% endif %}</span></div>
 </div>
 
+<div class="card" id="endDay">
+    <h2>🌙 قفل اليوم</h2>
+    {% if rep_day.status == 'CLOSED' %}<p class="muted" style="margin:0;">اليوم ده اتقفل {{ rep_day.closed_at|date:"j/n H:i" }}.</p>
+    {% elif rep_day.status == 'CLOSING' %}<p class="muted" style="margin:0;">اليوم في القفل — مستني المشرف يجرد العربية ويأكّد.</p>
+    {% elif rep_day or d == today %}
+    <p class="muted" style="margin:0 0 .5rem;">خلّصت شغل اليوم ده؟ بعد «إنهاء اليوم» مش هتقدر تبيع ولا ترجّع ولا تحصّل ولا تلغي فيه — المشرف يجرد العربية ويقفله.</p>
+    <form method="post" action="{% url 'invoicing:rep_app_end_day' %}" onsubmit="return confirm('تنهي اليوم؟ مش هتقدر تبيع ولا تحصّل فيه بعد كده.');">{% csrf_token %}
+        <input type="hidden" name="date" value="{{ d|date:'Y-m-d' }}"><button class="btn" style="width:100%;">🌙 إنهاء اليوم</button></form>
+    {% else %}<p class="muted" style="margin:0;">مفيش شغل متسجّل في اليوم ده.</p>{% endif %}
+</div>
+
 <div class="card">
     <h2>🧾 فواتير اليوم ({{ invoices|length }})</h2>
     {% if invoices %}

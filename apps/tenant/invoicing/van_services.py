@@ -20,6 +20,7 @@ from django.db import transaction
 from django.db.models import F, Sum
 from django.utils import timezone
 
+from . import rep_day
 from .models import (Invoice, InvoiceLine, LoadingOrder, LoadingOrderLine, RepCashHandover, SalesRep,
                      UnloadingOrder, UnloadingOrderLine)
 
@@ -336,6 +337,7 @@ def issue_loading(order, user=None):
         order = _locked(LoadingOrder, order.pk)
         if order.status != LoadingOrder.APPROVED:
             raise ValidationError('الطلب لازم يتعمد الأول قبل الصرف.')
+        SalesRep.objects.select_for_update().filter(pk=order.rep_id).first()     # never during his day's close
         items = [{'product': l.product, 'uom': l.uom, 'factor': l.conversion_factor, 'qty': l.approved_qty,
                   'base_qty': l.approved_qty * l.conversion_factor}
                  for l in order.lines.select_related('product', 'uom') if (l.approved_qty or ZERO) > 0]
@@ -417,6 +419,7 @@ def receive_unloading(order, actual, user=None, damaged_warehouse=None):
         order = _locked(UnloadingOrder, order.pk)
         if order.status != UnloadingOrder.PENDING:
             raise ValidationError('الطلب مش مستني استلام.')
+        SalesRep.objects.select_for_update().filter(pk=order.rep_id).first()     # never during his day's close
         if damaged_warehouse is not None and damaged_warehouse.pk == order.from_warehouse_id:
             raise ValidationError('مخزن التوالف لازم يكون غير عربية المندوب.')
         lines = list(order.lines.select_related('product'))
@@ -505,7 +508,7 @@ def mark_damaged(rep, product_id, qty, reason, user=None):
     if not rep.van_warehouse_id or not rep.van_damaged_warehouse_id:
         raise ValidationError('المندوب لازم يكون ليه عربية و«توالف عربية» — كلّم الإدارة.')
     with transaction.atomic():
-        SalesRep.objects.select_for_update().filter(pk=rep.pk).first()
+        rep_day.gate(rep)                          # locks the rep; refused while his day is being closed
         _check_stock(rep.van_warehouse, {product: q}, 'رصيد العربية مش كفاية (بعد اللي محجوز في طلبات تفريغ مفتوحة)',
                      have=unloadable_van_stock(rep, [product.id]))
         try:
@@ -973,8 +976,8 @@ def rep_sale(rep, user, rows, partner=None, payment='CASH', paid_amount=None, di
     def _create_sale(idem_key):
         with transaction.atomic():
             # the same lock as create_unloading_request: a sale and an unloading request at the same moment
-            # cannot both count the same goods
-            SalesRep.objects.select_for_update().filter(pk=rep.pk).first()
+            # cannot both count the same goods. Opens the rep's day, or refuses while it is being closed (قفل اليوم)
+            rep_day.gate(rep)
             _check_stock(rep.van_warehouse, goods, 'رصيد العربية مش كفاية (بعد اللي محجوز في طلبات تفريغ مفتوحة)',
                          have=sellable_van_stock(rep, [p.id for p in goods]))
             # حد الآجل and حد ائتمان العميل: checked by confirm_invoice below, under this same lock (no user passed:
@@ -1042,6 +1045,7 @@ def rep_return(rep, user, rows, partner, refund='CREDIT', notes='', invoice=None
 
     def _create_return(idem_key):
         with transaction.atomic():
+            rep_day.gate(rep)
             if parent is not None:                  # returns of one invoice wait for each other (as the office's)
                 locked = Invoice.objects.select_for_update(of=('self',)).get(pk=parent.pk)
                 if locked.status != Invoice.POSTED:
@@ -1085,6 +1089,7 @@ def rep_collect(rep, user, partner, amount, notes='', idempotency_key=None):
 
     def _create_voucher(idem_key):
         with transaction.atomic():
+            rep_day.gate(rep)
             v = Voucher.objects.create(
                 voucher_type=Voucher.RECEIPT, amount=amount, partner=partner, account=partner.receivable_account,
                 payment_method=Voucher.CASH, treasury=rep.treasury, branch=rep.treasury.branch,
@@ -1202,10 +1207,12 @@ def rep_cancel(rep, user, invoice, reason_code, note=''):
     note = (note or '').strip()[:200]
     reason = f'{reason_code.name}: {note}' if note else reason_code.name
     with transaction.atomic():
+        SalesRep.objects.select_for_update().filter(pk=rep.pk).first()
         invoice = Invoice.objects.select_for_update(of=('self',)).get(pk=invoice.pk)
         why = cancel_block_reason(rep, invoice)
         if why:
             raise ValidationError(why)
+        rep_day.gate(rep, invoice.date)
         lines = list(invoice.lines.select_related('product', 'uom'))
         goods = {}
         for l in lines:
