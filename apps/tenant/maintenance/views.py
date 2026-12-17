@@ -491,4 +491,4 @@ def revert_delivery(request, pk):
 def wip_report_view(request):
     """«صيانة تحت التنفيذ»: the account's balance against the parts of the open tickets."""
     from .services import wip_report
-    return render(request, 'maintenance/wip_report.html', {'title': 'صيانة تحت التنفيذ', 'r': wip_report()})
+    return render(request, 'maintenance/wip_report.html', {'title': 'صيانة تحت التنفيذ', 'r': wip_report(request.user)})

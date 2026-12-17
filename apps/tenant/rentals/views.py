@@ -204,7 +204,8 @@ class RentalReportsView(CustomPermissionRequiredMixin, View):
         
         from django.db.models import F
         equipment_profitability = Equipment.objects.annotate(
-            total_revenue=Sum(F('rentals__total_amount') - F('rentals__refund_amount'))
+            total_revenue=Sum(F('rentals__total_amount') - F('rentals__refund_amount'),
+                              filter=Q(rentals__in=scope_rentals(Rental.objects.all(), request.user)))
         ).order_by('-total_revenue')
 
         total_profits = scope_rentals(Rental.objects, request.user).aggregate(

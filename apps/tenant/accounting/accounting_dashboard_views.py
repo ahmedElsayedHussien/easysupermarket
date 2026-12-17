@@ -79,7 +79,7 @@ def accounting_dashboard(request):
                          FixedAsset, InternalTransfer, JournalEntry, JournalItem, LoanInstallment, StockValueAlert, Voucher)
     from .allocation_services import scope_cheques
     from .stock_value_alert_views import scope_alerts
-    from .views import scope_expenses, scope_transfers, scope_vouchers
+    from .views import scope_entries, scope_expenses, scope_transfers, scope_vouchers
 
     today = timezone.localdate()
     month_start = today.replace(day=1)
@@ -148,7 +148,8 @@ def accounting_dashboard(request):
 
     # depreciation of the previous month not run yet for active assets
     prev_month_end = month_start - datetime.timedelta(days=1)
-    active_assets = FixedAsset.objects.filter(status=FixedAsset.AssetStatus.ACTIVE, purchase_date__lte=prev_month_end)
+    active_assets = own_or_shared(FixedAsset.objects.filter(
+        status=FixedAsset.AssetStatus.ACTIVE, purchase_date__lte=prev_month_end), request.user)
     depreciated_ids = AssetDepreciationLog.objects.filter(
         year=prev_month_end.year, month=prev_month_end.month).values_list('asset_id', flat=True)
     assets_pending_dep = active_assets.exclude(id__in=depreciated_ids).count()
@@ -164,7 +165,7 @@ def accounting_dashboard(request):
     if abs(inventory_diff) < Decimal('0.01'):
         inventory_diff = ZERO
 
-    recent_entries = list(JournalEntry.objects.filter(status=JournalEntry.POSTED)
+    recent_entries = list(scope_entries(JournalEntry.objects.filter(status=JournalEntry.POSTED), request.user)
                           .annotate(total=Sum('items__debit')).order_by('-date', '-id')[:10])
 
     context = {

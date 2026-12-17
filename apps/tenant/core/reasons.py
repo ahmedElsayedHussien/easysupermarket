@@ -25,8 +25,10 @@ DEFAULTS = [
     ('DIS_OTHER', DISCOUNT, 'أخرى'),
     ('SYS_CANCEL', CANCEL, 'تلقائي من النظام'),
     ('ADJ_VAN_SURPLUS', STOCK_ADJ, 'زيادة جرد عربية'),
+    ('RET_VAN_COUNT', RETURN, 'غلط في جرد العربية'),
 ]
 SYSTEM_CODES = {'SYS_CANCEL'}           # the program's own: never offered to a user
+OWN_SCREEN_CODES = {'RET_VAN_COUNT'}    # offered on their own screen only (تصحيح فاتورة عجز), not to a customer's return
 _BY_CODE = {code: (kind, name, n) for n, (code, kind, name) in enumerate(DEFAULTS)}
 LABELS = {RETURN: 'سبب المرتجع', CANCEL: 'سبب الإلغاء', STOCK_ADJ: 'سبب التسوية', DISCOUNT: 'سبب الخصم'}
 
@@ -50,9 +52,10 @@ def ensure_defaults():
         system(code)
 
 
-def choices(kind):
+def choices(kind, own_screens=False):
     from .models import ReasonCode
-    return list(ReasonCode.objects.filter(kind=kind, is_active=True, is_system=False).order_by('sort', 'name'))
+    qs = ReasonCode.objects.filter(kind=kind, is_active=True, is_system=False)
+    return list((qs if own_screens else qs.exclude(code__in=OWN_SCREEN_CODES)).order_by('sort', 'name'))
 
 
 def required(kind, raw, label=None):

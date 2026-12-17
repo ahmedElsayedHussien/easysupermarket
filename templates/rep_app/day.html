@@ -114,7 +114,7 @@
 <div class="card">
     <h2>🧾 فواتير عجز</h2>
     <p class="muted" style="margin:0 0 .4rem;">المحاسب حسب عليك عجز في العربية أو توالفها — المبلغ في خزنتك لحد ما تورّده.</p>
-    <div class="list">{% for i in shortage_invoices %}<div class="item"><div class="grow"><div class="t">{{ i.invoice_number }}</div><div class="muted">{{ i.notes }}</div></div><b class="num bad">{{ i.total_amount|floatformat:"2g" }}</b></div>{% endfor %}</div>
+    <div class="list">{% for i in shortage_invoices %}<div class="item"><div class="grow"><div class="t">{{ i.invoice_number }}</div><div class="muted">{{ i.notes }}</div></div>{% if i.invoice_type == 'RETURN_SALE' %}<b class="num in">−{{ i.total_amount|floatformat:"2g" }}</b>{% else %}<b class="num bad">{{ i.total_amount|floatformat:"2g" }}</b>{% endif %}</div>{% endfor %}</div>
 </div>
 {% endif %}
 {% if condition_changes %}

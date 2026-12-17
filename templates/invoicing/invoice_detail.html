@@ -27,7 +27,11 @@
             {% endif %}
             {% endif %}
         {% endif %}
-        {% if invoice.status == 'POSTED' %}
+        {% if invoice.status == 'POSTED' and rep_shortage %}
+            {% if invoice.invoice_type == 'SALE' and perms.invoicing.close_rep_day and not is_fully_returned %}
+            <a class="btn" href="{% url 'invoicing:rep_shortage_correct' invoice.id %}" style="border:1px solid #ff7300; color:#ff7300; font-weight:bold; border-radius:8px;">✏️ تصحيح فاتورة العجز</a>
+            {% endif %}
+        {% elif invoice.status == 'POSTED' %}
             {% if invoice.invoice_type == 'SALE' and perms.invoicing.add_sales_return or invoice.invoice_type == 'PURCHASE' and perms.invoicing.add_purchase_invoice %}
                 {% if invoice.invoice_type == 'SALE' or invoice.invoice_type == 'PURCHASE' %}
                     {% if is_fully_returned %}

@@ -133,6 +133,7 @@ def _figures(reps, dates):
 
     def total(field, flt):
         return Coalesce(Sum(field, filter=flt), ZERO, output_field=_MONEY)
+    owed = rep_shortage.net_amount                   # a shortage less its corrections
     out = {}
     for r in Invoice.objects.filter(
             sales_rep__in=reps, date__in=dates, invoice_type__in=[Invoice.SALE, Invoice.RETURN_SALE],
@@ -143,8 +144,8 @@ def _figures(reps, dates):
             ret=total('total_amount', back), ret_n=Count('id', filter=back),
             ret_cash=total('total_amount', back & Q(payment_type='CASH')),
             cancelled=total('total_amount', void), cancelled_n=Count('id', filter=void),
-            shortage_invoices=total('total_amount', short), shortage_invoices_n=Count('id', filter=short),
-            shortage_cash=total('paid_cash', short)):
+            shortage_invoices=total(owed('total_amount'), short), shortage_invoices_n=Count('id', filter=short),
+            shortage_cash=total(owed('paid_cash'), short)):
         out[(r.pop('sales_rep_id'), r.pop('date'))] = r
     boxes = {rep.treasury_id: rep.pk for rep in reps if rep.treasury_id}
     for r in Voucher.objects.filter(voucher_type=Voucher.RECEIPT, status=Voucher.POSTED, date__in=dates,
@@ -355,10 +356,12 @@ def close_rep_day(day, counts, seen_version, user=None):
 # ---------------------------------------------------------------------------
 
 def live_documents(day):
-    """The documents the close made that still stand: they are cancelled before the day is opened again."""
+    """The documents the close made that still stand: they are cancelled (a shortage invoice may be corrected whole)
+    before the day is opened again."""
     from apps.tenant.inventory.models import StockAdjustment
     return [e for e in day.events.select_related('invoice', 'adjustment')
-            if (e.kind == RepDayEvent.SHORTAGE_INVOICE and e.invoice.status == Invoice.POSTED)
+            if (e.kind == RepDayEvent.SHORTAGE_INVOICE and e.invoice.status == Invoice.POSTED
+                and e.invoice.lines.filter(quantity__gt=F('returned_quantity')).exists())
             or (e.kind == RepDayEvent.SURPLUS_ADJUSTMENT and e.adjustment.status == StockAdjustment.POSTED)]
 
 
@@ -372,7 +375,8 @@ def reopen_day(day, reason, user=None):
         left = [f'فاتورة العجز {e.invoice.invoice_number}' if e.invoice_id else f'تسوية الزيادة #{e.adjustment_id}'
                 for e in live_documents(day)]
         if left:
-            raise ValidationError('الغي الأول المستندات اللي اتعملت من القفل: ' + '، '.join(left) + '.')
+            raise ValidationError('الغي الأول المستندات اللي اتعملت من القفل (فاتورة العجز ينفع تتصحّح بالكامل): '
+                                  + '، '.join(left) + '.')
         day.status, day.close_reason, day.closed_by, day.closed_at = RepDay.OPEN, reason, None, None
         day.save(update_fields=['status', 'close_reason', 'closed_by', 'closed_at'])
         log(day, RepDayEvent.REOPENED, user, reason)
@@ -414,6 +418,11 @@ def invoice_changed(invoice, what, user=None):
     """«تعديل بعد القفل»: a posted invoice of a closed day was cancelled (or its payment changed) at the office. A
     shortage invoice a close made belongs to the day it closed, whatever its own date."""
     if not invoice.sales_rep_id or invoice.invoice_type not in (Invoice.SALE, Invoice.RETURN_SALE):
+        return
+    if invoice.invoice_type == Invoice.RETURN_SALE and rep_shortage.is_shortage(invoice):
+        day = rep_shortage.shortage_day(invoice)
+        _after_close(RepDay.objects.filter(pk=day.pk if day else None), user,
+                     f'{what} تصحيح العجز {invoice.invoice_number} بمبلغ {invoice.total_amount:.2f}', invoice)
         return
     made_by = RepDay.objects.filter(pk__in=RepDayEvent.objects.filter(
         kind=RepDayEvent.SHORTAGE_INVOICE, invoice=invoice).values('day_id'))

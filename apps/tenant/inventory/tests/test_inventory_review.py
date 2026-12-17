@@ -141,3 +141,31 @@ class AdjustmentInputTests(Base):
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, 'التاريخ غير صحيح')
         self.assertFalse(StockAdjustment.objects.filter(reason='x').exists())
+
+
+class AdjustmentListTests(Base):
+    """«تسويات المخزون»: the branch's adjustments only, with what they moved at cost, on the page and in its Excel."""
+
+    def test_totals_branch_and_excel(self):
+        import io
+        import openpyxl
+        self.confirm(self.count(90))                                # 10 missing at 4 = 40 out
+        self.confirm(self.count(95))                                # 5 found at 4 = 20 in
+        StockAdjustment.objects.create(warehouse=make_warehouse(make_branch()), adjustment_type='IN',
+                                       reason='FAR-AWAY', date=TODAY)
+        StockAdjustment.objects.create(warehouse=self.w.warehouse, adjustment_type='IN', reason='مسودة', date=TODAY)
+        login(self.client, self.keeper)
+        page = self.client.get(reverse('inventory:adjustment_list'))
+        self.assertEqual(page.context['total_count'], 3)            # the two counts and the draft: not the far one
+        self.assertNotContains(page, 'FAR-AWAY')
+        totals = page.context['totals']
+        self.assertEqual((totals['value_in'], totals['value_out'], totals['net']), (D('20'), D('40'), D('-20')))
+        self.assertEqual(self.client.get(reverse('inventory:adjustment_list'), {'status': 'DRAFT'}).context['total_count'], 1)
+
+        excel = self.client.get(reverse('inventory:adjustment_list'), {'export': 'excel'})
+        book = openpyxl.load_workbook(io.BytesIO(b''.join(excel.streaming_content) if excel.streaming else excel.content))
+        cells = [c for row in book.active.iter_rows(values_only=True) for c in row if c is not None]
+        self.assertIn('مسودة', cells)
+        self.assertNotIn('FAR-AWAY', cells)
+        self.assertIn(D('40'), [D(str(c)) for c in cells if isinstance(c, (int, float))])
+        assertInventoryMatchesLedger(self)

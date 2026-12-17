@@ -69,7 +69,8 @@
         <table class="tbl"><thead><tr><th>المستند</th><th>القيمة</th><th>الحالة</th><th></th></tr></thead>
             <tbody>{% for e in documents %}<tr><td>{{ e.note }}</td>
                 {% if e.invoice %}<td>{{ e.invoice.total_amount|floatformat:"2g" }}</td><td>{{ e.invoice.get_status_display }}</td>
-                <td>{% if perms.invoicing.view_invoice %}<a class="vn-btn" href="{% url 'invoicing:invoice_detail' e.invoice_id %}">{{ e.invoice.invoice_number }}</a>{% else %}{{ e.invoice.invoice_number }}{% endif %}</td>
+                <td>{% if perms.invoicing.view_invoice %}<a class="vn-btn" href="{% url 'invoicing:invoice_detail' e.invoice_id %}">{{ e.invoice.invoice_number }}</a>{% else %}{{ e.invoice.invoice_number }}{% endif %}
+                    {% if e in live_documents %}<a class="vn-btn" href="{% url 'invoicing:rep_shortage_correct' e.invoice_id %}">✏️ تصحيح</a>{% endif %}</td>
                 {% else %}<td>{{ e.value|floatformat:"2g" }}</td><td>{{ e.adjustment.get_status_display }}</td>
                 <td>{% if e.adjustment.status == 'POSTED' %}<form method="post" style="display:flex; gap:.4rem; justify-content:center;">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ form_key }}"><input type="hidden" name="action" value="cancel_surplus"><input type="hidden" name="adjustment" value="{{ e.adjustment_id }}">
                     <input name="reason" required minlength="3" maxlength="200" placeholder="سبب الإلغاء" aria-label="سبب إلغاء التسوية"><button class="vn-btn danger" onclick="return confirm('تلغي تسوية الزيادة دي؟ البضاعة هتخرج من رصيد العربية.');">إلغاء #{{ e.adjustment_id }}</button></form>{% else %}#{{ e.adjustment_id }}{% endif %}</td>{% endif %}</tr>{% endfor %}</tbody></table>{% endif %}
@@ -77,7 +78,7 @@
     {% if after %}<div class="vn-panel"><h2>✏️ تعديلات بعد القفل</h2>
         <table class="tbl"><tbody>{% for e in after %}<tr><td>{{ e.note }}</td><td>{% if e.created_by %}{{ e.created_by|display_name }}{% endif %}</td><td>{{ e.created_at|date:"Y-m-d H:i" }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
     <div class="vn-panel"><h2>🔓 إعادة فتح اليوم</h2>
-        {% if live_documents %}<p class="note">الأول الغي المستندات اللي اتعملت من القفل: {% for e in live_documents %}{% if e.invoice %}فاتورة العجز {{ e.invoice.invoice_number }}{% else %}تسوية الزيادة #{{ e.adjustment_id }}{% endif %}{% if not forloop.last %}، {% endif %}{% endfor %}.</p>
+        {% if live_documents %}<p class="note">الأول الغي المستندات اللي اتعملت من القفل (فاتورة العجز ينفع تتصحّح بالكامل): {% for e in live_documents %}{% if e.invoice %}فاتورة العجز {{ e.invoice.invoice_number }}{% else %}تسوية الزيادة #{{ e.adjustment_id }}{% endif %}{% if not forloop.last %}، {% endif %}{% endfor %}.</p>
         {% else %}<form method="post" class="actions">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ form_key }}"><input type="hidden" name="action" value="reopen">
             <input name="reason" required minlength="3" maxlength="255" placeholder="سبب إعادة الفتح" aria-label="سبب إعادة الفتح" style="min-width:16rem;"><button class="vn-btn danger">إعادة فتح اليوم</button></form>{% endif %}
     </div>

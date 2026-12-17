@@ -103,7 +103,8 @@ def attendance_import(request):
     if request.method != 'POST':
         return render(request, 'hr/attendance_import.html', {
             'title': 'استيراد من جهاز البصمة', 'step': 'upload',
-            'imports': AttendanceImport.objects.select_related('created_by', 'reverted_by')[:15],
+            'imports': filter_by_user_branch(AttendanceImport.objects.select_related('created_by', 'reverted_by'),
+                                             request.user, 'created_by__employee_profile__branch')[:15],
         })
 
     action = request.POST.get('action')

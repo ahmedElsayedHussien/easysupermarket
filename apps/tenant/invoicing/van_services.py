@@ -1164,15 +1164,19 @@ def post_handover(rep, amount, user=None, treasury=None, bank_account=None, char
 # Cancelling his own invoice
 # ---------------------------------------------------------------------------
 
-def cash_left_since(rep, invoice):
-    """True when the rep handed cash over AFTER this invoice was posted: its cash may be gone from his box,
-    whatever the box holds now (later sales can refill it). Used before cancelling a cash invoice of his."""
+def posted_at(invoice):
+    """When an invoice was posted (its entry's time, else its own)."""
     posted = None
     if invoice.journal_entry_id:
         from apps.tenant.accounting.models import JournalEntry
         posted = JournalEntry.objects.filter(pk=invoice.journal_entry_id).values_list('posted_at', flat=True).first()
-    posted = posted or invoice.created_at
-    return RepCashHandover.objects.filter(rep=rep, created_at__gte=posted).exists()
+    return posted or invoice.created_at
+
+
+def cash_left_since(rep, invoice):
+    """True when the rep handed cash over AFTER this invoice was posted: its cash may be gone from his box,
+    whatever the box holds now (later sales can refill it). Used before cancelling a cash invoice of his."""
+    return RepCashHandover.objects.filter(rep=rep, created_at__gte=posted_at(invoice)).exists()
 
 
 def cancel_block_reason(rep, invoice):
@@ -1182,6 +1186,8 @@ def cancel_block_reason(rep, invoice):
         return 'إلغاء الفواتير مقفول للمناديب.'
     if invoice.sales_rep_id != rep.id:
         return 'دي مش فاتورتك.'
+    if invoice.partner_id and invoice.partner.is_rep_shortage:
+        return 'فاتورة العجز وتصحيحها من الإدارة.'
     if invoice.status != Invoice.POSTED:
         return 'الفاتورة مش مرحّلة.'
     if invoice.invoice_type not in (Invoice.SALE, Invoice.RETURN_SALE):

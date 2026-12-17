@@ -25,6 +25,25 @@ def reference_of(adj):
     return f'تسوية {adj.id}'
 
 
+def with_values(adjustments):
+    """The adjustments with what they moved at cost, from their own stock movements: ``value_in`` (a surplus, an
+    opening balance) and ``value_out`` (a loss) — zero for a draft, and for a cancelled one (it moved nothing in the
+    end)."""
+    from django.db.models import Case, CharField, DecimalField, OuterRef, Subquery, Sum, Value, When
+    from django.db.models.functions import Cast, Coalesce, Concat
+    money_field = DecimalField(max_digits=20, decimal_places=4)
+
+    def moved(types):
+        rows = StockMovement.objects.filter(
+            reference=Concat(Value('تسوية '), Cast(OuterRef('pk'), CharField())), movement_type__in=types,
+            warehouse=OuterRef('warehouse')).order_by().values('reference').annotate(s=Sum('value')).values('s')
+        return Case(When(status=StockAdjustment.POSTED, then=Coalesce(
+            Subquery(rows, output_field=money_field), Value(ZERO), output_field=money_field)),
+            default=Value(ZERO), output_field=money_field)
+    return adjustments.annotate(value_in=moved(['ADJUSTMENT_IN', 'OPENING_BALANCE']),
+                                value_out=moved(['ADJUSTMENT_OUT']))
+
+
 def mark_reason(adj, line, ref, stocktake_code=None):
     """The line's reason on the stock movements it just made (a stock-take line: «زيادة جرد» / «عجز جرد» by the
     sign of its variance when it has none)."""

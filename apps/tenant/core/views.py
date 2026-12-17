@@ -914,8 +914,10 @@ def _audit_restore(request, source, safety, ok):
 @login_required
 @custom_permission_required('core.view_auditlog', redirect_url='core:main_screen')
 def audit_log(request):
-    """سجل التعديلات: who changed what (filters: dates, user, section, action, search)."""
+    """سجل التعديلات: who changed what (filters: dates, user, section, action, search). A branch user: what the people
+    of his branch did."""
     import datetime as _dt
+    from .access import filter_by_user_branch
     from django.contrib.contenttypes.models import ContentType
     from django.core.paginator import Paginator
     from .audit import TRACKED
@@ -929,8 +931,10 @@ def audit_log(request):
         except ValueError:
             return default
     date_from, date_to = day('from', today - timedelta(days=6)), day('to', today)
-    logs = (AuditLog.objects.select_related('user', 'content_type')
-            .filter(created_at__date__gte=date_from, created_at__date__lte=date_to))
+    logs = filter_by_user_branch(
+        AuditLog.objects.select_related('user', 'content_type').filter(
+            created_at__date__gte=date_from, created_at__date__lte=date_to),
+        request.user, 'user__employee_profile__branch')
     user_id = request.GET.get('user') or ''
     if user_id.isdigit():
         logs = logs.filter(user_id=int(user_id))
@@ -964,7 +968,8 @@ def audit_log(request):
         'title': 'سجل التعديلات',
         'logs': page, 'page_obj': page,
         'date_from': date_from, 'date_to': date_to,
-        'users': tenant_users_queryset(request).order_by('username'),
+        'users': filter_by_user_branch(tenant_users_queryset(request), request.user,
+                                       'employee_profile__branch').order_by('username'),
         'user_id': user_id, 'section': section, 'action': action, 'q': q,
         'sections': sections, 'actions': AuditLog.ACTION_CHOICES,
         'query': params.urlencode(),

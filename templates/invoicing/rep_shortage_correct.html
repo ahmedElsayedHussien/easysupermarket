@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block extra_css %}{% include "invoicing/_van_css.html" %}{% endblock %}
+{% block content %}
+<div class="vn">
+    <div class="vn-panel">
+        <div class="vn-head"><h1>✏️ {{ title }}</h1>
+            {% if day %}<a class="vn-btn" style="margin-inline-start:auto;" href="{% url 'invoicing:rep_day_detail' day.id %}">↩ يوم المندوب</a>{% endif %}</div>
+        <p class="note">{{ invoice.sales_rep }} — {{ invoice.notes }} — {{ invoice.date|date:"j/n/Y" }} — {{ invoice.total_amount|floatformat:"2g" }}</p>
+        <p class="note">اكتب الكمية اللي طلعت موجودة. بترجع «{{ invoice.warehouse.name }}» بتكلفتها الأصلية، ومديونية المندوب بتقل بسعر الفاتورة — حتى لو سلّم الفلوس. اليوم بيفضل مقفول، والتصحيح بيظهر في ورقته.</p>
+    </div>
+    <form method="post" class="vn-panel">
+        {% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ form_key }}">
+        <div style="overflow-x:auto;"><table class="tbl">
+            <thead><tr><th>الصنف</th><th>كمية العجز</th><th>اتصحّح قبل كده</th><th>الباقي</th><th>السعر</th><th>كمية التصحيح</th></tr></thead>
+            <tbody>{% for l in lines %}<tr><td>{{ l.product.name }}</td><td>{{ l.quantity|floatformat:"-3" }} {{ l.display_unit_name }}</td><td>{{ l.returned_quantity|floatformat:"-3" }}</td><td>{{ l.left|floatformat:"-3" }}</td><td>{{ l.unit_price|floatformat:2 }}</td>
+                <td>{% if l.left > 0 %}<input class="qty-in" type="number" name="qty_{{ l.id }}" min="0" max="{{ l.left|stringformat:'s' }}" step="any" value="{{ l.typed }}" aria-label="كمية تصحيح {{ l.product.name }}">{% else %}—{% endif %}</td></tr>{% endfor %}</tbody>
+        </table></div>
+        <div class="actions frm" style="display:flex; flex-wrap:wrap; align-items:end;">
+            <label>سبب التصحيح<select name="reason" required><option value="">— اختار السبب —</option>{% for r in reasons %}<option value="{{ r.id }}"{% if r.id|stringformat:"s" == reason %} selected{% endif %}>{{ r.name }}</option>{% endfor %}</select></label>
+            <button class="vn-btn green" onclick="return confirm('تسجّل التصحيح؟');">✅ تسجيل التصحيح</button>
+        </div>
+    </form>
+    {% if done %}<div class="vn-panel"><h2>🧾 تصحيحات سابقة</h2>
+        <table class="tbl"><tbody>{% for r in done %}<tr><td>{{ r.invoice_number }}</td><td>{{ r.date|date:"j/n/Y" }}</td><td>{{ r.return_reason.name }}</td><td>{{ r.total_amount|floatformat:"2g" }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+</div>
+{% endblock %}

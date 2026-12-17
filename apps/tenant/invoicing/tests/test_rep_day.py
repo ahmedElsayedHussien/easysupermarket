@@ -15,6 +15,7 @@ from apps.tenant.core.tests.factories import (account_net, assertInventoryMatche
 from apps.tenant.inventory.models import StockAdjustment, StockMovement
 from apps.tenant.invoicing import rep_day as svc, van_services as van
 from apps.tenant.invoicing.models import Invoice, RepDay, RepDayEvent
+from apps.tenant.invoicing.tests.test_rep_shortage import ledger
 from apps.tenant.invoicing.tests.test_van_fixes import VanBase
 from apps.tenant.services.invoice_service import cancel_invoice
 
@@ -316,6 +317,158 @@ class AfterTheCloseTests(RepDayBase):
             self.sell(1)
             with self.assertRaisesMessage(ValidationError, 'اتباع أو اتنقل'):
                 svc.cancel_surplus(day, adj.pk, 'غلط', self.w.admin)
+        self.balanced()
+
+
+class ShortageCorrectionTests(RepDayBase):
+    """«تصحيح فاتورة عجز»: part of a shortage taken back — the goods to the van, the rep's debt down, the day closed."""
+
+    def short(self, missing=5):
+        """(the closed day, its shortage invoice): 10 in the van, 1 sold for cash, ``missing`` not found."""
+        self.load(10)
+        self.sell(1)
+        day = self.close(actual=9 - missing)
+        return day, day.events.get(kind=RepDayEvent.SHORTAGE_INVOICE).invoice
+
+    def fix(self, inv, qty, reason=None):
+        from apps.tenant.invoicing.rep_shortage import correct_shortage_invoice
+        return correct_shortage_invoice(inv, {inv.lines.get().pk: str(qty)},
+                                        reason or reasons.system('RET_VAN_COUNT'), self.w.admin)
+
+    def hand_over(self, amount, charge=False):
+        return van.post_handover(self.rep, amount, self.w.admin, treasury=self.w.treasury, charge_shortage=charge)
+
+    def debt(self):
+        """What the rep owes: what is in his box and what was charged to him."""
+        return van.cash_balance(self.rep) + ledger('1135')
+
+    def test_after_the_hand_over_charged_it(self):
+        day, inv = self.short(5)
+        price = inv.lines.get().unit_price
+        self.hand_over(10, charge=True)                                 # his sale's cash; the 5 missing are charged
+        self.assertEqual((van.cash_balance(self.rep), self.debt()), (D('0'), 5 * price))
+        in_van, cogs = self.in_van(), ledger('5100')
+        back, lowered = self.fix(inv, 2)
+        self.assertEqual((self.debt(), van.cash_balance(self.rep)), (3 * price, D('0')))
+        self.assertEqual(lowered, {'loan': 2 * price, 'due': D('0')})
+        from apps.tenant.hr.models import EmployeeLoan
+        loan = EmployeeLoan.objects.get(employee=self.rep.employee)
+        self.assertEqual((loan.amount, loan.monthly_installment, loan.status), (3 * price, 3 * price, 'ACTIVE'))
+        self.assertEqual(self.in_van(), in_van + 2)
+        cost = inv.lines.get().cogs_amount / 5
+        self.assertEqual(ledger('5100'), cogs - 2 * cost)
+        self.assertEqual((back.invoice_type, back.parent_invoice, back.source, back.warehouse),
+                         ('RETURN_SALE', inv, 'REP_SHORTAGE', self.rep.van_warehouse))
+        day.refresh_from_db()
+        event = day.events.get(kind=RepDayEvent.AFTER_CLOSE)
+        self.assertEqual((day.status, event.invoice), (RepDay.CLOSED, back))            # never opened
+        login(self.client, self.w.admin)
+        page = self.client.get(reverse('invoicing:rep_day_print', args=[day.pk]))
+        self.assertContains(page, 'تعديلات بعد القفل')
+        self.assertContains(page, back.invoice_number)
+        # corrected whole: the loan is settled, and the first correction alone would not do
+        self.fix(inv, 3)
+        loan.refresh_from_db()
+        self.assertEqual((self.debt(), loan.remaining, loan.status), (D('0'), D('0'), 'SETTLED'))
+        self.balanced()
+
+    def test_before_the_hand_over_it_leaves_his_box(self):
+        day, inv = self.short(5)
+        box, price = van.cash_balance(self.rep), inv.lines.get().unit_price
+        _, lowered = self.fix(inv, 2)
+        self.assertEqual((van.cash_balance(self.rep), ledger('1135')), (box - 2 * price, D('0')))
+        self.assertEqual(lowered, {'loan': D('0'), 'due': D('0')})
+        s = svc.day_summary(self.rep, day.date)
+        self.assertEqual((s['shortage_invoices'], s['shortage_cash'], s['ret']), (3 * price, 3 * price, D('0')))
+        from apps.tenant.invoicing.rep_shortage import report
+        row = report(day.date, day.date)[0]
+        self.assertEqual((row['n'], row['total'], row['van_total']), (1, 3 * price, 3 * price))
+        self.balanced()
+
+    def test_a_shortage_he_paid_becomes_his_due(self):
+        _, inv = self.short(5)
+        price = inv.lines.get().unit_price
+        self.hand_over(van.cash_balance(self.rep))                                      # paid with the rest
+        _, lowered = self.fix(inv, 2)
+        self.assertEqual(lowered, {'loan': D('0'), 'due': 2 * price})
+        self.assertEqual((van.cash_balance(self.rep), ledger('1135')), (D('0'), -2 * price))
+        self.balanced()
+
+    def test_a_draft_payrolls_instalment_is_not_taken_twice(self):
+        from apps.tenant.hr.models import EmployeeLoan, Payroll, PayrollLoanDeduction
+        _, inv = self.short(5)
+        price = inv.lines.get().unit_price
+        self.hand_over(10, charge=True)
+        loan = EmployeeLoan.objects.get(employee=self.rep.employee)
+        today = timezone.localdate()
+        payroll = Payroll.objects.create(employee=self.rep.employee, year=today.year, month=today.month)
+        PayrollLoanDeduction.objects.create(payroll=payroll, loan=loan, amount=4 * price)
+        _, lowered = self.fix(inv, 2)
+        self.assertEqual(lowered, {'loan': price, 'due': price})
+        self.assertEqual(self.debt(), 3 * price)
+        self.balanced()
+
+    def test_what_is_refused(self):
+        _, inv = self.short(5)
+        self.fix(inv, 3)
+        for qty, said in ((3, 'تتجاوز'), (-1, 'رقم موجب'), (0, 'اكتب كمية')):
+            with self.assertRaisesMessage(ValidationError, said):
+                self.fix(inv, qty)
+        from apps.tenant.invoicing.rep_shortage import correct_shortage_invoice
+        with self.assertRaisesMessage(ValidationError, 'سبب المرتجع'):
+            correct_shortage_invoice(inv, {inv.lines.get().pk: '1'}, None, self.w.admin)
+        sale = Invoice.objects.filter(sales_rep=self.rep, source='REP_APP').first()
+        with self.assertRaisesMessage(ValidationError, 'لفاتورة عجز'):
+            self.fix(sale, 1)
+        login(self.client, self.w.admin)                                                # the ordinary return: not here
+        r = self.client.post(reverse('invoicing:process_invoice_return', args=[inv.pk]), content_type='application/json',
+                             data={'items': [{'line_id': inv.lines.get().pk, 'quantity': 1}], 'payment_type': 'CASH',
+                                   'reason_id': test_reason('RETURN').pk})
+        self.assertIn('تصحيح فاتورة عجز', r.json()['message'])
+        self.assertEqual(inv.return_invoices.count(), 1)
+        self.balanced()
+
+    def test_the_cost_it_left_at(self):
+        _, inv = self.short(5)
+        cost = inv.lines.get().cogs_amount / 5
+        self.load(10, cost=cost * 3)                                                    # the van's average moved
+        before = ledger('1140')
+        self.fix(inv, 2)
+        self.assertEqual(ledger('1140') - before, 2 * cost)
+        self.balanced()
+
+    def test_corrected_whole_the_day_can_be_opened_and_a_cancelled_correction_owes_again(self):
+        day, inv = self.short(5)
+        price = inv.lines.get().unit_price
+        back, _ = self.fix(inv, 5)
+        self.assertEqual(svc.live_documents(day), [])
+        self.assertEqual(self.in_van(), D('9'))
+        cancel_invoice(back.pk, user=self.w.admin, reason=test_reason('CANCEL'))
+        self.assertEqual((self.in_van(), van.cash_balance(self.rep)), (D('4'), 10 + 5 * price))
+        self.assertEqual(day.events.filter(kind=RepDayEvent.AFTER_CLOSE).count(), 2)
+        self.fix(inv, 5)
+        self.assertEqual(svc.reopen_day(day, 'الجرد غلط', self.w.admin).status, RepDay.OPEN)
+        self.balanced()
+
+    def test_the_screen_and_its_permission(self):
+        day, inv = self.short(5)
+        url = reverse('invoicing:rep_shortage_correct', args=[inv.pk])
+        login(self.client, make_user('no_close', role='CASHIER', branch=self.w.branch, perms=('invoicing.add_sales_return',)))
+        self.assertEqual(self.client.post(url, {f'qty_{inv.lines.get().pk}': '2'}).status_code, 302)
+        self.assertFalse(inv.return_invoices.exists())
+        login(self.client, make_user('closer', role='CASHIER', branch=self.w.branch, perms=('invoicing.close_rep_day',)))
+        page = self.client.get(url)
+        self.assertContains(page, 'غلط في جرد العربية')
+        self.assertNotContains(page, 'تغيير رأي العميل')
+        self.assertContains(self.client.get(reverse('invoicing:rep_day_detail', args=[day.pk])), url)
+        line = inv.lines.get()
+        r = self.client.post(url, {f'qty_{line.pk}': '2'})                               # no reason
+        self.assertEqual((r.status_code, inv.return_invoices.count()), (200, 0))
+        body = {f'qty_{line.pk}': '2', 'reason': reasons.system('RET_VAN_COUNT').pk,
+                'idempotency_key': page.context['form_key']}
+        self.assertRedirects(self.client.post(url, body), reverse('invoicing:rep_day_detail', args=[day.pk]))
+        self.client.post(url, body)                                                      # pressed twice
+        self.assertEqual(inv.return_invoices.count(), 1)
         self.balanced()
 
 

@@ -183,6 +183,6 @@ def pending_settlements(request):
     return render(request, 'accounting/pending_settlements.html', {
         'title': 'تسويات معلّقة', 'rows': rows, 'total': sum((d['unallocated'] for d in rows), Decimal('0')),
         'kind': kind or '', 'branch': branch, 'partner': partner, 'rep': rep, 'branches': branches,
-        'reps': SalesRep.objects.all(),
+        'reps': SalesRep.objects.all() if allowed is None else SalesRep.objects.filter(employee__branch__in=allowed),
         'partners': Partner.objects.filter(is_active=True).exclude(is_cash_customer=True).order_by('name'),
     })

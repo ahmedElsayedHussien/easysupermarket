@@ -15,7 +15,7 @@ from apps.tenant.core.decorators import custom_permission_required
 from apps.tenant.core.idempotency import idempotent_post, new_form_key
 
 from . import rep_day as svc
-from .models import RepDay, RepDayEvent, SalesRep
+from .models import Invoice, RepDay, RepDayEvent, SalesRep
 
 PERM = 'invoicing.close_rep_day'
 LATE = 'LATE'
@@ -166,6 +166,44 @@ def rep_day_detail(request, pk):
                                                                         RepDayEvent.SURPLUS_ADJUSTMENT)],
         'live_documents': svc.live_documents(day) if closed else [],
         'after': [e for e in events if e.kind == RepDayEvent.AFTER_CLOSE], 'today': timezone.localdate()})
+
+
+@login_required
+@custom_permission_required(PERM, redirect_url='core:main_screen')
+@idempotent_post
+def rep_shortage_correct(request, pk):
+    """«تصحيح فاتورة عجز»: part (or all) of a shortage invoice taken back, with a reason — the goods to the van, the
+    rep's debt down. The day stays closed."""
+    from apps.tenant.core import reasons
+    from . import rep_shortage
+    invoice = get_object_or_404(filter_by_branch(Invoice.objects.select_related(
+        'sales_rep__employee__user', 'partner', 'warehouse'), request, 'sales_rep__employee__branch').filter(
+        partner__is_rep_shortage=True, invoice_type=Invoice.SALE, status=Invoice.POSTED), pk=pk)
+    day, typed = rep_shortage.shortage_day(invoice), {}
+    if request.method == 'POST':
+        typed = {int(k[4:]): v for k, v in request.POST.items() if k.startswith('qty_') and k[4:].isdigit() and v}
+        try:
+            reason = reasons.required(reasons.RETURN, request.POST.get('reason'), 'سبب التصحيح')
+            back, lowered = rep_shortage.correct_shortage_invoice(invoice, typed, reason, request.user)
+            said = f'اتعمل المرتجع {back.invoice_number} بمبلغ {back.total_amount:.2f}: البضاعة رجعت {invoice.warehouse.name}'
+            if lowered['loan']:
+                said += f'، ونزل {lowered["loan"]:.2f} من العجز المحمّل عليه'
+            if lowered['due']:
+                said += (f'، و{lowered["due"]:.2f} بقت مستحقة للمندوب (كان مسدّدها) على ذمم الموظفين — اصرفها له بسند صرف')
+            messages.success(request, said + '.')
+            if day is not None:
+                return redirect('invoicing:rep_day_detail', pk=day.pk)
+            return redirect('invoicing:rep_shortage_report')
+        except ValidationError as e:
+            messages.error(request, ' '.join(e.messages))
+    lines = list(invoice.lines.select_related('product', 'uom__uom').order_by('id'))
+    for ln in lines:
+        ln.left, ln.typed = ln.quantity - ln.returned_quantity, typed.get(ln.pk, '')
+    return render(request, 'invoicing/rep_shortage_correct.html', {
+        'title': f'تصحيح فاتورة العجز {invoice.invoice_number}', 'invoice': invoice, 'day': day,
+        'lines': lines, 'reasons': rep_shortage.correction_reasons(), 'reason': request.POST.get('reason', ''),
+        'done': invoice.return_invoices.filter(status=Invoice.POSTED).select_related('return_reason').order_by('id'),
+        'form_key': new_form_key(request)})
 
 
 @login_required

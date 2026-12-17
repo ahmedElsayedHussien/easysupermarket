@@ -1185,32 +1185,66 @@ from django.core.exceptions import ValidationError
 @login_required
 @custom_permission_required('inventory.view_stockadjustment', redirect_url='core:main_screen')
 def adjustment_list(request):
+    """«تسويات المخزون»: the adjustments of the user's branch's warehouses, their totals at cost and an Excel export."""
     from django.core.paginator import Paginator
-    from django.db.models import Q
+    from django.db.models import Sum
+    from django.utils.dateparse import parse_date
+    from apps.tenant.core.access import filter_by_branch
+    from .adjustment_services import with_values
 
     query = request.GET.get('q', '').strip()
-    adjustments = StockAdjustment.objects.select_related('warehouse').prefetch_related('lines__product', 'lines__uom__uom').order_by('-date', '-id')
-
+    kind, status = request.GET.get('type') or '', request.GET.get('status') or ''
+    date_from, date_to = parse_date(request.GET.get('from') or ''), parse_date(request.GET.get('to') or '')
+    adjustments = filter_by_branch(StockAdjustment.objects.all(), request, 'warehouse__branch')
     if query:
-        adjustments = adjustments.filter(
+        adjustments = adjustments.filter(pk__in=StockAdjustment.objects.filter(
             Q(reason__icontains=query) |
             Q(lines__product__name__icontains=query) |
             Q(lines__product__barcode__icontains=query) |
             Q(warehouse__name__icontains=query)
-        ).distinct()
+        ).values('pk'))
+    if kind in dict(StockAdjustment.ADJUSTMENT_TYPE_CHOICES):
+        adjustments = adjustments.filter(adjustment_type=kind)
+    if status in dict(StockAdjustment.STATUS_CHOICES):
+        adjustments = adjustments.filter(status=status)
+    if date_from:
+        adjustments = adjustments.filter(date__gte=date_from)
+    if date_to:
+        adjustments = adjustments.filter(date__lte=date_to)
+    adjustments = with_values(adjustments)
+    sums = adjustments.aggregate(total_in=Sum('value_in'), total_out=Sum('value_out'))
+    totals = {'value_in': sums['total_in'] or Decimal('0'), 'value_out': sums['total_out'] or Decimal('0')}
+    totals['net'] = totals['value_in'] - totals['value_out']
+    adjustments = adjustments.select_related('warehouse__branch', 'created_by').prefetch_related(
+        'lines__product', 'lines__uom__uom').order_by('-date', '-id')
+
+    if request.GET.get('export') == 'excel':
+        from apps.tenant.core.excel import build_workbook, excel_response
+        from apps.tenant.core.templatetags.user_tags import display_name
+        columns = [('رقم التسوية', lambda a: a.id, 'int'), ('التاريخ', lambda a: a.date, 'date'),
+                   ('النوع', lambda a: a.get_adjustment_type_display()),
+                   ('المستودع', lambda a: a.warehouse.name), ('الفرع', lambda a: str(a.warehouse.branch or '')),
+                   ('الأصناف', lambda a: '، '.join(
+                       f'{ln.product.name} × {ln.quantity.normalize():f} {ln.display_unit_name}'.strip()
+                       for ln in a.lines.all())),
+                   ('السبب', lambda a: a.reason), ('الحالة', lambda a: a.get_status_display()),
+                   ('قيمة الزيادة', lambda a: a.value_in, 'money'), ('قيمة النقص', lambda a: a.value_out, 'money'),
+                   ('بواسطة', lambda a: display_name(a.created_by) if a.created_by else '')]
+        wb = build_workbook('تسويات المخزون', columns, list(adjustments), request=request,
+                            period=f'من {date_from or "الأول"} إلى {date_to or timezone.localdate()}',
+                            totals=['الإجمالي', '', '', '', '', '', '', '', totals['value_in'], totals['value_out'], ''])
+        return excel_response(wb, 'stock_adjustments.xlsx')
 
     paginator = Paginator(adjustments, 25)
-    page_number = request.GET.get('page')
-    page_obj = paginator.get_page(page_number)
-    context = {
-        'adjustments': page_obj,
-        'page_obj': page_obj,
-        'is_paginated': page_obj.has_other_pages(),
-        'total_count': paginator.count,
-        'title': 'تسويات المخزون',
-        'query': query,
-    }
-    return render(request, 'inventory/adjustment_list.html', context)
+    page_obj = paginator.get_page(request.GET.get('page'))
+    return render(request, 'inventory/adjustment_list.html', {
+        'adjustments': page_obj, 'page_obj': page_obj, 'is_paginated': page_obj.has_other_pages(),
+        'total_count': paginator.count, 'totals': totals, 'title': 'تسويات المخزون', 'query': query,
+        'kind': kind, 'status': status, 'date_from': date_from, 'date_to': date_to,
+        'kinds': StockAdjustment.ADJUSTMENT_TYPE_CHOICES, 'statuses': StockAdjustment.STATUS_CHOICES,
+        'page_query': _query_without_page(request)})
+
+
 @login_required
 @custom_permission_required('inventory.view_stockadjustment', redirect_url='core:main_screen')
 def adjustment_detail(request, pk):
@@ -2099,19 +2133,20 @@ def opening_stock_list_view(request):
     """
     from django.core.paginator import Paginator
     from django.db.models import Q
+    from apps.tenant.core.access import filter_by_branch
 
-    warehouses = Warehouse.objects.filter(is_active=True)
-    warehouse_id = request.GET.get('warehouse')
+    warehouses = filter_by_branch(Warehouse.objects.filter(is_active=True), request)
+    warehouse_id = request.GET.get('warehouse') or ''
     query = request.GET.get('q', '').strip()
 
     selected_warehouse = None
-    if warehouse_id:
-        selected_warehouse = Warehouse.objects.filter(id=warehouse_id, is_active=True).first()
+    if warehouse_id.isdigit():
+        selected_warehouse = warehouses.filter(id=warehouse_id).first()
 
-    batches_qs = InventoryBatch.objects.filter(
+    batches_qs = filter_by_branch(InventoryBatch.objects.filter(
         Q(movements__movement_type='OPENING_BALANCE') |
         Q(batch_number__startswith='رصيد')
-    ).distinct().select_related('product', 'warehouse').order_by('-created_at')
+    ), request, 'warehouse__branch').distinct().select_related('product', 'warehouse').order_by('-created_at')
 
     if selected_warehouse:
         batches_qs = batches_qs.filter(warehouse=selected_warehouse)

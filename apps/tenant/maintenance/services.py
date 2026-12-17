@@ -126,15 +126,21 @@ def post_maintenance_journal(ticket, user) -> JournalEntry:
             lines=lines, user=user, source=ticket)
 
 
-def wip_report():
-    """«صيانة تحت التنفيذ»: the account's balance against the cost of the parts on open tickets."""
+def wip_report(user=None):
+    """«صيانة تحت التنفيذ»: the account's balance against the cost of the parts on open tickets — for a branch user his
+    branch's entries and tickets."""
     from django.db.models import Sum
     from apps.tenant.accounting.models import JournalItem
     from .models import MaintenanceTicket, TicketPart
     acc = _get_system_account('1146')
-    agg = JournalItem.objects.filter(account=acc, entry__status='POSTED').aggregate(d=Sum('debit'), c=Sum('credit'))
+    from apps.tenant.core.access import filter_by_user_branch
+    items, parts = JournalItem.objects.filter(account=acc, entry__status='POSTED'), TicketPart.objects.all()
+    if user is not None:
+        items = filter_by_user_branch(items, user, 'entry__branch')
+        parts = filter_by_user_branch(parts, user, 'ticket__branch')
+    agg = items.aggregate(d=Sum('debit'), c=Sum('credit'))
     ledger = (agg['d'] or Decimal('0')) - (agg['c'] or Decimal('0'))
-    open_parts = TicketPart.objects.exclude(ticket__status__in=MaintenanceTicket.CLOSED_STATUSES) \
+    open_parts = parts.exclude(ticket__status__in=MaintenanceTicket.CLOSED_STATUSES) \
         .exclude(ticket__status=MaintenanceTicket.STATUS_DONE, ticket__journal_entry__isnull=False)
     booked = open_parts.filter(wip_entry__isnull=False).aggregate(s=Sum('actual_cost'))['s'] or Decimal('0')
     unbooked = open_parts.filter(wip_entry__isnull=True, actual_cost__gt=0)

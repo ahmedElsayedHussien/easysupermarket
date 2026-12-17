@@ -1027,6 +1027,7 @@ def invoice_detail(request, invoice_id):
     open_session = POSSession.objects.filter(user=request.user, status=POSSession.OPEN).select_related('treasury').first()
     money_allowance = None
     return_refusal = return_branch_refusal(request, invoice) if not is_admin_user(request.user) else None
+    from .rep_shortage import is_shortage
     if invoice.status == Invoice.POSTED and invoice.invoice_type in (Invoice.SALE, Invoice.PURCHASE):
         from apps.tenant.invoicing.return_rules import money_refund_allowance
         money_allowance = money_refund_allowance(invoice)
@@ -1039,7 +1040,7 @@ def invoice_detail(request, invoice_id):
     context = {
         'invoice': invoice,
         'lines': lines,
-        'return_refusal': return_refusal,
+        'return_refusal': return_refusal, 'rep_shortage': is_shortage(invoice),
         'invoice_has_bonus': invoice.lines.filter(is_bonus=True).exists(),
         'is_fully_returned': is_fully_returned,
         'has_returns': has_returns,
@@ -2077,6 +2078,9 @@ def process_invoice_return(request, invoice_id):
             return JsonResponse({'status': 'error', 'message': other_branch}, status=403)
         if original_invoice.invoice_type not in [Invoice.SALE, Invoice.PURCHASE]:
             return JsonResponse({'status': 'error', 'message': 'لا يمكن إرجاع هذه الفاتورة.'})
+        from .rep_shortage import is_shortage
+        if is_shortage(original_invoice):
+            return JsonResponse({'status': 'error', 'message': 'دي فاتورة عجز مندوب — بتترجع من «تصحيح فاتورة عجز».'})
             
         return_type = Invoice.RETURN_SALE if original_invoice.invoice_type == Invoice.SALE else Invoice.RETURN_PURCHASE
         return_reason = None

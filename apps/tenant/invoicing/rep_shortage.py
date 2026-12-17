@@ -13,6 +13,7 @@ from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import F
 from django.utils import timezone
 
 from apps.tenant.core.money import money, unit
@@ -20,6 +21,15 @@ from apps.tenant.core.money import money, unit
 ZERO = Decimal('0')
 VAN, DAMAGED = 'VAN', 'DAMAGED'
 SOURCES = {VAN: 'العربية', DAMAGED: 'توالف العربية'}
+CORRECTION_REASON = 'RET_VAN_COUNT'
+
+
+def net_amount(field):
+    """``field`` of shortage documents added up: an invoice as it is, its correction (a return) taken off."""
+    from django.db.models import Case, DecimalField, When
+    from .models import Invoice
+    return Case(When(invoice_type=Invoice.RETURN_SALE, then=-1 * F(field)), default=F(field),
+                output_field=DecimalField(max_digits=18, decimal_places=2))
 
 
 def source_warehouse(rep, source):
@@ -124,23 +134,164 @@ def settle_shortages(invoice, unloading_line_ids):
     return lines
 
 
+# ---------------------------------------------------------------------------
+# تصحيح فاتورة عجز
+# ---------------------------------------------------------------------------
+
+def correction_reasons():
+    """Why a shortage is taken back: «غلط في جرد العربية» and the company's own reasons — not the customers' ones."""
+    from apps.tenant.core import reasons
+    reasons.system(CORRECTION_REASON)
+    theirs = {code for code, _, _ in reasons.DEFAULTS} - {CORRECTION_REASON}
+    return [r for r in reasons.choices(reasons.RETURN, own_screens=True) if r.code not in theirs]
+
+
+def shortage_day(invoice):
+    """The rep's day a shortage invoice (or a correction of it) belongs to: the one whose close made it, else the day
+    of its date; None when he has no such day."""
+    from .models import Invoice, RepDay, RepDayEvent
+    if invoice.invoice_type == Invoice.RETURN_SALE and invoice.parent_invoice_id:
+        invoice = invoice.parent_invoice
+    event = RepDayEvent.objects.filter(kind=RepDayEvent.SHORTAGE_INVOICE, invoice=invoice).select_related('day').first()
+    return event.day if event else RepDay.objects.filter(rep=invoice.sales_rep_id, date=invoice.date).first()
+
+
+def _charged_loans(rep, since):
+    """The loans the rep's hand-overs since then charged him with (post_handover), oldest first, locked."""
+    from django.db.models import Q
+    from apps.tenant.hr.models import EmployeeLoan
+    from .models import RepCashHandover
+    numbers = list(RepCashHandover.objects.filter(rep=rep, created_at__gte=since, shortage_charged__gt=0)
+                   .order_by('id').values_list('number', flat=True))
+    mine = Q(pk__in=[])
+    for number in numbers:
+        label = f'عجز توريد المندوب {number}'
+        mine |= Q(reason=label) | Q(reason__startswith=label + ' ')
+    return list(EmployeeLoan.objects.select_for_update(of=('self',)).filter(
+        mine, employee=rep.employee, source=EmployeeLoan.SHORTAGE, status=EmployeeLoan.ACTIVE).order_by('id'))
+
+
+def _lower_debt(rep, shortage_invoice, correction, user):
+    """The correction gives its value back out of the rep's cash box. When he handed cash over since the shortage, the
+    money is not (all) there: what was charged to him is taken off his loan, and what neither the loan nor his box
+    covers becomes his due on 1135 — brought to the box by one entry (Dr box / Cr 1135) before the return takes it.
+    Returns {'loan', 'due'}."""
+    from django.db.models import Sum
+    from apps.tenant.accounting.posting import post_entry
+    from apps.tenant.hr.loan_services import EMPLOYEES_ACCOUNT_CODE
+    from apps.tenant.hr.models import EmployeeLoan
+    from apps.tenant.services.journal_service import _get_system_account
+    from .van_services import cash_balance, cash_left_since, posted_at, rep_name
+    total, out = correction.total_amount, {'loan': ZERO, 'due': ZERO}
+    if cash_left_since(rep, shortage_invoice):
+        for loan in _charged_loans(rep, posted_at(shortage_invoice)):
+            # a draft payroll's instalment counts too: it may be approved as it is
+            room = loan.amount - (loan.deductions.aggregate(s=Sum('amount'))['s'] or ZERO)
+            part = min(room, total - out['loan'])
+            if part <= 0:
+                continue
+            loan.amount -= part
+            loan.monthly_installment = min(loan.monthly_installment, loan.amount)
+            loan.reason = f'{loan.reason} (نزل {part:.2f} بالتصحيح {correction.invoice_number})'[:255]
+            if loan.remaining <= 0:
+                loan.status = EmployeeLoan.SETTLED
+            loan.save(update_fields=['amount', 'monthly_installment', 'reason', 'status'])
+            out['loan'] += part
+    left = total - out['loan']
+    out['due'] = max(left - max(money(cash_balance(rep)), ZERO), ZERO)
+    moved = out['loan'] + out['due']
+    if moved > 0:
+        label = f'تصحيح فاتورة العجز {shortage_invoice.invoice_number} — مديونية المندوب {rep_name(rep)}'
+        # its own entry, the rep's: cancelling the correction later leaves the debt in his box (the money it returns)
+        post_entry(date=timezone.localdate(), reference=f'{correction.invoice_number}-REP', description=label, lines=[
+            (rep.treasury.ensure_account(), moved, ZERO, label),
+            (_get_system_account(EMPLOYEES_ACCOUNT_CODE), ZERO, moved, label)], user=user, source=rep,
+            kind='EMPLOYEE_LOAN', branch=shortage_invoice.branch_id)
+    return out
+
+
+def correct_shortage_invoice(invoice, quantities, reason, user=None):
+    """«تصحيح فاتورة عجز»: a return on a posted shortage invoice — ``quantities`` {line id: how many}, at most what is
+    left on the line, at the line's own price. The goods come back to the store the invoice took them from at the cost
+    they left at, and the rep owes that much less (_lower_debt) — after a hand-over too, and without opening the day:
+    it is written on the invoice's day as a change after the close. Returns (the return, what _lower_debt says)."""
+    from apps.tenant.accounting.models import Treasury
+    from apps.tenant.core import reasons
+    from apps.tenant.inventory.stock_value import stock_operation
+    from apps.tenant.services.invoice_service import confirm_invoice
+    from .line_taxes import apply_invoice_taxes
+    from .models import Invoice, RepDay, RepDayEvent, SalesRep, UnloadingOrderLine
+    from .rep_day import log
+    from .return_rules import add_return_line
+    from .van_services import _dec
+    reasons.check(reasons.RETURN, reason, f'تصحيح فاتورة العجز {invoice.invoice_number}')
+    try:
+        with transaction.atomic(), stock_operation(reference=f'correct shortage invoice #{invoice.pk}'):
+            SalesRep.objects.select_for_update().filter(pk=invoice.sales_rep_id).first()     # his row first, always
+            invoice = Invoice.objects.select_for_update(of=('self',)).select_related(
+                'partner', 'sales_rep__employee', 'sales_rep__treasury').get(pk=invoice.pk)
+            rep = invoice.sales_rep
+            if not is_shortage(invoice) or invoice.invoice_type != Invoice.SALE or invoice.status != Invoice.POSTED:
+                raise ValidationError('التصحيح لفاتورة عجز مندوب مرحّلة بس.')
+            Treasury.objects.select_for_update().filter(pk=rep.treasury_id).first()          # no hand-over meanwhile
+            back = Invoice.objects.create(
+                source=invoice.source, invoice_type=Invoice.RETURN_SALE, payment_type=Invoice.CASH,
+                partner=invoice.partner, sales_rep=rep, branch=invoice.branch, warehouse=invoice.warehouse,
+                treasury=rep.treasury, status=Invoice.DRAFT, date=timezone.localdate(), cashier=user,
+                parent_invoice=invoice, discount_percentage=invoice.discount_percentage, return_reason=reason,
+                notes=f'تصحيح فاتورة العجز {invoice.invoice_number}', rounding_amount=ZERO)
+            products = []
+            for line_id, raw in quantities.items():
+                qty = _dec(raw, 'كمية التصحيح')
+                if qty:
+                    products.append(add_return_line(back, line_id, qty).product)
+            if not products:
+                raise ValidationError('اكتب كمية لصنف واحد على الأقل.')
+            apply_invoice_taxes(back)                           # each line copies its original line's
+            back.paid_cash = back.total_amount
+            back.save(update_fields=['paid_cash', 'updated_at'])
+            lowered = _lower_debt(rep, invoice, back, user)
+            back = confirm_invoice(back.id)
+            # nothing of the product is missing any more: the unloading shortage it settled is open again
+            gone = [p.pk for p in products if not invoice.lines.filter(
+                product=p, quantity__gt=F('returned_quantity')).exists()]
+            UnloadingOrderLine.objects.filter(shortage_invoice=invoice, product__in=gone).update(shortage_invoice=None)
+            day = shortage_day(invoice)
+            if day is not None and day.status == RepDay.CLOSED:
+                log(day, RepDayEvent.AFTER_CLOSE, user,
+                    f'تصحيح فاتورة العجز {invoice.invoice_number} بالمرتجع {back.invoice_number} بمبلغ '
+                    f'{back.total_amount:.2f} ({reason.name}): ' + '، '.join(
+                        f'{ln.product.name} × {ln.quantity.normalize():f}'
+                        for ln in back.lines.select_related('product')), invoice=back)
+    except ValueError as e:
+        raise ValidationError(str(e))
+    return back, lowered
+
+
+def is_shortage(invoice):
+    return bool(invoice.partner_id and invoice.partner.is_rep_shortage and invoice.sales_rep_id)
+
+
 def report(date_from, date_to, reps=None):
-    """Shortage invoices per rep in [date_from, date_to], van and damaged store apart — ONE grouped query.
+    """Shortage invoices per rep in [date_from, date_to], van and damaged store apart, less their corrections (at the
+    correction's date) — ONE grouped query.
     [{rep, van_n, van_total, damaged_n, damaged_total, n, total}] ordered by the total, largest first."""
-    from django.db.models import Count, DecimalField, F, Q, Sum, Value
+    from django.db.models import Count, DecimalField, Q, Sum, Value
     from django.db.models.functions import Coalesce
     from .models import Invoice, SalesRep
     money_field = DecimalField(max_digits=18, decimal_places=2)
-    qs = Invoice.objects.filter(status=Invoice.POSTED, invoice_type=Invoice.SALE, partner__is_rep_shortage=True,
-                                sales_rep__isnull=False, date__gte=date_from, date__lte=date_to)
+    qs = Invoice.objects.filter(status=Invoice.POSTED, invoice_type__in=[Invoice.SALE, Invoice.RETURN_SALE],
+                                partner__is_rep_shortage=True, sales_rep__isnull=False, date__gte=date_from,
+                                date__lte=date_to)
     if reps is not None:
         qs = qs.filter(sales_rep__in=reps)
     damaged = Q(warehouse_id=F('sales_rep__van_damaged_warehouse_id'))
+    sale, net = Q(invoice_type=Invoice.SALE), net_amount('total_amount')
     rows = list(qs.order_by().values('sales_rep').annotate(
-        damaged_n=Count('id', filter=damaged),
-        damaged_total=Coalesce(Sum('total_amount', filter=damaged), Value(ZERO), output_field=money_field),
-        n=Count('id'),
-        total=Coalesce(Sum('total_amount'), Value(ZERO), output_field=money_field)))
+        damaged_n=Count('id', filter=damaged & sale),
+        damaged_total=Coalesce(Sum(net, filter=damaged), Value(ZERO), output_field=money_field),
+        n=Count('id', filter=sale),
+        total=Coalesce(Sum(net), Value(ZERO), output_field=money_field)))
     by_id = SalesRep.objects.select_related('employee__user').in_bulk([r['sales_rep'] for r in rows])
     out = []
     for r in rows:
@@ -153,8 +304,9 @@ def report(date_from, date_to, reps=None):
 def before_cancel(invoice):
     """A shortage invoice is not cancelled once the rep handed cash over after it was posted (its money may be
     gone — handed over or charged to him), whatever his box holds now."""
-    if not (invoice.partner_id and invoice.partner.is_rep_shortage and invoice.sales_rep_id):
-        return
+    from .models import Invoice
+    if not is_shortage(invoice) or invoice.invoice_type != Invoice.SALE:
+        return                                   # a correction cancelled brings its money back into his box
     from apps.tenant.accounting.models import Treasury
     from .van_services import cash_left_since
     rep = invoice.sales_rep

@@ -712,6 +712,7 @@ class StockMovement(models.Model):
         verbose_name = _('حركة مخزون')
         verbose_name_plural = _('حركات المخزون')
         ordering = ['-created_at']
+        indexes = [models.Index(fields=['reference'], name='stockmovement_reference')]
 
     def __str__(self):
         return (

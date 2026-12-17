@@ -10,10 +10,15 @@ carries an id, GET and POST, with a document of branch A. The only right answers
 A 200, a redirect that differs from the missing number's (the view found the document and refused for another reason:
 it never looked at the branch), or a single INSERT / UPDATE / DELETE on the company's tables = a failure.
 
+The lists are guarded the same way (ListTests): every page without an id is in LISTS (with branch-A documents the admin
+does see in it and the user of B does not, on the page and in its Excel) or in NOT_LISTS with the reason it lists no
+document of a branch; an unlisted one fails.
+
 A new URL with an id must be added to TARGETS (its branch-A document) or to COMPANY_WIDE with the reason it has no
 branch — an unlisted one fails. The documents come from the demo company (core.demo_data: three months of real work in
 «الفرع الرئيسي» and «فرع المعادي»), plus the kinds the demo does not make."""
 import datetime
+import io
 import re
 from decimal import Decimal as D
 
@@ -70,6 +75,23 @@ def id_urls():
     return out
 
 
+def plain_urls():
+    """The names of every URL of config.urls whose view is in apps/tenant and whose path carries no argument."""
+    out = set()
+
+    def walk(patterns, prefix, ns):
+        for p in patterns:
+            path = prefix + str(p.pattern)
+            if isinstance(p, URLResolver):
+                walk(p.url_patterns, path, f'{p.namespace}:' if p.namespace else ns)
+            elif isinstance(p, URLPattern) and '<' not in path:
+                view = getattr(p.callback, 'view_class', p.callback)
+                if view.__module__.startswith('apps.tenant'):
+                    out.add(ns + (p.name or ''))
+    walk(get_resolver('config.urls').url_patterns, '', '')
+    return out
+
+
 class Documents:
     """The branch-A documents the URLs are tried with (A = the demo's main branch)."""
 
@@ -90,6 +112,9 @@ class Documents:
         self.clerk = Employee.objects.filter(branch=self.a, role='CASHIER').first()
         self.clerk_user = self.clerk.user
         self.rep = SalesRep.objects.get(employee__branch=self.a)
+        for user, name in ((self.clerk_user, 'GUARD-CLERK'), (self.rep.employee.user, 'GUARD-REP')):
+            user.first_name, user.last_name = name, ''
+            user.save()
         self.money()
         self.assets()
         self.others()
@@ -97,7 +122,7 @@ class Documents:
 
     def money(self):
         from apps.tenant.accounting.models import (
-            Account, BankAccount, BankReconciliation, Cheque, Custody, EServiceTransaction, EWallet, Expense,
+            Account, BankAccount, BankReconciliation, Cheque, ChequeBook, Custody, EServiceTransaction, EWallet, Expense,
             InternalTransfer, JournalEntry, JournalItem, POSMachine, Voucher)
         a, today, acc = self.a, self.today, lambda code: Account.objects.get(code=code)
         self.bank = BankAccount.objects.create(name='بنك الفرع الرئيسي', branch=a)
@@ -105,6 +130,9 @@ class Documents:
         self.voucher = Voucher.objects.create(
             voucher_type=Voucher.RECEIPT, amount=D('10'), partner=self.customer, treasury=self.box, branch=a,
             account=self.customer.receivable_account, payment_method=Voucher.CASH, description='مسودة')
+        self.payment = Voucher.objects.create(
+            voucher_type=Voucher.PAYMENT, amount=D('10'), partner=self.supplier, treasury=self.box, branch=a,
+            account=self.supplier.payable_account, payment_method=Voucher.CASH, description='مسودة')
         self.expense = Expense.objects.create(branch=a, expense_account=acc('5241'), payment_account=self.box.account,
                                               amount=D('5'), description='مسودة')
         self.transfer = InternalTransfer.objects.create(
@@ -115,13 +143,13 @@ class Documents:
         JournalItem.objects.create(entry=self.entry, account=acc('3100'), debit=D('0'), credit=D('1'))
         received = dict(cheque_type='RECEIVABLE', amount=D('50'), received_date=today, due_date=today,
                         partner=self.customer, treasury=self.box, drawer_bank_name='بنك')
-        self.cheque_in = Cheque.objects.create(cheque_number='G-1', **received)
+        self.cheque_in = Cheque.objects.create(cheque_number='GUARD-CHQ-1', **received)
         self.cheque_in.action_receive()
-        self.cheque_bounced = Cheque.objects.create(cheque_number='G-2', **received)
+        self.cheque_bounced = Cheque.objects.create(cheque_number='GUARD-CHQ-2', **received)
         self.cheque_bounced.action_receive()
         Cheque.objects.get(pk=self.cheque_bounced.pk).action_bounce(bounce_reason='رصيد', bounce_date=today)
         self.cheque_out = Cheque.objects.create(
-            cheque_type='PAYABLE', cheque_number='G-3', amount=D('50'), received_date=today, due_date=today,
+            cheque_type='PAYABLE', cheque_number='GUARD-CHQ-3', amount=D('50'), received_date=today, due_date=today,
             partner=self.supplier, bank_account=self.bank)
         self.cheque_out.action_issue()
         self.reconciliation = BankReconciliation.objects.create(bank_account=self.bank, statement_date=today,
@@ -130,16 +158,18 @@ class Documents:
         self.eservice = EServiceTransaction.objects.create(
             transaction_type='CASH_IN', pos_machine=self.machine, treasury=self.box, principal_amount=D('10'))
         self.custody = Custody.objects.create(employee=self.clerk, treasury=self.box, amount=D('10'), purpose='عهدة')
+        self.cheque_book = ChequeBook.objects.create(bank_account=self.bank, book_number='GUARD-BOOK', start_number=1,
+                                                     end_number=9, current_number=1)
 
     def assets(self):
         from apps.tenant.accounting.models import Account, FixedAsset, Loan, LoanInstallment
         acc = lambda code: Account.objects.get(code=code)
         self.asset = FixedAsset.objects.create(
-            code='FA-G', name='أصل', branch=self.a, purchase_date=self.today, purchase_cost=D('100'),
+            code='GUARD-ASSET', name='أصل', branch=self.a, purchase_date=self.today, purchase_cost=D('100'),
             asset_account=acc('1215'), accumulated_depreciation_account=acc('1220'),
             depreciation_expense_account=acc('5220'))
         self.loan = Loan.objects.create(
-            code='LN-G', name='قرض', lender_name='بنك', branch=self.a, principal_amount=D('100'),
+            code='GUARD-LOAN', name='قرض', lender_name='بنك', branch=self.a, principal_amount=D('100'),
             total_amount=D('100'), start_date=self.today, first_due_date=self.today, loan_account=acc('2110'),
             interest_expense_account=acc('5241'))
         self.installment = LoanInstallment.objects.create(
@@ -147,29 +177,37 @@ class Documents:
 
     def others(self):
         from apps.tenant.accounting.models import StockValueAlert
-        from apps.tenant.hr.models import AttendanceImport, EmployeeLoan, LoanRequest
+        from apps.tenant.hr.models import AttendanceImport, EmployeeLoan, LeaveRequest, LeaveType, LoanRequest
         from apps.tenant.inventory.models import StockAdjustment
-        from apps.tenant.invoicing.models import LoadingOrder, PurchaseOrder, Quotation, UnloadingOrder
+        from apps.tenant.invoicing.models import LoadingOrder, PurchaseOrder, Quotation, UnloadingOrder, VanConditionChange
         from apps.tenant.maintenance.models import MaintenanceTicket, TicketPart
         from apps.tenant.rentals.models import Equipment, Rental
         a, today = self.a, self.today
         self.quotation = Quotation.objects.create(partner=self.customer, branch=a, warehouse=self.wh)
         self.po = PurchaseOrder.objects.create(number='PO-GUARD', supplier=self.supplier, branch=a, warehouse=self.wh)
-        self.alert = StockValueAlert.objects.create(date=today, gap=D('1'), warehouse=self.wh, product=self.product)
+        self.alert = StockValueAlert.objects.create(date=today, gap=D('1'), warehouse=self.wh, product=self.product,
+                                                    reference='GUARD-ALERT')
         self.loan_request = LoanRequest.objects.create(employee=self.clerk, amount=D('100'))
+        self.leave = LeaveRequest.objects.create(
+            employee=self.clerk, leave_type=LeaveType.objects.create(name='GUARD'), start_date=today, end_date=today,
+            reason='GUARD-LEAVE')
         self.employee_loan = EmployeeLoan.objects.create(
             employee=self.clerk, amount=D('100'), monthly_installment=D('100'), start_year=today.year,
             start_month=today.month, treasury=self.box)
         self.attendance_import = AttendanceImport.objects.create(
-            file_name='a.xlsx', file_hash='g' * 10, date_from=today, date_to=today, created_by=self.clerk_user)
-        self.adjustment = StockAdjustment.objects.create(adjustment_type='OUT', warehouse=self.wh, reason='مسودة')
-        self.ticket = MaintenanceTicket.objects.create(branch=a, customer=self.customer, device_model='جهاز',
+            file_name='guard-a.xlsx', file_hash='g' * 10, date_from=today, date_to=today, created_by=self.clerk_user)
+        self.adjustment = StockAdjustment.objects.create(adjustment_type='OUT', warehouse=self.wh, reason='GUARD-ADJ')
+        self.ticket = MaintenanceTicket.objects.create(branch=a, customer=self.customer, device_model='GUARD-DEVICE',
                                                        issue_description='عطل')
         self.part = TicketPart.objects.create(ticket=self.ticket, product=self.product, warehouse=self.wh,
-                                              quantity=D('1'), selling_price=D('5'))
-        equipment = Equipment.objects.create(name='خلاطة', code='EQ-G', daily_rate=D('10'))
-        self.rental = Rental.objects.create(equipment=equipment, customer=self.customer, days_rented=1, start_date=today,
+                                              quantity=D('1'), selling_price=D('5'), actual_cost=D('2'))
+        equipment = Equipment.objects.create(name='GUARD-MIXER', code='EQ-G', daily_rate=D('10'))
+        self.rental = Rental.objects.create(equipment=equipment, customer=self.customer, days_rented=1,
+                                            start_date=today - datetime.timedelta(days=5),
                                             payment_method='CASH', treasury=self.box)
+        self.van_change = VanConditionChange.objects.create(
+            rep=self.rep, kind=VanConditionChange.RESTORE_SOUND, product=self.product, quantity=D('1'),
+            reason='GUARD-VAN')
         self.loading = LoadingOrder.objects.create(number='LO-GUARD', rep=self.rep, from_warehouse=self.wh,
                                                    to_warehouse=self.rep.van_warehouse)
         self.unloading = UnloadingOrder.objects.create(number='UO-GUARD', rep=self.rep, to_warehouse=self.wh,
@@ -189,6 +227,9 @@ class Documents:
         self.pos_sale = self.invoice(invoice_type='SALE', pos_session__isnull=False)
         self.rep_sale = self.invoice(invoice_type='SALE', source='REP_APP')
         self.rep_day = self.rep.days.filter(status='CLOSED').first()
+        from apps.tenant.invoicing.rep_shortage import create_shortage_invoice, stock_rows
+        row = stock_rows(self.rep, 'VAN')[0]
+        self.shortage = create_shortage_invoice(self.rep, 'VAN', [{'product_id': row['product'].pk, 'qty': 1}])
         self.sale_entry = self.sale.journal_entry
         self.log = EInvoiceLog.objects.filter(invoice__branch=self.a).order_by('-pk').first()
         self.shift = POSSession.objects.filter(branch=self.a).order_by('-pk').first()
@@ -205,6 +246,24 @@ class Documents:
     def invoice(self, **kw):
         from apps.tenant.invoicing.models import Invoice
         return Invoice.objects.filter(branch=self.a, status='POSTED', **kw).order_by('-pk').first()
+
+    def marks(self):
+        """{attribute: what a page shows of that branch-A document} — numbers and names found nowhere else."""
+        fields = {
+            'invoice_number': 'sale purchase service sale_return pos_sale rep_sale shortage',
+            'voucher_number': 'voucher payment', 'expense_number': 'expense', 'transfer_number': 'transfer',
+            'reference': 'entry sale_entry alert', 'cheque_number': 'cheque_in cheque_bounced cheque_out',
+            'book_number': 'cheque_book', 'transaction_number': 'eservice', 'code': 'asset loan',
+            'number': 'custody po loading unloading stock_transfer', 'quotation_number': 'quotation',
+            'reason': 'adjustment leave van_change', 'device_model': 'ticket', 'file_name': 'attendance_import'}
+        out = {attr: str(getattr(getattr(self, attr), field)) for field, attrs in fields.items() for attr in attrs.split()}
+        return {**out, 'clerk': 'GUARD-CLERK', 'rep': 'GUARD-REP'}
+
+    def names(self):
+        """Names other branches may rightly meet elsewhere (the chart of accounts, a transfer's other side, the
+        company's equipment): looked for only on the pages that list them."""
+        return {'box': self.box.name, 'bank': self.bank.name, 'ewallet': self.ewallet.name, 'machine': self.machine.name,
+                'wh': self.wh.name, 'rental': 'GUARD-MIXER'}
 
 
 # --- the documents of each URL: the path's arguments, by the names of the Documents' attributes -----------------------
@@ -240,6 +299,7 @@ TARGETS = {
     **urls('invoicing', 'loading_detail loading_print rep_app_loading_order', pk('loading')),
     **urls('invoicing', 'unloading_detail rep_app_unloading_order', pk('unloading')),
     **urls('invoicing', 'rep_day_detail rep_day_print', pk('rep_day')),
+    **urls('invoicing', 'rep_shortage_correct', pk('shortage')),
     **urls('invoicing', 'rep_app_invoice', pk('rep_sale')),
     **urls('invoicing', 'purchase_order_detail', pk('po')),
     **urls('invoicing', 'confirm_invoice process_invoice_return invoice_detail update_invoice_payment_method '
@@ -297,6 +357,130 @@ BODIES = {
     'invoicing:process_invoice_return': {'items': [{'line_id': 1, 'quantity': '1'}], 'payment_type': 'CREDIT'},
 }
 REP_APP = [n for n in TARGETS if n.startswith('invoicing:rep_app_')]
+
+# --- the lists: {url: the branch-A documents the admin finds in it and the user of B must not} -------------------------
+LISTS = {
+    # sales, purchases, shifts
+    'invoicing:sales_invoice_list': 'sale pos_sale shortage rep',
+    'invoicing:purchase_invoice_list': 'purchase', 'invoicing:purchase_order_list': 'po',
+    'invoicing:quotation_list': 'quotation', 'invoicing:recent_transactions_api': 'shortage',
+    'core:report_sales_detailed': 'sale pos_sale shortage sale_return', 'core:report_sales_returns': 'sale_return',
+    'core:report_detailed_purchases': 'purchase', 'core:report_sales_users': 'clerk rep', 'core:report_shifts': 'clerk',
+    'core:admin_dashboard': 'shortage clerk',
+    'einvoicing:invoice_approval_list': 'shortage', 'einvoicing:invoice_history': 'service',
+    'core:report_einvoicing': 'service',
+    # the sales reps
+    'invoicing:rep_list': 'rep', 'invoicing:rep_days': 'rep', 'invoicing:rep_dashboard': 'rep',
+    'invoicing:rep_dashboard_data': 'rep', 'invoicing:rep_aging': 'rep', 'invoicing:rep_visits_report': 'rep',
+    'invoicing:rep_shortage_report': 'rep', 'invoicing:rep_shortage_invoice': 'rep', 'invoicing:handover_list': 'rep',
+    'invoicing:loading_list': 'loading', 'invoicing:unloading_list': 'unloading',
+    'invoicing:van_condition_changes': 'van_change', 'core:rep_credit_limits': 'rep',
+    # money
+    'accounting:receipt_list': 'voucher', 'accounting:payment_list': 'payment', 'accounting:expense_list': 'expense',
+    'accounting:transfer_list': 'transfer', 'accounting:cheque_list': 'cheque_in cheque_bounced cheque_out',
+    'accounting:cheque_book_list': 'cheque_book', 'accounting:cheque_payable_create': 'cheque_book',
+    'accounting:custody_list': 'custody', 'accounting:journal_list': 'entry sale_entry',
+    'accounting:accounting_dashboard': 'cheque_out', 'accounting:liquidity_dashboard': 'shortage',
+    'accounting:pending_settlements': 'cheque_in cheque_out rep', 'accounting:eservice_dashboard': 'eservice',
+    'accounting:eservice_history': 'eservice', 'accounting:stock_value_alerts': 'alert',
+    'accounting:treasury_list': 'box', 'accounting:bank_list': 'bank', 'accounting:ewallet_list': 'ewallet',
+    'accounting:pos_machine_list': 'machine', 'accounting:bank_reconciliation_list': 'bank',
+    'accounting:fixed_asset_list': 'asset', 'accounting:fixed_asset_depreciation_run': 'asset',
+    'accounting:loan_list': 'loan', 'core:report_fixed_assets': 'asset', 'core:report_loans': 'loan',
+    'core:report_cash_vouchers': 'voucher payment', 'core:report_liquidity_transfers': 'transfer',
+    'core:report_liquidity_position': 'box bank ewallet',
+    # stock
+    'inventory:adjustment_list': 'adjustment', 'inventory:stock_transfer_list': 'stock_transfer',
+    'inventory:dashboard': 'adjustment', 'inventory:warehouse_list': 'wh', 'inventory:opening_stock_list': 'wh',
+    'inventory:stock_list': 'wh', 'core:report_item_movement': 'stock_transfer shortage',
+    'core:report_warehouse_stock': 'wh',
+    # people, maintenance, rentals, the log
+    'hr:employee_list': 'clerk rep', 'hr:attendance_manage': 'clerk rep',
+    'hr:attendance_import': 'attendance_import', 'hr:leave_list': 'leave', 'hr:loan_list': 'clerk',
+    'hr:payroll_list': 'clerk rep', 'core:user_list': 'clerk rep',
+    'core:audit_log': 'voucher expense asset loan adjustment clerk',
+    'maintenance:ticket_list': 'ticket', 'maintenance:wip_report': 'ticket',
+    'rentals:rental_list': 'rental', 'rentals:rental_reports': 'rental', 'rentals:report_overdue_rentals': 'rental',
+    'rentals:report_detailed_rentals': 'rental', 'rentals:report_detailed_rentals_excel': 'rental',
+}
+
+_FORM = 'شاشة إدخال مش قايمة مستندات'
+_COMPANY = 'بيانات على مستوى الشركة، ملهاش فرع'
+_PARTNERS = 'العملاء والموردين على مستوى الشركة: رصيد الطرف واحد في كل الفروع'
+_SUMS = 'أرقام مجمّعة (أصناف / حسابات)، مفيهاش أرقام مستندات'
+_ADMIN = 'للإدارة بس: مستخدم الفرع بيتحوّل منها'
+_ACTION = 'أمر أو خطوة: من غير بيانات بترد برسالة أو تحويل، مش بقايمة'
+_LOOKUP = 'بحث للشاشات: أصناف وعملاء وأسعار، مش مستندات'
+_OWN = 'شاشة الشخص نفسه: بياناته هو بس'
+NOT_LISTS = {
+    **urls('accounting', 'account_create bank_create cheque_book_create cheque_receivable_create eservice_rule_create '
+                         'ewallet_create expense_create fixed_asset_create journal_create loan_create payment_create '
+                         'payment_method_create pos_machine_create receipt_create transfer_create treasury_create', _FORM),
+    **urls('accounting', 'account_mapping chart_of_accounts eservice_center eservice_rule_list fiscal_years intermediaries '
+                         'payment_method_list tax_types', _COMPANY),
+    **urls('accounting', 'fixed_asset_register_vs_ledger tax_settlement', _SUMS),
+    **urls('accounting', 'account_reactivations_seen eservice_commission setup_default_accounts', _ACTION),
+    **urls('accounting', 'partner_open_invoices', 'فواتير الطرف المفتوحة: من غير طرف بترجع فاضية (وبتتفلتر بالفرع)'),
+    **urls('advanced_reports', 'index statements statements_ratios', _SUMS),
+    **urls('advanced_reports', 'save statements_apply_defaults statements_save', _ACTION),
+    **urls('core', 'branch_create reason_list', _COMPANY), **urls('core', 'branch_list', 'قايمة الفروع نفسها'),
+    **urls('core', 'main_screen reports_index alerts_api', 'روابط وعدّادات، مفيهاش أرقام مستندات'),
+    **urls('core', 'pwa_manifest pwa_sw', 'ملفات التطبيق'),
+    **urls('core', 'branch_status_api encryption_key settings_dashboard system_settings user_create '
+                   'warehouses_by_branch_api report_balance_sheet report_cash_flow report_customer_debts report_expenses '
+                   'report_general_ledger report_income_statement report_partners report_supplier_debts '
+                   'report_trial_balance', _ADMIN),
+    **urls('core', 'database_backup database_backup_create database_backup_restore database_backup_copy_dir',
+           'النسخ الاحتياطي: لمدير النظام بس (test_backup_restore_safety)'),
+    **urls('core', 'report_customer_balances report_supplier_balances', _PARTNERS),
+    **urls('core', 'report_inventory_turnover report_inventory_valuation report_item_profitability report_low_stock '
+                   'report_overstock report_period_purchases report_product_expiry report_product_purchases '
+                   'report_purchase_price_variation report_sales_analysis report_sales_period '
+                   'report_sales_product report_slow_moving report_taxes report_treasury report_user_purchases '
+                   'report_wastage report_purchase_returns', _SUMS),
+    **urls('core', 'report_batch_trace', 'من غير رقم تشغيلة بتفتح فاضية'),
+    **urls('einvoicing', 'egs_codes tax_settings received_documents', 'بيانات ملف الشركة الضريبي، مش فرع'),
+    **urls('einvoicing', 'api_pending', 'واجهة برنامج التوقيع: بتوكن الشركة مش بمستخدم (test_tenant_isolation)'),
+    **urls('einvoicing', 'refresh_all_eta_status reject_received_document sync_eta_documents', _ACTION),
+    **urls('hr', 'api_attendance_check payroll_pay payroll_process', _ACTION),
+    **urls('hr', 'attendance_dashboard my_portal', _OWN),
+    **urls('hr', 'attendance_report', 'أرقام حضور لكل موظف (الديمو مفيهوش أيام شغل في الشهر ده)، وموظفين الفرع متغطيين '
+                                      'في hr:employee_list و hr:attendance_manage'), **urls('hr', 'payroll_tax_settings', _COMPANY),
+    **urls('inventory', 'adjustment_create product_bulk_import product_create stocktake transfer_stock uom_create '
+                        'warehouse_create category_create', _FORM),
+    **urls('inventory', 'category_list product_list uom_list product_template_download', _COMPANY),
+    **urls('inventory', 'stocktake_sheet', 'كشف جرد أصناف المخزن، مش مستندات'),
+    **urls('inventory', 'api_products api_stock_level api_warehouse_stock', _LOOKUP),
+    **urls('invoicing', 'office_sale_create purchase_invoice purchase_order_create purchase_order_suggest '
+                        'quotation_create sales_return_no_invoice', _FORM),
+    **urls('invoicing', 'get_available_serials get_product_last_prices office_sale_customer office_sale_customers '
+                        'office_sale_products office_sale_quote office_sale_serials product_by_barcode', _LOOKUP),
+    **urls('invoicing', 'complete_sale', _ACTION),
+    **urls('invoicing', 'pos pos_close_shift pos_open_shift pos_shift_stats_api shift_report', _OWN),
+    **urls('invoicing', 'rep_app_customers rep_app_day rep_app_due rep_app_end_day rep_app_home rep_app_loading '
+                        'rep_app_sell rep_app_stock rep_app_unloading rep_app_visits', _OWN),
+    **urls('invoicing', 'rep_customer_assignment', _PARTNERS),
+    **urls('maintenance', 'commission_report', 'عمولة كل موظف مجمّعة، مفيهاش أرقام مستندات'),
+    **urls('maintenance', 'commission_rules', _COMPANY), **urls('maintenance', 'ticket_create', _FORM),
+    **urls('partners', 'aging_report customer_list dashboard partner_ledger_index supplier_list', _PARTNERS),
+    **urls('partners', 'partner_create', _FORM),
+    **urls('pricing', 'api_customer_prices api_resolve_price', _LOOKUP),
+    **urls('pricing', 'pricelist_create promotion_create sector_create', _FORM),
+    **urls('pricing', 'pricelist_list promotion_list promotion_report sector_list', _COMPANY),
+    **urls('rentals', 'equipment_create rental_create', _FORM),
+    **urls('rentals', 'equipment_list report_equipment_utilization', 'المعدات على مستوى الشركة (عقد الإيجار هو اللي له فرع)'),
+}
+# a name of branch A a page rightly shows to everybody, with its reason
+SHOWN = {
+    'invoicing:rep_customer_assignment': {'rep'},       # the customer is the company's, and his rep is on his card
+    'maintenance:ticket_create': {'clerk', 'rep'},      # the technician may come from any branch
+    'rentals:rental_reports': {'rental'},               # the company's equipment (its revenue is the branch's)
+    'rentals:report_detailed_rentals': {'rental'},      # the equipment filter: the company's equipment
+}
+# an Excel with no row of the demo's documents (what the page shows is in its filters), with the reason
+EMPTY_EXCEL = {'invoicing:rep_visits_report': 'المندوب ملوش خط سير في الديمو، فمفيش زيارات'}
+NOT_OPENED = [n for n in NOT_LISTS if 'backup' in n]    # a backup is not something a test starts
+
 
 # what is written on every request, whatever the page: the session, the login time
 HOUSEKEEPING = re.compile(r'django_session|"auth_user" SET "last_login"|axes_')
@@ -387,3 +571,71 @@ class BranchWallTests(TestCase):
         for url in (reverse('invoicing:invoice_detail', args=[sale.pk]), reverse('core:report_shift_detail', args=[shift.pk]),
                     reverse('accounting:journal_detail', args=[sale.journal_entry_id])):
             self.assertEqual(self.client.get(url).status_code, 200, url)
+
+    # --- the lists --------------------------------------------------------------------------------------------------
+    def test_every_page_without_an_id_is_listed_once(self):
+        names = plain_urls()
+        self.assertGreater(len(names), 200)                                   # really walking the site
+        listed, both = set(LISTS) | set(NOT_LISTS), set(LISTS) & set(NOT_LISTS)
+        self.assertEqual((sorted(names - listed), sorted(listed - names), sorted(both)), ([], [], []),
+                         'صفحة مش متسجّلة (لو قايمة مستندات زوّدها في LISTS بمستند من فرع تاني، وإلا في NOT_LISTS بسبب) / '
+                         'متسجّلة ومش موجودة / متسجّلة في الاتنين')
+
+    def read(self, name):
+        """(the page's text, its exports' text or None) as the logged-in user sees them since the demo began; a page
+        that does not open (a refusal, a redirect) is ''."""
+        since = self.docs.today - datetime.timedelta(days=200)
+        period = {k: since.isoformat() for k in ('from', 'date_from', 'start_date')}
+        page, exports = self.text(name, period), None
+        for param in sorted(set(re.findall(r'\bexport=(\w+)', page)) | set(re.findall(
+                r'name="export"[^>]*value="(\w+)"', page))):
+            exports = (exports or '') + self.text(name, {**period, 'export': param})
+        return page, exports
+
+    def text(self, name, query):
+        with transaction.atomic():
+            r = self.client.get(reverse(name), query)
+            transaction.set_rollback(True)
+        self.assertLess(r.status_code, 500, f'{name} {query}')
+        if r.status_code != 200:
+            return ''
+        body = b''.join(r.streaming_content) if r.streaming else r.content
+        kind = r.headers.get('Content-Type', '')
+        if 'sheet' in kind:
+            import openpyxl
+            book = openpyxl.load_workbook(io.BytesIO(body), read_only=True)
+            return '\n'.join(str(c) for ws in book for row in ws.iter_rows(values_only=True) for c in row if c is not None)
+        if 'json' in kind:
+            return str(r.json())
+        return body.decode('utf-8-sig', 'ignore')
+
+    @staticmethod
+    def found(marks, text):
+        return {k for k, v in marks.items() if re.search(rf'(?<![\w-]){re.escape(v)}(?![\w-])', text)}
+
+    def test_the_admin_finds_the_documents_in_the_lists(self):
+        """The other half of the next test: what it looks for really is in those pages, and in their Excel."""
+        login(self.client, make_user('boss', role='ADMIN', branch=self.docs.a))
+        everything, missing = {**self.docs.marks(), **self.docs.names()}, []
+        for name, marks in LISTS.items():
+            page, exports = self.read(name)
+            wanted = {m: everything[m] for m in marks.split()}
+            lost = set(wanted) - self.found(wanted, page + '\n' + (exports or ''))
+            excel_too = exports is not None and name not in EMPTY_EXCEL
+            if lost or not self.found(wanted, page) or (excel_too and not self.found(wanted, exports)):
+                missing.append(f'{name}: {sorted(lost) or "في الصفحة أو في الـ Excel بس"}')
+        self.assertEqual(missing, [], 'مستندات مش ظاهرة للأدمن في قايمتها:\n' + '\n'.join(missing))
+
+    def test_a_branch_manager_sees_no_document_of_another_branch(self):
+        """Every page of the site and its Excel, not the lists only: nothing of branch A anywhere."""
+        marks, names, leaks = self.docs.marks(), self.docs.names(), []
+        for user, pages in ((self.user, [n for n in {**LISTS, **NOT_LISTS} if ':rep_app_' not in n and n not in NOT_OPENED]),
+                            (self.rep_user, [n for n in NOT_LISTS if ':rep_app_' in n])):
+            login(self.client, user)
+            for name in pages:
+                page, exports = self.read(name)
+                own = {m: names[m] for m in LISTS.get(name, '').split() if m in names}
+                for where, text in (('الصفحة', page), ('Excel', exports or '')):
+                    leaks += [f'{name} ({where}): {mark}'
+                              for mark in sorted(self.found({**marks, **own}, text) - SHOWN.get(name, set()))]
+        self.assertEqual(leaks, [], 'مستخدم فرع شاف مستند فرع تاني:\n' + '\n'.join(leaks))

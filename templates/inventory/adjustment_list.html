@@ -19,13 +19,17 @@
     </div>
 
     <!-- Search Form -->
-    <form method="get" style="margin-bottom: 1.5rem; display: flex; gap: 0.5rem; max-width: 480px;">
-        <input type="text" name="q" value="{{ query|default:'' }}" class="form-control" placeholder="🔍 بحث باسم المنتج، الباركود، السبب، أو المستودع..." style="background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(255, 255, 255, 0.15); color: #fff; border-radius: 8px; padding: 0.5rem 1rem;">
+    <form method="get" style="margin-bottom: 1rem; display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: end;">
+        <input type="text" name="q" value="{{ query|default:'' }}" class="form-control" placeholder="🔍 المنتج، الباركود، السبب، أو المستودع..." aria-label="بحث" style="max-width: 320px;">
+        <select name="type" class="form-control" aria-label="النوع" style="max-width: 190px;"><option value="">كل الأنواع</option>{% for k, v in kinds %}<option value="{{ k }}"{% if k == kind %} selected{% endif %}>{{ v }}</option>{% endfor %}</select>
+        <select name="status" class="form-control" aria-label="الحالة" style="max-width: 140px;"><option value="">كل الحالات</option>{% for k, v in statuses %}<option value="{{ k }}"{% if k == status %} selected{% endif %}>{{ v }}</option>{% endfor %}</select>
+        <input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}" class="form-control" aria-label="من تاريخ" style="max-width: 160px;">
+        <input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}" class="form-control" aria-label="إلى تاريخ" style="max-width: 160px;">
         <button type="submit" class="btn-orange" style="padding: 0.5rem 1.2rem; border-radius: 8px;">بحث</button>
-        {% if query %}
-        <a href="{% url 'inventory:adjustment_list' %}" class="btn-ghost" style="padding: 0.5rem 1rem; border-radius: 8px;" title="إلغاء البحث">إلغاء</a>
-        {% endif %}
+        <button type="submit" name="export" value="excel" class="btn-ghost" style="padding: 0.5rem 1rem; border-radius: 8px;">📊 Excel</button>
+        {% if query or kind or status or date_from or date_to %}<a href="{% url 'inventory:adjustment_list' %}" class="btn-ghost" style="padding: 0.5rem 1rem; border-radius: 8px;">إلغاء</a>{% endif %}
     </form>
+    <p style="color: #cbd5e1; margin: 0 0 1rem;">{{ total_count }} تسوية — زيادة بالتكلفة: <b style="color: #2ed573;">{{ totals.value_in|floatformat:"2g" }}</b> · نقص بالتكلفة: <b style="color: #ff4757;">{{ totals.value_out|floatformat:"2g" }}</b> · الصافي: <b style="color: #00e5ff;" dir="ltr">{{ totals.net|floatformat:"2g" }}</b> <small style="color: #94a3b8;">(المرحّل بس)</small></p>
 
     <div class="data-table-container">
         <table class="data-table">
@@ -37,6 +41,7 @@
                     <th>المستودع</th>
                     <th>التاريخ</th>
                     <th>السبب</th>
+                    <th>القيمة بالتكلفة</th>
                     <th style="text-align: center;">الحالة</th>
                     <th style="text-align: center;">إجراءات</th>
                 </tr>
@@ -87,6 +92,7 @@
                     <td>{{ adj.warehouse.name }}</td>
                     <td class="en">{{ adj.date|date:"Y-m-d" }}</td>
                     <td title="{{ adj.reason }}" style="max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{ adj.reason }}</td>
+                    <td class="en" dir="ltr">{% if adj.value_in %}<span style="color: #2ed573;">+{{ adj.value_in|floatformat:"2g" }}</span>{% endif %} {% if adj.value_out %}<span style="color: #ff4757;">−{{ adj.value_out|floatformat:"2g" }}</span>{% endif %}{% if not adj.value_in and not adj.value_out %}—{% endif %}</td>
                     <td style="text-align: center;">
                         {% if adj.status == 'DRAFT' %}
                         <span class="badge-status badge-warning">مسودة</span>
@@ -120,7 +126,7 @@
                 </tr>
                 {% empty %}
                 <tr>
-                    <td colspan="8" style="text-align: center; padding: 2rem; color: #94a3b8;">
+                    <td colspan="9" style="text-align: center; padding: 2rem; color: #94a3b8;">
                         <i class="fas fa-inbox fa-3x" style="display: block; margin-bottom: 1rem; opacity: 0.5;"></i>
                         لا توجد تسويات
                     </td>
@@ -139,8 +145,8 @@
 
         <div class="pagination" style="display: flex; gap: 0.5rem; align-items: center; margin: 0;">
             {% if page_obj.has_previous %}
-            <a href="?page=1{% if query %}&q={{ query }}{% endif %}" class="btn btn-sm btn-ghost" style="padding: 0.4rem 0.8rem; border-radius: 6px; text-decoration: none; color: #cbd5e1; border: 1px solid rgba(255, 255, 255, 0.2); font-size: 0.85rem;" title="الصفحة الأولى">⏮️ الأولى</a>
-            <a href="?page={{ page_obj.previous_page_number }}{% if query %}&q={{ query }}{% endif %}" class="btn btn-sm btn-orange" style="padding: 0.4rem 0.9rem; border-radius: 6px; text-decoration: none; color: #fff; background: #ff7300; border: 1px solid #ff7300; font-weight: 700; box-shadow: 0 0 10px rgba(255, 115, 0, 0.35); font-size: 0.85rem;" title="الصفحة السابقة">⬅️ السابق</a>
+            <a href="?page=1{% if page_query %}&{{ page_query }}{% endif %}" class="btn btn-sm btn-ghost" style="padding: 0.4rem 0.8rem; border-radius: 6px; text-decoration: none; color: #cbd5e1; border: 1px solid rgba(255, 255, 255, 0.2); font-size: 0.85rem;" title="الصفحة الأولى">⏮️ الأولى</a>
+            <a href="?page={{ page_obj.previous_page_number }}{% if page_query %}&{{ page_query }}{% endif %}" class="btn btn-sm btn-orange" style="padding: 0.4rem 0.9rem; border-radius: 6px; text-decoration: none; color: #fff; background: #ff7300; border: 1px solid #ff7300; font-weight: 700; box-shadow: 0 0 10px rgba(255, 115, 0, 0.35); font-size: 0.85rem;" title="الصفحة السابقة">⬅️ السابق</a>
             {% endif %}
 
             <span style="padding: 0.4rem 1rem; background: rgba(255, 255, 255, 0.08); color: #fff; font-weight: bold; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.15); font-size: 0.85rem;">
@@ -148,8 +154,8 @@
             </span>
 
             {% if page_obj.has_next %}
-            <a href="?page={{ page_obj.next_page_number }}{% if query %}&q={{ query }}{% endif %}" class="btn btn-sm btn-orange" style="padding: 0.4rem 0.9rem; border-radius: 6px; text-decoration: none; color: #fff; background: #ff7300; border: 1px solid #ff7300; font-weight: 700; box-shadow: 0 0 10px rgba(255, 115, 0, 0.35); font-size: 0.85rem;" title="الصفحة التالية">التالي ➡️</a>
-            <a href="?page={{ page_obj.paginator.num_pages }}{% if query %}&q={{ query }}{% endif %}" class="btn btn-sm btn-ghost" style="padding: 0.4rem 0.8rem; border-radius: 6px; text-decoration: none; color: #cbd5e1; border: 1px solid rgba(255, 255, 255, 0.2); font-size: 0.85rem;" title="الصفحة الأخيرة">الأخيرة ⏭️</a>
+            <a href="?page={{ page_obj.next_page_number }}{% if page_query %}&{{ page_query }}{% endif %}" class="btn btn-sm btn-orange" style="padding: 0.4rem 0.9rem; border-radius: 6px; text-decoration: none; color: #fff; background: #ff7300; border: 1px solid #ff7300; font-weight: 700; box-shadow: 0 0 10px rgba(255, 115, 0, 0.35); font-size: 0.85rem;" title="الصفحة التالية">التالي ➡️</a>
+            <a href="?page={{ page_obj.paginator.num_pages }}{% if page_query %}&{{ page_query }}{% endif %}" class="btn btn-sm btn-ghost" style="padding: 0.4rem 0.8rem; border-radius: 6px; text-decoration: none; color: #cbd5e1; border: 1px solid rgba(255, 255, 255, 0.2); font-size: 0.85rem;" title="الصفحة الأخيرة">الأخيرة ⏭️</a>
             {% endif %}
         </div>
     </div>
