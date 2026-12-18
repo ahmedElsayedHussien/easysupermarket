@@ -28,15 +28,19 @@ EDIT_REFERENCE = 'تعديل رصيد - '
 logger = logging.getLogger(__name__)
 
 
-def opening_warehouses():
+def opening_warehouses(request=None):
     """Warehouses an opening balance may be put in: active, not a damaged-goods warehouse, not a rep's van nor
-    his «توالف العربية»."""
+    his «توالف العربية» — and, given the ``request``, of the user's branch (the admin's: the header's)."""
     from apps.tenant.invoicing.models import SalesRep
     reps = SalesRep.objects.all()
     vans = reps.exclude(van_warehouse=None).values('van_warehouse')
     van_stores = reps.exclude(van_damaged_warehouse=None).values('van_damaged_warehouse')
-    return (Warehouse.objects.filter(is_active=True, is_damaged=False).exclude(pk__in=vans)
-            .exclude(pk__in=van_stores).select_related('branch'))
+    qs = (Warehouse.objects.filter(is_active=True, is_damaged=False).exclude(pk__in=vans)
+          .exclude(pk__in=van_stores).select_related('branch'))
+    if request is not None:
+        from apps.tenant.core.access import filter_by_branch
+        qs = filter_by_branch(qs, request)
+    return qs
 
 
 def misplaced_openings(product):

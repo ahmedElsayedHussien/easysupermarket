@@ -818,8 +818,9 @@ def _create_purchase_payment_entry(invoice):
 
 
 
-def _own_sums(account_ids):
-    """{account_id: (total_debit, total_credit)} للقيود المرحلة المسجلة مباشرة على الحسابات (استعلام واحد)."""
+def _own_sums(account_ids, branch=False):
+    """{account_id: (total_debit, total_credit)} للقيود المرحلة المسجلة مباشرة على الحسابات (استعلام واحد).
+    ``branch``: False = every entry; a branch (or None = no branch at all) = that branch's entries only."""
     from django.db.models import Sum
     from django.db.models.functions import Coalesce
     from apps.tenant.accounting.models import JournalItem, JournalEntry
@@ -829,7 +830,10 @@ def _own_sums(account_ids):
     rows = JournalItem.objects.filter(
         entry__status=JournalEntry.POSTED,
         account_id__in=list(account_ids)
-    ).values('account_id').annotate(
+    )
+    if branch is not False:
+        rows = rows.filter(entry__branch=branch) if branch is not None else rows.none()
+    rows = rows.values('account_id').annotate(
         total_debit=Coalesce(Sum('debit'), Decimal('0.00')),
         total_credit=Coalesce(Sum('credit'), Decimal('0.00'))
     )
@@ -857,7 +861,7 @@ def with_balances(objects):
     return objects
 
 
-def batch_get_account_balances(account_qs=None, account_ids=None):
+def batch_get_account_balances(account_qs=None, account_ids=None, branch=False):
     """
     حساب أرصدة مجموعة حسابات (الحساب + كل أبنائه) دفعة واحدة بعدد ثابت من الاستعلامات:
       - استعلام واحد لعُقد الشجرة المطلوبة (فقط عند وجود حسابات رئيسية ضمن المطلوب)
@@ -889,7 +893,7 @@ def batch_get_account_balances(account_qs=None, account_ids=None):
             tree_nodes.setdefault(row['tree_id'], []).append((row['id'], row['lft']))
             needed_ids.add(row['id'])
 
-    raw_sums = _own_sums(needed_ids)
+    raw_sums = _own_sums(needed_ids, branch)
     zero = (Decimal('0.00'), Decimal('0.00'))
 
     balances_map = {}

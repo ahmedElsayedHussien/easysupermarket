@@ -42,7 +42,8 @@ SECTIONS = [
         ('invoicing.add_rep_shortage_invoice', 'فاتورة عجز مندوب (عجز العربية أو توالفها على «عجز مبيعات»)'),
         ('invoicing.view_rep_shortage_report', 'تقرير فواتير عجز المناديب (مبالغ متحمّلة على موظفين بأسمائهم)'),
         ('invoicing.approve_vanconditionchange', 'الموافقة على «رجّعه للسليم» (تالف في عربية المندوب يرجع يتباع)'),
-        ('invoicing.close_rep_day', 'قفل يوم المندوب: جرد العربية وتأكيد القفل وإعادة الفتح، ويوميات المناديب وورقة اليوم'),
+        ('invoicing.close_rep_day', 'قفل يوم المندوب: جرد العربية وتأكيد القفل وإعادة الفتح، ويوميات المناديب وورقة اليوم، '
+                                    'وتصحيح فاتورة العجز وصرف رصيد المندوب تحت الحساب'),
         ('invoicing.view_repcashhandover', 'عرض أرصدة خزن المناديب وتوريداتهم'),
         ('invoicing.add_repcashhandover', 'استلام توريد نقدية المندوب (وتحميله العجز)'),
     ]),
@@ -152,6 +153,7 @@ SECTIONS = [
         ('accounting.revert_loaninstallment', 'إلغاء سداد آخر قسط قرض (بقيد عكسي، وبيتسجل)'),
         ('accounting.revert_cheque', 'تصليح الشيك: تراجع عن آخر مرحلة، إلغاء شيك قبض، تحصيل قبل الاستحقاق (بيتسجل)'),
         ('accounting.manage_taxes', 'أنواع الضرايب: التفعيل والنسبة والحسابات (بتتسجل)'),
+        ('accounting.view_company_figures', 'أرقام الشركة كلها في لوحة المحاسبة وشجرة الحسابات (من غيرها مستخدم الفرع بيشوف أرقام فرعه بس)'),
         ('accounting.post_to_controlled_accounts', 'قيد يدوي على حسابات بيتحكم فيها السيستم (المخزون، خزن المناديب، الشيكات) — بتحذير وبيتسجل'),
         ('accounting.view_account', 'عرض شجرة الحسابات والميزانية وقائمة الدخل وميزان المراجعة'),
         ('accounting.add_account', 'إضافة حساب في الشجرة'),
@@ -268,7 +270,7 @@ _INVENTORY = ['inventory.view_product', 'inventory.add_product', 'inventory.chan
               'invoicing.view_loadingorder', 'invoicing.approve_loadingorder', 'invoicing.issue_loadingorder',
               'invoicing.view_unloadingorder', 'invoicing.receive_unloadingorder']
 # given by hand only, never by a role's defaults
-_NO_DEFAULT = {'accounting.post_to_controlled_accounts'}
+_NO_DEFAULT = {'accounting.post_to_controlled_accounts', 'accounting.view_company_figures'}
 # the manager's (and the admin's) by default, never the accountant's
 _NOT_ACCOUNTANT = {'accounting.revert_cheque', 'accounting.revert_fixedasset', 'accounting.revert_loaninstallment',
                    'accounting.manage_taxes'}

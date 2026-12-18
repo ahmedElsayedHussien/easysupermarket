@@ -23,7 +23,7 @@ DOCUMENT_TYPES = {
     'TRANSFER': 'تحويل بين الخزن', 'EXPENSE': 'مصروف', 'PAYROLL': 'مرتبات', 'EMPLOYEE_LOAN': 'سلف موظفين',
     'STOCK_ADJ': 'تسوية مخزون', 'STOCK_COST': 'فروق تكلفة مخزون', 'OPENING': 'أرصدة افتتاحية',
     'ASSET': 'أصول ثابتة', 'LOAN': 'قروض', 'CUSTODY': 'عُهد', 'TAX': 'تسوية ضرايب', 'ESERVICE': 'خدمات إلكترونية',
-    'INTERMEDIARY': 'تسويات شركات التحصيل',
+    'INTERMEDIARY': 'تسويات شركات التحصيل', 'REP_CREDIT': 'رصيد مندوب تحت الحساب',
     'SHIFT': 'ورديات', 'MAINTENANCE': 'صيانة', 'RENTAL': 'إيجارات', 'CLOSING': 'إقفال سنة', 'MANUAL': 'قيد يدوي',
     'OTHER': 'أخرى',
 }

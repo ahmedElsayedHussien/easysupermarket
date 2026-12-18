@@ -10,6 +10,7 @@ INVENTORY = 'المخزون: تسوية مخزون أو فواتير الشرا�
 CHEQUES = 'الشيكات: من شاشة الشيكات'
 REP_BOX = 'خزنة مندوب: من مبيعاته وتحصيلاته وتوريده'
 MAINTENANCE_WIP = 'صيانة تحت التنفيذ: من قطع تذاكر الصيانة المفتوحة'
+REP_CREDIT = 'رصيد المندوب تحت الحساب: من تصحيح فاتورة العجز والتوريد وصرفه من شاشة المندوب'
 
 # default code -> what moves it (the account mapped for the operation counts too)
 CONTROLLED_CODES = {
@@ -17,6 +18,7 @@ CONTROLLED_CODES = {
     '1146': MAINTENANCE_WIP,    # صيانة تحت التنفيذ (its report must match the parts on open tickets)
     '1180': CHEQUES,            # أوراق قبض - حافظة الشيكات
     '1185': CHEQUES,            # شيكات برسم التحصيل
+    '2168': REP_CREDIT,         # أرصدة المناديب تحت الحساب (one account per rep under it)
     '2170': CHEQUES,            # أوراق دفع (شيكات برسم السداد)
 }
 

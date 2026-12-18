@@ -79,12 +79,15 @@ def accounting_dashboard(request):
                          FixedAsset, InternalTransfer, JournalEntry, JournalItem, LoanInstallment, StockValueAlert, Voucher)
     from .allocation_services import scope_cheques
     from .stock_value_alert_views import scope_alerts
-    from .views import scope_entries, scope_expenses, scope_transfers, scope_vouchers
+    from .views import figures_branch, scope_entries, scope_expenses, scope_transfers, scope_vouchers
 
     today = timezone.localdate()
     month_start = today.replace(day=1)
     soon = today + datetime.timedelta(days=DUE_SOON_DAYS)
     posted_items = JournalItem.objects.filter(entry__status=JournalEntry.POSTED)
+    company, branch = figures_branch(request.user)
+    if not company:                     # a branch user: his branch's entries make every figure below
+        posted_items = posted_items.filter(entry__branch=branch) if branch is not None else posted_items.none()
 
     # --- P&L: this month + 6-month trend ---
     months = _month_starts(today, MONTHS)
@@ -159,17 +162,20 @@ def accounting_dashboard(request):
     ledger_diff = (totals['d'] or ZERO) - (totals['c'] or ZERO)
 
     from apps.tenant.inventory.stock_value import inventory_ledger_balance, stock_on_hand_value
-    inv_ledger_val = inventory_ledger_balance()      # 1140 or what it is mapped to (ربط الحسابات)
-    inv_batches_val = stock_on_hand_value()          # the batches and the serial-numbered units in stock
-    inventory_diff = inv_batches_val - inv_ledger_val
-    if abs(inventory_diff) < Decimal('0.01'):
-        inventory_diff = ZERO
+    inventory_diff = ZERO
+    if company:                                      # a check of the whole company's ledger
+        inv_ledger_val = inventory_ledger_balance()  # 1140 or what it is mapped to (ربط الحسابات)
+        inv_batches_val = stock_on_hand_value()      # the batches and the serial-numbered units in stock
+        inventory_diff = inv_batches_val - inv_ledger_val
+        if abs(inventory_diff) < Decimal('0.01'):
+            inventory_diff = ZERO
 
     recent_entries = list(scope_entries(JournalEntry.objects.filter(status=JournalEntry.POSTED), request.user)
                           .annotate(total=Sum('items__debit')).order_by('-date', '-id')[:10])
 
     context = {
         'title': 'لوحة المحاسبة',
+        'figures_scope': 'على مستوى الشركة' if company else f'فرعك: {branch or "من غير فرع"}',
         'today': today,
         'month_label': f'{ARABIC_MONTHS[today.month - 1]} {today.year}',
         'revenue_month': this_month['revenue'],

@@ -155,12 +155,22 @@ class WarehouseListView(CustomPermissionRequiredMixin, ListView):
         context['delete_url_name'] = 'inventory:warehouse_delete'
         return context
 
+def _own_branches_only(form, request):
+    """The warehouse form's branch: the user's own (every one for the admin) — another branch is an invalid choice."""
+    from apps.tenant.core.access import allowed_branches
+    form.fields['branch'].queryset = allowed_branches(request)
+    return form
+
+
 class WarehouseCreateView(CustomPermissionRequiredMixin, CreateView):
     model = Warehouse
     fields = ['branch', 'name', 'code', 'is_cold_storage', 'is_damaged', 'is_active', 'description']
     template_name = 'core/generic_form.html'
     success_url = reverse_lazy('inventory:warehouse_list')
     permission_required = 'inventory.add_warehouse'
+
+    def get_form(self, form_class=None):
+        return _own_branches_only(super().get_form(form_class), self.request)
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -178,6 +188,9 @@ class WarehouseUpdateView(CustomPermissionRequiredMixin, UpdateView):
     def get_queryset(self):
         from apps.tenant.core.access import filter_by_branch
         return filter_by_branch(super().get_queryset(), self.request)
+
+    def get_form(self, form_class=None):
+        return _own_branches_only(super().get_form(form_class), self.request)
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -1019,7 +1032,7 @@ class ProductCreateView(CustomPermissionRequiredMixin, CreateView):
         context['cancel_url'] = reverse_lazy('inventory:product_list')
         context['expiry_tracking'] = _expiry_tracking_enabled()
         from apps.tenant.services.opening_stock_service import default_opening_warehouse, opening_warehouses
-        context['warehouses'] = opening_warehouses()
+        context['warehouses'] = opening_warehouses(self.request)
         context['default_opening_warehouse'] = default_opening_warehouse(self.request)
         if self.request.POST:
             context['uom_formset'] = ProductUoMFormSet(self.request.POST)
@@ -1053,7 +1066,9 @@ class ProductCreateView(CustomPermissionRequiredMixin, CreateView):
                     op_qty = money(Decimal(op_qty_str))
                     op_expiry = _parse_opening_expiry(self.request.POST)
                     from apps.tenant.services.opening_stock_service import opening_warehouses
-                    wh = opening_warehouses().filter(id=op_wh_id).first()
+                    wh = opening_warehouses(self.request).filter(id=op_wh_id).first()
+                    if wh is None:
+                        raise ValueError('مخزن رصيد أول المدة لازم يكون من مخازن فرعك.')
                     op_cost = money(Decimal(op_cost_str) if op_cost_str else (self.object.last_purchase_price or Decimal('0.00')))
                     if wh and op_qty > Decimal('0'):
                         from apps.tenant.services.opening_stock_service import update_or_create_product_opening_stock
@@ -1109,7 +1124,7 @@ class ProductUpdateView(CustomPermissionRequiredMixin, UpdateView):
         context.update(_extra_barcode_context(self.request, self.object))
         context['expiry_tracking'] = _expiry_tracking_enabled()
         from apps.tenant.services.opening_stock_service import default_opening_warehouse, opening_warehouses
-        warehouses = opening_warehouses()
+        warehouses = opening_warehouses(self.request)
         context['warehouses'] = warehouses
         default_wh = default_opening_warehouse(self.request)
         context['default_opening_warehouse'] = default_wh
@@ -1147,7 +1162,9 @@ class ProductUpdateView(CustomPermissionRequiredMixin, UpdateView):
                     op_qty = money(Decimal(op_qty_str))
                     op_expiry = _parse_opening_expiry(self.request.POST)
                     from apps.tenant.services.opening_stock_service import opening_warehouses
-                    wh = opening_warehouses().filter(id=op_wh_id).first()
+                    wh = opening_warehouses(self.request).filter(id=op_wh_id).first()
+                    if wh is None:
+                        raise ValueError('مخزن رصيد أول المدة لازم يكون من مخازن فرعك.')
                     op_cost = money(Decimal(op_cost_str) if op_cost_str else (self.object.last_purchase_price or Decimal('0.00')))
                     if wh:
                         from apps.tenant.services.opening_stock_service import update_or_create_product_opening_stock
@@ -1946,12 +1963,12 @@ def api_product_opening_stock(request, pk):
         warehouse_id = request.GET.get('warehouse_id')
         from apps.tenant.services.opening_stock_service import default_opening_warehouse, opening_warehouses
         if warehouse_id:
-            warehouse = opening_warehouses().filter(id=warehouse_id).first()
+            warehouse = opening_warehouses(request).filter(id=warehouse_id).first()
         else:
             warehouse = default_opening_warehouse(request)
 
         info = get_product_opening_info(product, warehouse)
-        warehouses = list(opening_warehouses().order_by('branch__name', 'name').values('id', 'name'))
+        warehouses = list(opening_warehouses(request).order_by('branch__name', 'name').values('id', 'name'))
 
         def _fmt_dec2(val):
             if val is None:
@@ -1994,9 +2011,10 @@ def api_product_opening_stock(request, pk):
         if not warehouse_id:
             return JsonResponse({'status': 'error', 'message': 'يرجى تحديد المستودع.'}, status=400)
 
-        warehouse = Warehouse.objects.filter(id=warehouse_id, is_active=True).first()
+        from apps.tenant.services.opening_stock_service import opening_warehouses
+        warehouse = opening_warehouses(request).filter(id=warehouse_id).first()
         if not warehouse:
-            return JsonResponse({'status': 'error', 'message': 'المستودع المحدد غير موجود.'}, status=404)
+            return JsonResponse({'status': 'error', 'message': 'المستودع مش من مخازن فرعك.'}, status=404)
 
         def _fmt_dec2(val):
             if val is None:
@@ -2050,12 +2068,14 @@ def product_opening_stock_view(request, pk):
     from apps.tenant.services.opening_stock_service import get_product_opening_info, update_or_create_product_opening_stock
     product = get_object_or_404(Product, pk=pk)
     from apps.tenant.services.opening_stock_service import default_opening_warehouse, opening_warehouses
-    warehouses = opening_warehouses()
+    warehouses = opening_warehouses(request)
 
     from apps.tenant.services.opening_stock_service import misplaced_openings
+    from apps.tenant.core.access import filter_by_branch
     if request.method == 'POST' and request.POST.get('action') == 'zero_misplaced':
         # «تصفير»: an opening balance recorded in a warehouse that may not hold one (the only change allowed there)
-        bad = misplaced_openings(product).filter(warehouse_id=request.POST.get('warehouse') or 0).first()
+        bad = filter_by_branch(misplaced_openings(product), request, 'warehouse__branch').filter(
+            warehouse_id=request.POST.get('warehouse') or 0).first()
         if bad is None:
             messages.error(request, 'مفيش رصيد أول مدة في مخزن غلط بالشكل ده.')
         else:
@@ -2117,7 +2137,7 @@ def product_opening_stock_view(request, pk):
         'warehouses': warehouses,
         'opening_info': opening_info,
         'opening_movements': opening_movements,
-        'misplaced': list(misplaced_openings(product)),
+        'misplaced': list(filter_by_branch(misplaced_openings(product), request, 'warehouse__branch')),
         'title': f'تعديل رصيد أول المدة - {product.name}',
         'expiry_tracking': _expiry_tracking_enabled(),
     }

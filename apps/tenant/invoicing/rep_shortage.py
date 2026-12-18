@@ -173,17 +173,20 @@ def _charged_loans(rep, since):
 
 def _lower_debt(rep, shortage_invoice, correction, user):
     """The correction gives its value back out of the rep's cash box. When he handed cash over since the shortage, the
-    money is not (all) there: what was charged to him is taken off his loan, and what neither the loan nor his box
-    covers becomes his due on 1135 — brought to the box by one entry (Dr box / Cr 1135) before the return takes it.
-    Returns {'loan', 'due'}."""
+    money is not there: what was charged to him is taken off his loan (Cr 1135), and the rest — what he had paid in
+    cash — becomes his credit «تحت الحساب» (rep_credit: Cr his account under 2168), never a voucher by itself; both
+    brought to the box by one entry before the return takes it. Before any hand-over the box pays it (what the box does
+    not hold becomes his credit too). Returns {'loan', 'credit'}."""
     from django.db.models import Sum
     from apps.tenant.accounting.posting import post_entry
     from apps.tenant.hr.loan_services import EMPLOYEES_ACCOUNT_CODE
     from apps.tenant.hr.models import EmployeeLoan
     from apps.tenant.services.journal_service import _get_system_account
+    from . import rep_credit
     from .van_services import cash_balance, cash_left_since, posted_at, rep_name
-    total, out = correction.total_amount, {'loan': ZERO, 'due': ZERO}
-    if cash_left_since(rep, shortage_invoice):
+    total, out = correction.total_amount, {'loan': ZERO, 'credit': ZERO}
+    handed_over = cash_left_since(rep, shortage_invoice)
+    if handed_over:
         for loan in _charged_loans(rep, posted_at(shortage_invoice)):
             # a draft payroll's instalment counts too: it may be approved as it is
             room = loan.amount - (loan.deductions.aggregate(s=Sum('amount'))['s'] or ZERO)
@@ -198,15 +201,19 @@ def _lower_debt(rep, shortage_invoice, correction, user):
             loan.save(update_fields=['amount', 'monthly_installment', 'reason', 'status'])
             out['loan'] += part
     left = total - out['loan']
-    out['due'] = max(left - max(money(cash_balance(rep)), ZERO), ZERO)
-    moved = out['loan'] + out['due']
-    if moved > 0:
+    out['credit'] = left if handed_over else max(left - max(money(cash_balance(rep)), ZERO), ZERO)
+    if out['loan'] + out['credit'] > 0:
         label = f'تصحيح فاتورة العجز {shortage_invoice.invoice_number} — مديونية المندوب {rep_name(rep)}'
+        lines = []
+        if out['loan'] > 0:
+            lines += [(rep.treasury.ensure_account(), out['loan'], ZERO, label),
+                      (_get_system_account(EMPLOYEES_ACCOUNT_CODE), ZERO, out['loan'], label)]
+        if out['credit'] > 0:
+            lines += rep_credit.credit_lines(rep, out['credit'], f'{label} (كان دافعه كاش: رصيده تحت الحساب)')
         # its own entry, the rep's: cancelling the correction later leaves the debt in his box (the money it returns)
-        post_entry(date=timezone.localdate(), reference=f'{correction.invoice_number}-REP', description=label, lines=[
-            (rep.treasury.ensure_account(), moved, ZERO, label),
-            (_get_system_account(EMPLOYEES_ACCOUNT_CODE), ZERO, moved, label)], user=user, source=rep,
-            kind='EMPLOYEE_LOAN', branch=shortage_invoice.branch_id)
+        post_entry(date=timezone.localdate(), reference=f'{correction.invoice_number}-REP', description=label,
+                   lines=lines, user=user, source=rep, kind=rep_credit.KIND if not out['loan'] else 'EMPLOYEE_LOAN',
+                   branch=shortage_invoice.branch_id)
     return out
 
 

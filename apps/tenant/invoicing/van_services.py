@@ -1129,17 +1129,24 @@ def post_handover(rep, amount, user=None, treasury=None, bank_account=None, char
         dest_acc = (treasury or bank_account or intermediary).ensure_account()
         if rep_acc is None or dest_acc is None:
             raise ValidationError('الخزنة أو البنك مش مربوط بحساب.')
-        balance = money(rep_acc.current_balance or ZERO)
+        from . import rep_credit
+        # his credit «تحت الحساب» first: he keeps that much of his box (taken off below, once the number is known)
+        credit = min(rep_credit.balance(rep), max(money(rep_acc.current_balance or ZERO), ZERO))
+        balance = money(rep_acc.current_balance or ZERO) - credit
         if amount <= 0 and not (charge_shortage and balance > 0):
             raise ValidationError('اكتب المبلغ المورّد.')
         if amount > balance:
             raise ValidationError(f'المبلغ أكبر من رصيد خزنة المندوب ({balance:.2f}).')
         shortage = (balance - amount) if charge_shortage else ZERO
         h = RepCashHandover.objects.create(rep=rep, expected=balance, amount=amount, shortage_charged=shortage,
+                                           credit_used=credit,
                                            treasury=treasury, bank_account=bank_account, intermediary=intermediary,
                                            reference=(reference or '').strip()[:100],
                                            notes=(notes or '').strip()[:255], created_by=user)
         name = rep_name(rep)
+        if credit > 0:
+            rep_credit.take_off(rep, credit, f'رصيد المندوب {name} تحت الحساب اتخصم من التوريد {h.number}', user,
+                                f'{h.number}-CR')
         label = f'توريد نقدية المندوب {name} — {h.number}' + (
             f' عن طريق {intermediary.name} (عملية {h.reference})' if intermediary else '')
         lines = []

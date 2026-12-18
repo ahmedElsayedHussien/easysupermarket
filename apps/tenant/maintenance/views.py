@@ -9,6 +9,7 @@ from decimal import Decimal, InvalidOperation
 import logging
 
 from .models import MaintenanceTicket, TicketPart
+from .services import check_technician, technicians_for
 from apps.tenant.partners.models import Partner
 from apps.tenant.inventory.models import Product, Warehouse, SerialItem
 from apps.tenant.accounting.models import Treasury, BankAccount, EWallet
@@ -79,7 +80,7 @@ def ticket_create(request):
         return redirect('maintenance:ticket_list')
     branch = get_working_branch(request)  # header branch (admin) / own branch (user)
     customers = Partner.objects.filter(partner_type__in=['CUSTOMER', 'BOTH'], is_active=True).order_by('name')
-    technicians = __import__('django.contrib.auth', fromlist=['get_user_model']).get_user_model().objects.filter(is_active=True)
+    technicians = technicians_for(branch)
     parent_id = request.GET.get('parent_id')
     parent_ticket = None
     if parent_id:
@@ -89,7 +90,7 @@ def ticket_create(request):
         try:
             with transaction.atomic():
                 customer_id = request.POST.get('customer_id')
-                technician_id = request.POST.get('technician_id') or None
+                technician_id = check_technician(request.POST.get('technician_id'), branch)
                 device_model = request.POST.get('device_model', '').strip()
                 device_serial = request.POST.get('device_serial', '').strip() or None
                 issue_description = request.POST.get('issue_description', '').strip()
@@ -156,7 +157,7 @@ def ticket_detail(request, pk):
         warehouses = warehouses.filter(branch=branch)
         treasuries = treasuries.filter(branch=branch)
         
-    technicians = __import__('django.contrib.auth', fromlist=['get_user_model']).get_user_model().objects.filter(is_active=True)
+    technicians = technicians_for(ticket.branch)
 
     context = {
         'ticket': ticket,
@@ -208,7 +209,10 @@ def ticket_edit(request, pk):
                     ticket.labor_cost = labor
                     ticket.save(update_fields=['labor_cost', 'updated_at'])
                 elif field == 'technician_id':
-                    ticket.technician_id = value or None
+                    try:
+                        ticket.technician_id = check_technician(value, ticket.branch)
+                    except ValueError as e:
+                        return JsonResponse({'error': str(e)}, status=400)
                     ticket.save(update_fields=['technician', 'updated_at'])
                 elif field == 'notes':
                     ticket.notes = value
@@ -250,6 +254,8 @@ def add_part(request, pk):
 
             product   = get_object_or_404(Product, id=product_id)
             wh_qs = filter_by_branch(Warehouse.objects.all(), request)
+            if ticket.branch_id:
+                wh_qs = wh_qs.filter(branch_id=ticket.branch_id)          # the part comes from the ticket's branch
             warehouse = get_object_or_404(wh_qs, id=warehouse_id)
 
             with transaction.atomic():

@@ -254,6 +254,8 @@ def handover_list(request):
                                   notes=request.POST.get('notes', ''), intermediary=inter,
                                   reference=request.POST.get('reference', ''))
             msg = f'اتسجل التوريد {h.number}: {h.amount:.2f}'
+            if h.credit_used:
+                msg += f' — واتخصم {h.credit_used:.2f} رصيده تحت الحساب (فضلوا معاه)'
             if h.shortage_charged:
                 msg += f' — وعجز {h.shortage_charged:.2f} اتحمّل على المندوب (هيتخصم من مرتبه)'
             messages.success(request, msg + '.')
@@ -261,7 +263,11 @@ def handover_list(request):
             _error(request, e)
         return redirect('invoicing:handover_list')
     cash = van.cash_balances(reps)
-    balances = [{'rep': r, 'balance': cash.get(r.id, van.ZERO)} for r in reps]
+    from . import rep_credit
+    balances = []
+    for r in reps:
+        box, credit = cash.get(r.id, van.ZERO), rep_credit.balance(r)
+        balances.append({'rep': r, 'balance': box, 'credit': credit, 'due': box - min(credit, max(box, van.ZERO))})
     qs = _scoped(RepCashHandover.objects.select_related('rep__employee__user', 'treasury', 'bank_account', 'intermediary',
                                                         'created_by', 'journal_entry'), request)
     rep_id = request.GET.get('rep') or ''

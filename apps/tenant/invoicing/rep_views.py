@@ -36,8 +36,14 @@ def _period(request):
 
 
 def _pick(model, request, field):
+    """The chosen warehouse / treasury — of the user's branch (the admin's: the header's); another one is refused."""
     v = request.POST.get(field) or ''
-    return model.objects.filter(pk=int(v)).first() if v.isdigit() else None
+    if not v.isdigit():
+        return None
+    found = filter_by_branch(model.objects.all(), request).filter(pk=int(v)).first()
+    if found is None:
+        raise ValidationError('المخزن / الخزنة المختارة مش من فرعك.')
+    return found
 
 
 def _rep_candidates(request):
@@ -195,6 +201,7 @@ def rep_detail(request, pk):
         'credit': svc.rep_credit_exposure([rep])[rep.pk],
         'unsettled': svc.rep_unsettled_collections([rep])[rep.pk]['total'],
         'cash': van.cash_balance(rep), 'source_wh': van.default_source_warehouse(rep),
+        'rep_credit': __import__('apps.tenant.invoicing.rep_credit', fromlist=['balance']).balance(rep),
         'treasuries': filter_by_branch(Treasury.objects.all(), request),
         'loadings': LoadingOrder.objects.filter(rep=rep).order_by('-id')[:8],
         'unloadings': UnloadingOrder.objects.filter(rep=rep).order_by('-id')[:5],

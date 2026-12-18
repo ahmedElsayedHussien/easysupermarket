@@ -259,6 +259,30 @@ class Documents:
         out = {attr: str(getattr(getattr(self, attr), field)) for field, attrs in fields.items() for attr in attrs.split()}
         return {**out, 'clerk': 'GUARD-CLERK', 'rep': 'GUARD-REP'}
 
+    def own_side(self, user):
+        """The user of B's own things (the forms' positive control) and A's (``their``)."""
+        from types import SimpleNamespace
+        from apps.tenant.accounting.models import BankAccount, EWallet, Treasury
+        from apps.tenant.core.tests.factories import make_product, test_reason
+        from apps.tenant.inventory.models import Warehouse
+        from apps.tenant.invoicing.models import SalesRep
+        from apps.tenant.maintenance.models import MaintenanceTicket
+        from apps.tenant.rentals.models import Equipment
+        b = self.b
+        self.their = Side(self.a, self.wh, self.box, self.bank, self.ewallet)
+        self.own = Side(b, Warehouse.objects.get(code='WH-MAADI'), Treasury.objects.get(branch=b, name='خزنة المعادي'),
+                        BankAccount.objects.create(name='بنك المعادي', branch=b),
+                        EWallet.objects.create(name='محفظة المعادي', branch=b))
+        extra = SimpleNamespace(
+            employee=user.employee_profile, rep=SalesRep.objects.get(employee__branch=b, employee__user__username__contains='rep_b'),
+            equipment=Equipment.objects.create(name='GUARD-EQ-B', code='EQ-GB', daily_rate=D('10')),
+            return_reason=test_reason('RETURN'), adjustment_reason=test_reason('STOCK_ADJ'),
+            new_product=make_product(name='GUARD-NEW'),
+            ticket=MaintenanceTicket.objects.create(branch=b, customer=self.customer, device_model='GUARD-B',
+                                                    issue_description='عطل'))
+        for k, v in vars(extra).items():
+            setattr(self.own, k, v)
+
     def names(self):
         """Names other branches may rightly meet elsewhere (the chart of accounts, a transfer's other side, the
         company's equipment): looked for only on the pages that list them."""
@@ -300,6 +324,7 @@ TARGETS = {
     **urls('invoicing', 'unloading_detail rep_app_unloading_order', pk('unloading')),
     **urls('invoicing', 'rep_day_detail rep_day_print', pk('rep_day')),
     **urls('invoicing', 'rep_shortage_correct', pk('shortage')),
+    **urls('invoicing', 'rep_credit_pay', pk('rep')),
     **urls('invoicing', 'rep_app_invoice', pk('rep_sale')),
     **urls('invoicing', 'purchase_order_detail', pk('po')),
     **urls('invoicing', 'confirm_invoice process_invoice_return invoice_detail update_invoice_payment_method '
@@ -482,6 +507,129 @@ EMPTY_EXCEL = {'invoicing:rep_visits_report': 'المندوب ملوش خط سي
 NOT_OPENED = [n for n in NOT_LISTS if 'backup' in n]    # a backup is not something a test starts
 
 
+# --- the forms: a warehouse / money box of another branch is refused by the server --------------------------------------
+class Side:
+    """One branch's things a form names: the branch, its warehouse, treasury, bank and e-wallet."""
+
+    def __init__(self, branch, wh, box, bank, wallet):
+        self.branch, self.wh, self.box, self.bank, self.wallet = branch, wh, box, bank, wallet
+
+
+def _day(d):
+    return d.today.isoformat()
+
+
+def _voucher(partner):
+    return lambda d, s: {'date': _day(d), 'amount': '10', 'partner': partner(d).pk, 'payment_method': 'CASH',
+                         'treasury': s.box.pk, 'paid_cash': '10', 'paid_card': '0', 'paid_ewallet': '0',
+                         'paid_bank': '0', 'description': 'GUARD-FORM'}
+
+
+def _quotation(d, s):
+    from apps.tenant.invoicing.forms import QuotationLineFormSet
+    p = QuotationLineFormSet().prefix
+    return {'partner': d.customer.pk, 'branch': d.b.pk, 'warehouse': s.wh.pk, 'date': _day(d),
+            'discount_percentage': '0', f'{p}-TOTAL_FORMS': '1', f'{p}-INITIAL_FORMS': '0',
+            f'{p}-0-product': d.product.pk, f'{p}-0-quantity': '1', f'{p}-0-unit_price': '5', f'{p}-0-discount_pct': '0'}
+
+
+def _items():
+    from apps.tenant.accounting.forms import ExpenseItemFormSet
+    p = ExpenseItemFormSet().prefix
+    return {f'{p}-TOTAL_FORMS': '1', f'{p}-INITIAL_FORMS': '0', f'{p}-0-description': 'بند', f'{p}-0-amount': '5'}
+
+
+def _acc(code):
+    from apps.tenant.accounting.models import Account
+    return Account.objects.get(code=code).pk
+
+
+# url name -> (its path's arguments, the body with a Side's things). The same body with the user's own branch's things
+# must write (so the refusal is the branch, not a bad body).
+FORMS = {
+    'accounting:receipt_create': (None, _voucher(lambda d: d.customer)),
+    'accounting:payment_create': (None, _voucher(lambda d: d.supplier)),
+    'accounting:expense_create': (None, lambda d, s: {
+        'date': _day(d), 'branch': d.b.pk, 'expense_account': _acc('5241'), 'payment_account': s.box.account_id,
+        'amount': '5', 'vat_percent': '0', 'withholding_tax_percent': '0', 'description': 'GUARD-FORM',
+        **_items()}),
+    'accounting:transfer_create': (None, lambda d, s: {
+        'date': _day(d), 'amount': '5', 'from_account_type': 'TREASURY', 'from_treasury': s.box.pk,
+        'to_account_type': 'BANK', 'to_bank_account': d.own.bank.pk, 'description': 'GUARD-FORM'}),
+    'accounting:cheque_receivable_create': (None, lambda d, s: {
+        'partner': d.customer.pk, 'cheque_number': f'GUARD-F-{s.box.pk}', 'amount': '10', 'received_date': _day(d),
+        'due_date': _day(d), 'drawer_bank_name': 'بنك', 'treasury': s.box.pk}),
+    'accounting:fixed_asset_create': (None, lambda d, s: {
+        'name': 'GUARD-FORM', 'category': 'OTHER', 'branch': d.b.pk, 'purchase_date': _day(d), 'purchase_cost': '10',
+        'salvage_value': '0', 'opening_accumulated_depreciation': '0', 'useful_life_years': '5',
+        'depreciation_rate': '20', 'asset_account': _acc('1215'), 'accumulated_depreciation_account': _acc('1220'),
+        'depreciation_expense_account': _acc('5220'), 'payment_method_type': 'TREASURY', 'treasury': s.box.pk}),
+    'accounting:loan_create': (None, lambda d, s: {
+        'name': 'GUARD-FORM', 'loan_type': 'PARTNER_LOAN', 'lender_name': 'شريك', 'branch': d.b.pk,
+        'principal_amount': '100', 'total_interest_amount': '0', 'start_date': _day(d), 'installments_count': '1',
+        'first_due_date': _day(d), 'loan_account': _acc('2210'), 'interest_expense_account': _acc('5241'),
+        'disbursement_destination': 'TREASURY', 'treasury': s.box.pk}),
+    'accounting:custody_list': (None, lambda d, s: {
+        'employee': d.own.employee.pk, 'treasury': s.box.pk, 'amount': '5', 'purpose': 'GUARD-FORM'}),
+    'hr:loan_list': (None, lambda d, s: {
+        'employee': d.own.employee.pk, 'amount': '10', 'installments': '1',
+        'start': f'{d.today.year}-{d.today.month}', 'treasury': s.box.pk, 'reason': 'GUARD-FORM'}),
+    'rentals:rental_create': (None, lambda d, s: {
+        'equipment': d.own.equipment.pk, 'customer': d.customer.pk, 'start_date': _day(d), 'days_rented': '1',
+        'payment_method': 'CASH', 'treasury': s.box.pk}),
+    'invoicing:pos_open_shift': (None, lambda d, s: {'treasury_id': s.box.pk, 'opening_balance': '0'}),
+    'invoicing:purchase_invoice': (None, lambda d, s: {
+        'supplier_id': d.supplier.pk, 'warehouse_id': s.wh.pk, 'invoice_type': 'PURCHASE', 'payment_type': 'CASH', 'treasury_id': s.box.pk,
+        'product_id[]': [d.product.pk], 'quantity[]': ['1'], 'price[]': ['1'], 'uom_id[]': ['']}),
+    'invoicing:purchase_order_create': (None, lambda d, s: {
+        'supplier': d.supplier.pk, 'warehouse': s.wh.pk, 'expected_date': _day(d), 'product[]': [d.product.pk],
+        'qty[]': ['1'], 'price[]': ['5'], 'uom[]': ['']}),
+    'invoicing:quotation_create': (None, _quotation),
+    'invoicing:sales_return_no_invoice': (None, lambda d, s: {
+        'partner_id': d.customer.pk, 'warehouse_id': s.wh.pk, 'payment_type': 'CREDIT',
+        'product_ids[]': [d.product.pk], 'quantities[]': ['1'], 'prices[]': ['1'], 'uom_ids[]': [''],
+        'reason_id': d.own.return_reason.pk}),
+    'invoicing:rep_detail': (lambda d: {'pk': d.own.rep.pk}, lambda d, s: {
+        'action': 'settings', 'source_warehouse': s.wh.pk, 'commission_rate': '0', 'monthly_target': '0',
+        'is_active': 'on'}),
+    'inventory:adjustment_create': (None, lambda d, s: {
+        'adjustment_type': 'IN', 'date': _day(d), 'warehouse': s.wh.pk, 'reason': 'GUARD-FORM',
+        'product_id[]': [d.product.pk], 'quantity[]': ['1'], 'unit_cost[]': ['5'], 'uom_id[]': [''],
+        'reason_id[]': [d.own.adjustment_reason.pk]}),
+    'inventory:stocktake': (None, lambda d, s: {
+        'warehouse': s.wh.pk, 'reason': 'GUARD-FORM', 'date': _day(d), 'action': 'save',
+        'product_id[]': [d.product.pk], 'physical_qty[]': ['1'], 'unit_cost[]': ['']}),
+    'inventory:product_opening_stock': (lambda d: {'pk': d.own.new_product.pk}, lambda d, s: {
+        'warehouse': s.wh.pk, 'quantity': '1', 'unit_cost': '5', 'reason': 'GUARD-FORM'}),
+    'inventory:api_product_opening_stock': (lambda d: {'pk': d.own.new_product.pk}, lambda d, s: {
+        'warehouse_id': s.wh.pk, 'quantity': '1', 'unit_cost': '5', 'reason': 'GUARD-FORM'}),
+    'inventory:warehouse_create': (None, lambda d, s: {'branch': s.branch.pk, 'name': f'GUARD-WH-{s.branch.pk}',
+                                                       'code': f'GW-{s.branch.pk}', 'is_active': 'on'}),
+    'maintenance:add_part': (lambda d: {'pk': d.own.ticket.pk}, lambda d, s: {
+        'product_id': d.product.pk, 'warehouse_id': s.wh.pk, 'quantity': '1', 'selling_price': '5'}),
+}
+# cash on these needs an open shift (the test opens one on the user's box)
+CASH_IN_A_SHIFT = {'accounting:receipt_create', 'accounting:payment_create', 'rentals:rental_create'}
+# forms that pick a warehouse / box whose other-branch refusal is guarded elsewhere, or allowed by design
+FORMS_ELSEWHERE = {
+    'accounting:cheque_payable_create': 'test_cheque_branches (دفتر شيكات بنك الفرع)',
+    'accounting:cheque_collect': 'test_cheque_branches / test_money_access',
+    'accounting:loan_installment_pay': 'test_money_access', 'accounting:fixed_asset_dispose': 'test_company_level_records',
+    'invoicing:office_sale_create': 'test_office_sale', 'invoicing:complete_sale': 'test_working_branch',
+    'invoicing:process_invoice_return': 'test_office_sale', 'invoicing:closed_shift_payment_correction':
+        'test_closed_shift_correction', 'inventory:product_bulk_import': 'test_import_warehouse',
+    'maintenance:deliver_ticket': 'test_branch_scoping', 'hr:payroll_pay': 'خزن الفرع من parse_source (test_branch_scope)',
+    'invoicing:update_invoice_payment_method': 'test_branch_guards: test_payment_method_boxes',
+    'inventory:product_create': 'نفس قاعدة product_opening_stock (opening_warehouses بفرع المستخدم)',
+    'inventory:product_update': 'نفس قاعدة product_opening_stock (opening_warehouses بفرع المستخدم)',
+}
+FORMS_BY_DESIGN = {
+    'inventory:transfer_stock': 'المخزن المستلم ممكن يكون في فرع تاني (تحويل بين الفروع)',
+    # accounting:transfer_create too: its destination treasury (cash in transit until the other branch confirms) —
+    # its source is in FORMS
+    'invoicing:pos_close_shift': 'توريد الدرج لخزنة فرع تاني = تحويل على خطوتين',
+}
+
 # what is written on every request, whatever the page: the session, the login time
 HOUSEKEEPING = re.compile(r'django_session|"auth_user" SET "last_login"|axes_')
 
@@ -639,3 +787,66 @@ class BranchWallTests(TestCase):
                     leaks += [f'{name} ({where}): {mark}'
                               for mark in sorted(self.found({**marks, **own}, text) - SHOWN.get(name, set()))]
         self.assertEqual(leaks, [], 'مستخدم فرع شاف مستند فرع تاني:\n' + '\n'.join(leaks))
+
+    # --- the forms --------------------------------------------------------------------------------------------------
+    def post(self, name, kwargs, data):
+        """What a POST wrote (everything rolled back)."""
+        written = []
+
+        def watch(execute, sql, params, many, context):
+            if re.match(r'\s*(INSERT|UPDATE|DELETE)\b', sql, re.I) and not HOUSEKEEPING.search(sql):
+                written.append(sql[:140])
+            return execute(sql, params, many, context)
+        with transaction.atomic():
+            with connection.execute_wrapper(watch):
+                r = self.client.post(reverse(name, kwargs=kwargs or {}), data)
+            storage = getattr(r.wsgi_request, '_messages', None)
+            self.said = [str(m) for m in getattr(storage, '_queued_messages', [])] + [
+                str(f.errors) for f in (r.context or {}).get('form', None) and [r.context['form']] or [] if f.errors]
+            if r.status_code >= 400 or r.headers.get('Content-Type', '').startswith('application/json'):
+                self.said.append(f'{r.status_code} {r.content[:300].decode("utf-8", "ignore")}')
+            transaction.set_rollback(True)
+        return written
+
+    def test_a_form_takes_no_warehouse_or_box_of_another_branch(self):
+        from apps.tenant.invoicing.models import POSSession
+        self.docs.own_side(self.user)
+        login(self.client, self.user)
+        self.client.raise_request_exception = False
+        failures = []
+        for name, (kwargs, body) in FORMS.items():
+            args = kwargs(self.docs) if kwargs else None
+            shift = None
+            if name in CASH_IN_A_SHIFT:                   # cash: the user's open shift on his branch's box
+                shift = POSSession.objects.create(branch=self.docs.b, treasury=self.docs.own.box, user=self.user)
+            theirs = self.post(name, args, body(self.docs, self.docs.their))
+            if theirs:
+                failures.append(f'{name}: قبل حاجة من فرع تاني — {theirs[0]}')
+            own = self.post(name, args, body(self.docs, self.docs.own))
+            if shift is not None:
+                shift.delete()
+            if not own:
+                failures.append(f'{name}: ما كتبش حاجة بحاجات فرعه هو كمان (الطلب ناقص، مش الفرع): {self.said}')
+        self.assertEqual(failures, [], '\n'.join(failures))
+
+    def test_the_forms_lists_do_not_overlap(self):
+        both = (set(FORMS) & set(FORMS_ELSEWHERE)) | (set(FORMS) & set(FORMS_BY_DESIGN)) | (
+            set(FORMS_ELSEWHERE) & set(FORMS_BY_DESIGN))
+        self.assertEqual(both, set())
+        names = plain_urls() | id_urls()
+        self.assertEqual(sorted(set(FORMS) | set(FORMS_ELSEWHERE) | set(FORMS_BY_DESIGN)) and
+                         sorted((set(FORMS) | set(FORMS_ELSEWHERE) | set(FORMS_BY_DESIGN)) - names), [])
+
+    def test_payment_method_boxes(self):
+        """Changing an invoice's payment method to another branch's treasury is refused, nothing rewritten; to his
+        own branch's, it goes through."""
+        from apps.tenant.invoicing.models import Invoice
+        self.docs.own_side(self.user)
+        bought = Invoice.objects.filter(branch=self.docs.b, invoice_type='PURCHASE', status='POSTED',
+                                        pos_session__isnull=True).order_by('-pk').first()
+        login(self.client, self.user)
+        self.client.raise_request_exception = False
+        for side, writes in ((self.docs.their, False), (self.docs.own, True)):
+            written = self.post('invoicing:update_invoice_payment_method', {'invoice_id': bought.pk}, {
+                'payment_type': 'CASH', 'treasury': side.box.pk, 'paid_cash': str(bought.total_amount)})
+            self.assertEqual(bool(written), writes, self.said)

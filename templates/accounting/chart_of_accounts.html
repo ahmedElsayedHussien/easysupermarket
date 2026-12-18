@@ -5,7 +5,8 @@
 {% block content %}
 <div class="container-fluid">
     <div class="d-flex justify-between align-center mb-4">
-        <h2 class="text-neon-gold">شجرة الحسابات (Chart of Accounts)</h2>
+        <div><h2 class="text-neon-gold">شجرة الحسابات (Chart of Accounts)</h2>
+            <div class="text-muted small">{{ figures_scope }}</div></div>
         <div>
             <a href="{% url 'accounting:account_create' %}" class="btn btn-orange">
                 <i class="fas fa-plus me-1"></i> إضافة حساب جديد

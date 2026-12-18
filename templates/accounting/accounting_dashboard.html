@@ -10,7 +10,7 @@
   <div class="lq-head">
     <div>
       <h2>📒 {{ title }}</h2>
-      <span class="lq-scope">أرقام الأرباح والخسائر على مستوى الشركة · {{ month_label }}
+      <span class="lq-scope">أرقام الأرباح والخسائر {{ figures_scope }} · {{ month_label }}
         · {% if lock_date %}🔒 الفترة مقفلة حتى {{ lock_date|date:"Y-m-d" }}{% else %}الفترة مفتوحة{% endif %}</span>
     </div>
     <div class="lq-actions">

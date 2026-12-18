@@ -339,8 +339,9 @@ class ShortageCorrectionTests(RepDayBase):
         return van.post_handover(self.rep, amount, self.w.admin, treasury=self.w.treasury, charge_shortage=charge)
 
     def debt(self):
-        """What the rep owes: what is in his box and what was charged to him."""
-        return van.cash_balance(self.rep) + ledger('1135')
+        """What the rep owes: what is in his box and what was charged to him, less his credit «تحت الحساب»."""
+        from apps.tenant.invoicing import rep_credit
+        return van.cash_balance(self.rep) + ledger('1135') - rep_credit.balance(self.rep)
 
     def test_after_the_hand_over_charged_it(self):
         day, inv = self.short(5)
@@ -350,7 +351,7 @@ class ShortageCorrectionTests(RepDayBase):
         in_van, cogs = self.in_van(), ledger('5100')
         back, lowered = self.fix(inv, 2)
         self.assertEqual((self.debt(), van.cash_balance(self.rep)), (3 * price, D('0')))
-        self.assertEqual(lowered, {'loan': 2 * price, 'due': D('0')})
+        self.assertEqual(lowered, {'loan': 2 * price, 'credit': D('0')})
         from apps.tenant.hr.models import EmployeeLoan
         loan = EmployeeLoan.objects.get(employee=self.rep.employee)
         self.assertEqual((loan.amount, loan.monthly_installment, loan.status), (3 * price, 3 * price, 'ACTIVE'))
@@ -377,7 +378,7 @@ class ShortageCorrectionTests(RepDayBase):
         box, price = van.cash_balance(self.rep), inv.lines.get().unit_price
         _, lowered = self.fix(inv, 2)
         self.assertEqual((van.cash_balance(self.rep), ledger('1135')), (box - 2 * price, D('0')))
-        self.assertEqual(lowered, {'loan': D('0'), 'due': D('0')})
+        self.assertEqual(lowered, {'loan': D('0'), 'credit': D('0')})
         s = svc.day_summary(self.rep, day.date)
         self.assertEqual((s['shortage_invoices'], s['shortage_cash'], s['ret']), (3 * price, 3 * price, D('0')))
         from apps.tenant.invoicing.rep_shortage import report
@@ -385,13 +386,60 @@ class ShortageCorrectionTests(RepDayBase):
         self.assertEqual((row['n'], row['total'], row['van_total']), (1, 3 * price, 3 * price))
         self.balanced()
 
-    def test_a_shortage_he_paid_becomes_his_due(self):
+    def test_a_shortage_he_paid_becomes_his_credit(self):
+        """عجز 5 مدفوع كاش → تصحيح 2: رصيده تحت الحساب 2 × السعر، ومفيش سند صرف اتعمل لوحده."""
+        from apps.tenant.accounting.models import Voucher
+        from apps.tenant.invoicing import rep_credit
         _, inv = self.short(5)
         price = inv.lines.get().unit_price
         self.hand_over(van.cash_balance(self.rep))                                      # paid with the rest
+        vouchers = Voucher.objects.count()
         _, lowered = self.fix(inv, 2)
-        self.assertEqual(lowered, {'loan': D('0'), 'due': 2 * price})
-        self.assertEqual((van.cash_balance(self.rep), ledger('1135')), (D('0'), -2 * price))
+        self.assertEqual(lowered, {'loan': D('0'), 'credit': 2 * price})
+        self.assertEqual((rep_credit.balance(self.rep), van.cash_balance(self.rep), ledger('1135')),
+                         (2 * price, D('0'), D('0')))
+        self.assertEqual(Voucher.objects.count(), vouchers)
+        self.balanced()
+
+    def credit_of_two(self):
+        _, inv = self.short(5)
+        self.hand_over(van.cash_balance(self.rep))
+        self.fix(inv, 2)
+        return inv.lines.get().unit_price
+
+    def test_his_credit_comes_off_the_next_hand_over(self):
+        from apps.tenant.accounting.posting import post_entry
+        from apps.tenant.core.tests.factories import account
+        from apps.tenant.invoicing import rep_credit
+        price = self.credit_of_two()
+        post_entry(date=timezone.localdate(), reference='T-CASH', description='نقدية', kind='MANUAL',
+                   branch=self.w.branch.pk, lines=[(self.rep.treasury.ensure_account(), 5 * price, 0),
+                                                    (account('4100'), 0, 5 * price)])
+        with self.assertRaises(ValidationError):                    # 5 in the box, 2 his: 3 to hand over at most
+            self.hand_over(4 * price)
+        h = self.hand_over(3 * price)
+        self.assertEqual((h.credit_used, h.expected, h.amount), (2 * price, 3 * price, 3 * price))
+        self.assertEqual((rep_credit.balance(self.rep), van.cash_balance(self.rep)), (D('0'), D('0')))
+        self.balanced()
+
+    def test_paid_out_by_hand_up_to_his_balance(self):
+        from apps.tenant.accounting.models import Voucher
+        from apps.tenant.invoicing import rep_credit
+        price = self.credit_of_two()
+        url = reverse('invoicing:rep_credit_pay', args=[self.rep.pk])
+        login(self.client, self.w.admin)
+        page = self.client.get(url)
+        self.assertEqual(page.context['balance'], 2 * price)
+        vouchers = Voucher.objects.count()
+        self.client.post(url, {'treasury': self.w.treasury.pk, 'amount': str(3 * price), 'form_key': 'k1'})
+        self.assertEqual((Voucher.objects.count(), rep_credit.balance(self.rep)), (vouchers, 2 * price))
+        self.client.post(url, {'treasury': self.w.treasury.pk, 'amount': str(price), 'form_key': 'k2'})
+        v = Voucher.objects.order_by('-pk').first()
+        self.assertEqual((v.voucher_type, v.status, v.amount, v.treasury), ('PAYMENT', 'POSTED', price, self.w.treasury))
+        self.assertEqual(rep_credit.balance(self.rep), price)
+        login(self.client, self.rep_user)                                  # close_rep_day only
+        self.client.post(url, {'treasury': self.w.treasury.pk, 'amount': str(price), 'form_key': 'k3'})
+        self.assertEqual(rep_credit.balance(self.rep), price)
         self.balanced()
 
     def test_a_draft_payrolls_instalment_is_not_taken_twice(self):
@@ -404,7 +452,7 @@ class ShortageCorrectionTests(RepDayBase):
         payroll = Payroll.objects.create(employee=self.rep.employee, year=today.year, month=today.month)
         PayrollLoanDeduction.objects.create(payroll=payroll, loan=loan, amount=4 * price)
         _, lowered = self.fix(inv, 2)
-        self.assertEqual(lowered, {'loan': price, 'due': price})
+        self.assertEqual(lowered, {'loan': price, 'credit': price})
         self.assertEqual(self.debt(), 3 * price)
         self.balanced()
 

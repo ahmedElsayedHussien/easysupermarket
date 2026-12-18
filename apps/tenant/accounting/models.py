@@ -448,7 +448,8 @@ class JournalEntry(models.Model):
         indexes = [models.Index(fields=['status', 'date'], name='je_status_date_idx'),   # reports / balances
                    models.Index(fields=['status', 'date', 'source_type'], name='je_status_date_source_idx'),
                    models.Index(fields=['status', 'date', 'branch'], name='je_status_date_branch_idx')]
-        permissions = [('post_to_controlled_accounts', 'قيد يدوي على حسابات بيتحكم فيها السيستم')]
+        permissions = [('post_to_controlled_accounts', 'قيد يدوي على حسابات بيتحكم فيها السيستم'),
+                       ('view_company_figures', 'أرقام الشركة كلها (الأرباح وأرصدة الحسابات) لمستخدم فرع')]
 
     def _check_period_lock(self, update_fields=None):
         """

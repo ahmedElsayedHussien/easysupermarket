@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="glass-container" style="padding:1.5rem; max-width:640px;">
+    <h2>💵 {{ title }}</h2>
+    <p>رصيده تحت الحساب: <strong>{{ balance|floatformat:"2g" }}</strong> ج.م — فلوس الشركة مديونة بيها للمندوب (عجز كان دفعه كاش واتصحّح).
+       بيتخصم لوحده من أول توريد بعده، أو اصرفه له هنا بسند صرف.</p>
+    {% if balance > 0 %}
+    <form method="post">{% csrf_token %}<input type="hidden" name="form_key" value="{{ form_key }}">
+        <label>الخزنة<select name="treasury" required><option value="">— اختار —</option>
+            {% for t in treasuries %}<option value="{{ t.pk }}">{{ t.name }}</option>{% endfor %}</select></label>
+        <label>المبلغ<input type="number" name="amount" step="0.01" min="0.01" max="{{ balance|stringformat:'s' }}" value="{{ balance|stringformat:'s' }}" required></label>
+        <button class="btn btn-orange" type="submit">صرف</button>
+    </form>
+    {% else %}<p class="text-muted">مفيش رصيد يتصرف.</p>{% endif %}
+    <p><a href="{% url 'invoicing:rep_detail' rep.pk %}">↩ المندوب</a></p>
+</div>
+{% endblock %}

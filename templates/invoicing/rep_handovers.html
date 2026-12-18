@@ -16,8 +16,8 @@
         <h2>💼 أرصدة خزن المناديب دلوقتي</h2>
         {% if balances %}
         <table class="tbl">
-            <thead><tr><th>المندوب</th><th>خزنته</th><th>الرصيد اللي معاه</th></tr></thead>
-            <tbody>{% for b in balances %}<tr><td>{{ b.rep }}</td><td>{{ b.rep.treasury.name }}</td><td><strong>{{ b.balance|floatformat:"2g" }}</strong></td></tr>{% endfor %}</tbody>
+            <thead><tr><th>المندوب</th><th>خزنته</th><th>الرصيد اللي معاه</th><th>رصيده تحت الحساب</th><th>المطلوب توريده</th></tr></thead>
+            <tbody>{% for b in balances %}<tr><td>{{ b.rep }}</td><td>{{ b.rep.treasury.name }}</td><td>{{ b.balance|floatformat:"2g" }}</td><td>{% if b.credit %}{{ b.credit|floatformat:"2g" }}{% else %}—{% endif %}</td><td><strong>{{ b.due|floatformat:"2g" }}</strong></td></tr>{% endfor %}</tbody>
         </table>
         {% else %}<p class="note">مفيش مناديب ليهم خزنة — حدد خزنة لكل مندوب من شاشة المندوب.</p>{% endif %}
     </div>
@@ -27,7 +27,7 @@
         {% csrf_token %} {% idempotency_input %}
         <h2>➕ استلام توريد</h2>
         <div class="frm">
-            <label>المندوب<select name="rep" required><option value="">— اختار —</option>{% for b in balances %}<option value="{{ b.rep.id }}">{{ b.rep }} (معاه {{ b.balance|floatformat:2 }})</option>{% endfor %}</select></label>
+            <label>المندوب<select name="rep" required><option value="">— اختار —</option>{% for b in balances %}<option value="{{ b.rep.id }}">{{ b.rep }} (المطلوب {{ b.due|floatformat:2 }})</option>{% endfor %}</select></label>
             <label>المبلغ المستلم<input type="number" name="amount" min="0" step="0.01" required></label>
             <label>استلمته في<select name="destination" required><option value="">— اختار —</option>
                 {% for t in treasuries %}<option value="t:{{ t.id }}">🏦 خزنة {{ t.name }}</option>{% endfor %}

@@ -474,8 +474,8 @@ def purchase_invoice_view(request):
     import json
     suppliers = Partner.objects.filter(partner_type__in=['SUPPLIER', 'BOTH'], is_active=True)
     from apps.tenant.inventory.models import van_warehouse_ids
-    warehouses = (Warehouse.objects.filter(is_active=True, is_damaged=False)   # goods are not bought into damaged
-                  .exclude(pk__in=van_warehouse_ids()))                        # nor into a rep's van
+    warehouses = filter_by_branch((Warehouse.objects.filter(is_active=True, is_damaged=False)   # not into damaged
+                                   .exclude(pk__in=van_warehouse_ids())), request)              # nor a rep's van
     products = Product.objects.filter(is_active=True).prefetch_related('uoms__uom', 'extra_barcodes')
     
     def normalize_name(name):
@@ -533,7 +533,7 @@ def purchase_invoice_view(request):
     
     from apps.tenant.accounting.models import Treasury, BankAccount, EWallet
     from apps.tenant.accounting.money_access import assert_can_pay_from, payable_banks, payable_wallets
-    treasuries = Treasury.objects.business()
+    treasuries = filter_by_branch(Treasury.objects.business(), request)
     bank_accounts = payable_banks(request.user)
     ewallets = payable_wallets(request.user)
     # the expiry column shows when tracking is on, or as soon as one product needs its expiry date
@@ -1135,6 +1135,7 @@ def update_invoice_payment_method_view(request, invoice_id):
         paid_ewallet = Decimal(request.POST.get('paid_ewallet', '0') or '0')
         paid_bank = Decimal(request.POST.get('paid_bank', '0') or '0')
         raw_credit = (request.POST.get('paid_credit') or '').strip()
+        _check_payment_boxes(request, invoice_id, treasury_id, bank_account_id, ewallet_id)
 
         invoice = update_invoice_payment_method(
             invoice_id=invoice_id,
@@ -1164,6 +1165,24 @@ def update_invoice_payment_method_view(request, invoice_id):
 
 
 from apps.tenant.services.invoice_service import ClosedShiftInvoiceError  # noqa: E402
+
+
+def _check_payment_boxes(request, invoice_id, treasury_id, bank_account_id, ewallet_id):
+    """The boxes a changed payment method names: each must exist and be one the user may take money into (a sale) or
+    pay from (a purchase, a return) — his branch's; never another branch's."""
+    from apps.tenant.accounting.models import BankAccount, EWallet, Treasury
+    from apps.tenant.accounting.money_access import assert_can_pay_from, assert_can_use_box
+    invoice = Invoice.objects.only('invoice_type', 'branch_id').get(pk=invoice_id)
+    pays = invoice.invoice_type in (Invoice.PURCHASE, Invoice.RETURN_SALE, Invoice.RETURN_SERVICE)
+    for model, pk in ((Treasury, treasury_id), (BankAccount, bank_account_id), (EWallet, ewallet_id)):
+        if not pk:
+            continue
+        box = model.objects.filter(pk=pk).first() if str(pk).isdigit() else None
+        if box is None:
+            raise ValidationError('الخزنة / الحساب المختار مش موجود.')
+        if model is Treasury and invoice.branch_id and box.branch_id not in (None, invoice.branch_id):
+            raise ValidationError(f'«{box.name}» تبع فرع تاني غير فرع الفاتورة.')
+        (assert_can_pay_from if pays else assert_can_use_box)(request.user, box)
 
 
 @login_required
@@ -2620,11 +2639,20 @@ def _quotation_branch_error(request, form):
     lock_error = shift_branch_lock_error(request, branch)
     if lock_error:
         return lock_error
+    warehouse = form.cleaned_data.get('warehouse')
+    if warehouse is not None and branch is not None and warehouse.branch_id not in (None, branch.id):
+        return 'المخزن لازم يكون من مخازن فرع عرض السعر.'
     if not is_branch_restricted(request):
         return None
     if branch is None or branch.id not in (get_allowed_branch_ids(request) or []):
         return 'لا يمكنك حفظ عرض سعر على فرع غير الفرع المرتبط بحسابك.'
     return None
+
+
+def _scoped_quotation_form(form, request):
+    """The quotation's warehouses: the user's branch's (the admin's: the header's) — another one is an invalid choice."""
+    form.fields['warehouse'].queryset = filter_by_branch(form.fields['warehouse'].queryset, request)
+    return form
 
 
 @custom_permission_required('invoicing.add_quotation', redirect_url='core:main_screen')
@@ -2634,7 +2662,7 @@ def quotation_create(request):
         messages.error(request, BRANCH_UNASSIGNED_MESSAGE)
         return redirect('invoicing:quotation_list')
     if request.method == 'POST':
-        form = QuotationForm(request.POST)
+        form = _scoped_quotation_form(QuotationForm(request.POST), request)
         formset = QuotationLineFormSet(request.POST, form_kwargs={'user': request.user})
         cap_error = None
         if form.is_valid() and formset.is_valid():
@@ -2664,11 +2692,11 @@ def quotation_create(request):
         from apps.tenant.inventory.models import van_warehouse_ids
         initial_warehouse = (Warehouse.objects.filter(is_active=True, is_damaged=False)
                              .exclude(pk__in=van_warehouse_ids()).first())
-        form = QuotationForm(initial={
+        form = _scoped_quotation_form(QuotationForm(initial={
             'branch': initial_branch,
             'warehouse': initial_warehouse,
             'date': timezone.localdate(),
-        })
+        }), request)
         formset = QuotationLineFormSet(form_kwargs={'user': request.user})
 
     context = {
@@ -2693,7 +2721,7 @@ def quotation_edit(request, quotation_id):
         return redirect('invoicing:quotation_detail', quotation_id=quotation.id)
 
     if request.method == 'POST':
-        form = QuotationForm(request.POST, instance=quotation)
+        form = _scoped_quotation_form(QuotationForm(request.POST, instance=quotation), request)
         formset = QuotationLineFormSet(request.POST, instance=quotation, form_kwargs={'user': request.user})
         cap_error = None
         if form.is_valid() and formset.is_valid():

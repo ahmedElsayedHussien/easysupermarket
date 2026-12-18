@@ -147,3 +147,21 @@ def wip_report(user=None):
     return {'ledger': ledger, 'parts_cost': booked, 'diff': booked - ledger, 'unbooked': unbooked.count(),
             'tickets': (open_parts.values('ticket_id', 'ticket__device_model', 'ticket__customer__name')
                         .annotate(cost=Sum('actual_cost')).order_by('ticket_id'))}
+
+
+def technicians_for(branch):
+    """The users a ticket of ``branch`` may be given to: the active employees of that branch (no branch: every active
+    user — a ticket always has one, from the user's or the header's branch)."""
+    from django.contrib.auth import get_user_model
+    users = get_user_model().objects.filter(is_active=True).order_by('first_name', 'username')
+    return users.filter(employee_profile__branch=branch) if branch is not None else users
+
+
+def check_technician(value, branch):
+    """The technician's id from a form (None for none) — refused when he is not one of technicians_for(branch)."""
+    value = str(value or '').strip()
+    if not value:
+        return None
+    if not value.isdigit() or not technicians_for(branch).filter(pk=int(value)).exists():
+        raise ValueError('الفني لازم يكون من موظفين فرع التذكرة.')
+    return int(value)

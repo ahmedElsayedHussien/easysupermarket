@@ -1373,6 +1373,8 @@ class RepCashHandover(models.Model):
     amount = models.DecimalField(max_digits=18, decimal_places=2, verbose_name='المبلغ المورّد')
     shortage_charged = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal('0'),
                                            verbose_name='عجز اتحمّل على المندوب')
+    credit_used = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal('0'),
+                                      verbose_name='رصيده تحت الحساب اللي اتخصم')
     treasury = models.ForeignKey('accounting.Treasury', on_delete=models.PROTECT, null=True, blank=True,
                                  related_name='+', verbose_name='الخزنة المستلمة')
     bank_account = models.ForeignKey('accounting.BankAccount', on_delete=models.PROTECT, null=True, blank=True,

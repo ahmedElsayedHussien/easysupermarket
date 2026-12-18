@@ -48,6 +48,7 @@ CHART = [
     ('2165', 'التأمينات الاجتماعية المستحقة', Account.LIABILITY, '2100'),
     ('2166', 'ضريبة كسب العمل المستحقة', Account.LIABILITY, '2100'),
     ('2167', 'عمولات موظفين مستحقة', Account.LIABILITY, '2100'),
+    ('2168', 'أرصدة المناديب تحت الحساب', Account.LIABILITY, '2100', {'allow_reconcile': True}),
     ('2170', 'أوراق دفع (شيكات برسم السداد)', Account.LIABILITY, '2100', {'allow_reconcile': True}),
     ('2180', 'أقساط قروض قصيرة الأجل ومستحقة', Account.LIABILITY, '2100', {'allow_reconcile': True}),
     ('2200', 'خصوم طويلة الأجل', Account.LIABILITY, '2000'),

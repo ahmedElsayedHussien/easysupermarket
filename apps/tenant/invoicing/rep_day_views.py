@@ -188,8 +188,9 @@ def rep_shortage_correct(request, pk):
             said = f'اتعمل المرتجع {back.invoice_number} بمبلغ {back.total_amount:.2f}: البضاعة رجعت {invoice.warehouse.name}'
             if lowered['loan']:
                 said += f'، ونزل {lowered["loan"]:.2f} من العجز المحمّل عليه'
-            if lowered['due']:
-                said += (f'، و{lowered["due"]:.2f} بقت مستحقة للمندوب (كان مسدّدها) على ذمم الموظفين — اصرفها له بسند صرف')
+            if lowered['credit']:
+                said += (f'، و{lowered["credit"]:.2f} بقت رصيد للمندوب تحت الحساب (كان دافعها كاش): هتتخصم من أول '
+                         'توريد بعده، أو اصرفها له من شاشة المندوب')
             messages.success(request, said + '.')
             if day is not None:
                 return redirect('invoicing:rep_day_detail', pk=day.pk)
@@ -204,6 +205,30 @@ def rep_shortage_correct(request, pk):
         'lines': lines, 'reasons': rep_shortage.correction_reasons(), 'reason': request.POST.get('reason', ''),
         'done': invoice.return_invoices.filter(status=Invoice.POSTED).select_related('return_reason').order_by('id'),
         'form_key': new_form_key(request)})
+
+
+@login_required
+@custom_permission_required(PERM, redirect_url='core:main_screen')
+@idempotent_post
+def rep_credit_pay(request, pk):
+    """«صرف رصيد المندوب تحت الحساب»: a payment voucher from a treasury of the user's branch, at most his balance."""
+    from apps.tenant.accounting.forms import scoped_treasuries
+    from . import rep_credit
+    rep = get_object_or_404(filter_by_branch(SalesRep.objects.select_related('employee__user', 'treasury'), request,
+                                             'employee__branch'), pk=pk)
+    treasuries = scoped_treasuries(request.user)
+    if request.method == 'POST':
+        treasury_id = request.POST.get('treasury') or ''
+        try:
+            treasury = treasuries.filter(pk=int(treasury_id)).first() if treasury_id.isdigit() else None
+            v = rep_credit.pay_out(rep, request.POST.get('amount'), treasury, request.user)
+            messages.success(request, f'اتصرف {v.amount:.2f} للمندوب بسند الصرف {v.voucher_number}.')
+            return redirect('invoicing:rep_detail', pk=rep.pk)
+        except ValidationError as e:
+            messages.error(request, ' '.join(e.messages))
+    return render(request, 'invoicing/rep_credit_pay.html', {
+        'title': f'صرف رصيد {rep} تحت الحساب', 'rep': rep, 'balance': rep_credit.balance(rep),
+        'treasuries': treasuries, 'form_key': new_form_key(request)})
 
 
 @login_required

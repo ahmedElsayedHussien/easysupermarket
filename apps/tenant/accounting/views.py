@@ -68,6 +68,19 @@ def scope_entries(qs, user):
     return qs.filter(Q(branch=branch) | Q(created_by=user)) if branch is not None else qs.none()
 
 
+def sees_company_figures(user):
+    """The company's figures (profit, account balances): the admin's, or the holder of accounting.view_company_figures;
+    anybody else sees his branch's (the entries of his branch)."""
+    return is_admin_user(user) or user.has_perm('accounting.view_company_figures')
+
+
+def figures_branch(user):
+    """(company?, the branch whose entries make the figures) — (True, None) for the company's."""
+    if sees_company_figures(user):
+        return True, None
+    return False, _user_branch(user)
+
+
 def scope_expenses(qs, user):
     return _branch_scoped(qs, user, lambda b: Q(branch=b))
 
@@ -651,9 +664,11 @@ def chart_of_accounts(request):
     from apps.tenant.services.journal_service import batch_get_account_balances
     # every balance in a fixed number of queries (not 2 aggregates per account in the tree)
     accounts = list(Account.objects.order_by('tree_id', 'lft'))
-    batch_get_account_balances(account_qs=accounts)
+    company, branch = figures_branch(request.user)
+    batch_get_account_balances(account_qs=accounts, branch=False if company else branch)
     has_accounts = bool(accounts)
-    context = {'accounts': accounts, 'has_accounts': has_accounts, 'title': 'شجرة الحسابات'}
+    context = {'accounts': accounts, 'has_accounts': has_accounts, 'title': 'شجرة الحسابات',
+               'figures_scope': 'أرصدة الشركة كلها' if company else f'أرصدة فرعك ({branch or "من غير فرع"}) بس: قيود فرعك'}
     return render(request, 'accounting/chart_of_accounts.html', context)
 
 @login_required

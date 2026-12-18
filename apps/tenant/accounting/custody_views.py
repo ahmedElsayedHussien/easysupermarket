@@ -91,6 +91,8 @@ def custody_detail(request, pk):
                     request.POST.getlist('exp_account[]'), request.POST.getlist('exp_amount[]'),
                     request.POST.getlist('exp_desc[]')) if (amt or '').strip()]
                 ret_treasury = scoped_treasuries(request.user).filter(id=request.POST.get('return_treasury') or 0).first()
+                if request.POST.get('return_treasury') and ret_treasury is None:
+                    raise ValidationError('خزنة المرتجع لازم تكون من خزن فرعك.')
                 svc.settle_custody(custody, [(a, Decimal(m), d) for a, m, d in lines],
                                    returned=Decimal(request.POST.get('returned') or '0'),
                                    return_treasury=ret_treasury,
