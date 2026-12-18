@@ -15,6 +15,7 @@ REP_CREDIT = 'رصيد المندوب تحت الحساب: من تصحيح فا�
 # default code -> what moves it (the account mapped for the operation counts too)
 CONTROLLED_CODES = {
     '1140': INVENTORY,          # المخزون
+    '1141': INVENTORY,          # بضاعة تالفة تحت التصرف (the damaged-goods warehouses' stock)
     '1146': MAINTENANCE_WIP,    # صيانة تحت التنفيذ (its report must match the parts on open tickets)
     '1180': CHEQUES,            # أوراق قبض - حافظة الشيكات
     '1185': CHEQUES,            # شيكات برسم التحصيل

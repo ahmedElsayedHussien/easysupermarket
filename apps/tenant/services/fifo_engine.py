@@ -89,7 +89,8 @@ def _offset_deficits(product, warehouse, batch, user=None):
         from apps.tenant.accounting.posting import post_entry
         from apps.tenant.services.journal_service import _get_system_account
 
-        inv_acc = _get_system_account('1140')
+        from apps.tenant.inventory.inventory_account import inventory_account_for
+        inv_acc = inventory_account_for(warehouse)          # 1140, or 1141 for a damaged-goods warehouse
         cogs_acc = _get_system_account('5100')
         abs_diff = abs(total_cost_diff)
         cost_desc = f'فروق تكلفة عجز صنف {product.name} ({total_offset_qty} وحدة)'
@@ -236,11 +237,8 @@ def consume_fifo_batches(
         )
 
     if remaining_to_consume > Decimal('0'):
-        estimated_unit_cost = (
-            product.get_average_cost(warehouse=warehouse)
-            or product.last_purchase_price
-            or Decimal('0')
-        )
+        from apps.tenant.inventory.cost import cost_of
+        estimated_unit_cost = cost_of(product, warehouse)
 
         deficit_batch = InventoryBatch.objects.create(
             product=product,

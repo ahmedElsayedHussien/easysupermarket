@@ -161,14 +161,12 @@ def accounting_dashboard(request):
                                     c=Coalesce(Sum('credit'), Value(ZERO), output_field=MONEY))
     ledger_diff = (totals['d'] or ZERO) - (totals['c'] or ZERO)
 
-    from apps.tenant.inventory.stock_value import inventory_ledger_balance, stock_on_hand_value
+    from apps.tenant.inventory.stock_value import pool_gaps
     inventory_diff = ZERO
     if company:                                      # a check of the whole company's ledger
-        inv_ledger_val = inventory_ledger_balance()  # 1140 or what it is mapped to (ربط الحسابات)
-        inv_batches_val = stock_on_hand_value()      # the batches and the serial-numbered units in stock
-        inventory_diff = inv_batches_val - inv_ledger_val
-        if abs(inventory_diff) < Decimal('0.01'):
-            inventory_diff = ZERO
+        # each account against its own warehouses (1140 the sound ones, 1141 the damaged ones): the larger gap
+        gaps = [g[3] for g in pool_gaps() if abs(g[3]) >= Decimal('0.01')]
+        inventory_diff = max(gaps, key=abs) if gaps else ZERO
 
     recent_entries = list(scope_entries(JournalEntry.objects.filter(status=JournalEntry.POSTED), request.user)
                           .annotate(total=Sum('items__debit')).order_by('-date', '-id')[:10])

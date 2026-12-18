@@ -5,6 +5,8 @@ a company may already have an account on that code made by hand for something el
 - «مصروف عروض وبونص» (5260): where the cost of the free goods of promotions goes (never cost of sales).
 - «مصروفات خدمات مشتراة» (5270): what a purchase invoice's SERVICE lines cost (a service product with no expense
   account of its own) — never the inventory account.
+- «بضاعة تالفة تحت التصرف» (1141): the stock of the damaged-goods warehouses (inventory.inventory_account).
+- «إيرادات بيع تالف وخردة» (4150): a scrap sale's revenue (an invoice of the damaged store).
 
 - ensure_*(parent): run by setup_chart_of_accounts after every migrate (so every existing company gets it). Keeps an
   existing mapping; otherwise maps our account — creating it on its code, or on the next free code (with a
@@ -21,6 +23,10 @@ PROMO_CODE = '5260'
 PROMO_NAME = 'مصروف عروض وبونص'
 SERVICES_CODE = '5270'
 SERVICES_NAME = 'مصروفات خدمات مشتراة'
+DAMAGED_CODE = '1141'
+DAMAGED_NAME = 'بضاعة تالفة تحت التصرف'
+SCRAP_CODE = '4150'
+SCRAP_NAME = 'إيرادات بيع تالف وخردة'
 logger = logging.getLogger(__name__)
 
 
@@ -46,9 +52,27 @@ def purchased_services_account():
     return _resolve(SERVICES_CODE, SERVICES_NAME)
 
 
+def damaged_stock_account():
+    """The account of the damaged-goods warehouses' stock (1141, by its mapping)."""
+    return _resolve(DAMAGED_CODE, DAMAGED_NAME)
+
+
+def damaged_stock_account_or_none():
+    """damaged_stock_account(), None when there is none (a check before the chart was set up)."""
+    try:
+        return damaged_stock_account()
+    except ValidationError:
+        return None
+
+
+def scrap_revenue_account():
+    """A scrap sale's revenue (4150, by its mapping)."""
+    return _resolve(SCRAP_CODE, SCRAP_NAME)
+
+
 def _free_code(start=5261):
     from .models import Account
-    used = set(Account.objects.filter(code__startswith='52').values_list('code', flat=True))
+    used = set(Account.objects.filter(code__startswith=str(start)[:2]).values_list('code', flat=True))
     code = start
     while str(code) in used:
         code += 1
@@ -83,6 +107,16 @@ def _ensure(code, name, parent):
 def ensure_promotions_account(parent):
     """Make sure operation 5260 is mapped to a «مصروف عروض وبونص» account under ``parent`` (5200)."""
     return _ensure(PROMO_CODE, PROMO_NAME, parent)
+
+
+def ensure_damaged_stock_account(parent):
+    """Make sure operation 1141 is mapped to a «بضاعة تالفة تحت التصرف» account under ``parent`` (1100)."""
+    return _ensure(DAMAGED_CODE, DAMAGED_NAME, parent)
+
+
+def ensure_scrap_revenue_account(parent):
+    """Make sure operation 4150 is mapped to a «إيرادات بيع تالف وخردة» account under ``parent`` (4000)."""
+    return _ensure(SCRAP_CODE, SCRAP_NAME, parent)
 
 
 def ensure_purchased_services_account(parent):

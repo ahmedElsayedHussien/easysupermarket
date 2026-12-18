@@ -306,10 +306,11 @@ class StockTests(Base):
 
     def test_movement_types_transfers_damaged_and_stocktake(self):
         from apps.tenant.inventory.models import StockAdjustment, StockAdjustmentLine
-        from apps.tenant.services.fifo_engine import transfer_stock
+        from apps.tenant.inventory.transfer_services import post_transfer
         make_invoice(self.w, 'PURCHASE', lines=[(self.w.product, 50, 4)], payment_type='CREDIT')
         damaged = make_warehouse(self.w.branch, 'توالف', is_damaged=True)
-        transfer_stock(self.w.product, self.w.warehouse, damaged, D('3'), reference='TR-1')
+        post_transfer(self.w.warehouse, damaged, [{'product': self.w.product, 'uom': None, 'factor': D('1'),
+                                                  'qty': D('3'), 'base_qty': D('3')}])      # Dr 1141 / Cr 1140
         for kind, qty in (('IN', D('5')), ('OUT', D('2'))):
             adj = StockAdjustment.objects.create(adjustment_type=kind, warehouse=self.w.warehouse, reason='جرد',
                                                  created_by=self.w.admin)

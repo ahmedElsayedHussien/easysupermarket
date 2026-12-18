@@ -255,14 +255,14 @@ class DamagedWarehouseIsNotStockTests(VanBase):
             reorder_suggestions(self.damaged_wh)
         assertInventoryMatchesLedger(self)                                               # its value stays in 1140
 
-    def test_never_offered_to_sell_buy_or_transfer_from(self):
+    def test_never_offered_to_sell_or_buy_but_may_be_transferred_from(self):
         from apps.tenant.invoicing.models import POSSession
         POSSession.objects.create(branch=self.w.branch, treasury=self.w.treasury, user=self.w.admin)   # POS needs a shift
         login(self.client, self.w.admin)
         self.assertNotIn(self.damaged_wh, list(self.client.get(reverse('invoicing:pos')).context['warehouses']))
         self.assertNotIn(self.damaged_wh, list(self.client.get(reverse('invoicing:purchase_invoice')).context['warehouses']))
         r = self.client.get(reverse('inventory:transfer_stock'))
-        self.assertNotIn(self.damaged_wh, list(r.context['sources']))
+        self.assertIn(self.damaged_wh, list(r.context['sources']))      # «رجوع للسليم»: Dr 1140 / Cr 1141
         from apps.tenant.invoicing.forms import QuotationForm
         self.assertNotIn(self.damaged_wh, list(QuotationForm().fields['warehouse'].queryset))
 

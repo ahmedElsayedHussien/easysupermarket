@@ -3,6 +3,7 @@ from django.views.generic import RedirectView
 from . import views
 from . import dashboard_views
 from . import stock_transfer_views
+from . import damaged_views
 
 app_name = 'inventory'
 urlpatterns = [
@@ -45,6 +46,12 @@ urlpatterns = [
     path('stocktake/', views.stocktake_create, name='stocktake'),
     path('stocktake/sheet/', views.stocktake_sheet, name='stocktake_sheet'),
     path('adjustments/', views.adjustment_list, name='adjustment_list'),
+    path('damaged/', damaged_views.damaged_aging, name='damaged_aging'),
+    path('damaged/disposals/', damaged_views.disposal_list, name='disposal_list'),
+    path('damaged/disposals/new/', damaged_views.disposal_create, name='disposal_create'),
+    path('damaged/disposals/<int:pk>/', damaged_views.disposal_detail, name='disposal_detail'),
+    path('damaged/disposals/<int:pk>/cancel/', damaged_views.disposal_cancel, name='disposal_cancel'),
+    path('damaged/scrap-sale/', damaged_views.scrap_sale_create, name='scrap_sale_create'),
     path('adjustments/create/', views.adjustment_create, name='adjustment_create'),
     path('adjustments/<int:pk>/', views.adjustment_detail, name='adjustment_detail'),
     path('adjustments/<int:pk>/confirm/', views.adjustment_confirm, name='adjustment_confirm'),

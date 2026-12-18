@@ -111,7 +111,10 @@ def post_maintenance_journal(ticket, user) -> JournalEntry:
     if wip_cost > 0:
         lines.append((_get_system_account('1146'), Decimal('0'), wip_cost, 'قطع الغيار من «تحت التنفيذ»'))
     if stock_cost > 0:
-        lines.append((_get_system_account('1140'), Decimal('0'), stock_cost, 'خصم تكلفة قطع الغيار من المخزون'))
+        from apps.tenant.inventory.inventory_account import split_by_store
+        for acc, amount in split_by_store([(p.warehouse, Decimal(str(p.actual_cost or 0)))
+                                           for p in ticket.parts.all() if not p.wip_entry_id]):
+            lines.append((acc, Decimal('0'), amount, 'خصم تكلفة قطع الغيار من المخزون'))
 
     from apps.tenant.accounting.posting import post_entry
     from apps.tenant.inventory.stock_value import stock_operation

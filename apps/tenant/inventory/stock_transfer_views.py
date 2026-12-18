@@ -37,9 +37,10 @@ def _scope_warehouses(request):
 
 
 def _source_warehouses(request):
-    """Warehouses goods may be transferred FROM on this screen: not a damaged-goods one (damaged stock leaves
-    only through the rep's «رجّعه للسليم» or a write-off)."""
-    return _scope_warehouses(request).filter(is_damaged=False)
+    """Warehouses goods may be transferred FROM on this screen — a damaged-goods one too: back to a sound warehouse
+    («رجوع للسليم»: Dr 1140 / Cr 1141 at the goods' cost) or to another damaged one (no entry) —
+    transfer_services.post_transfer."""
+    return _scope_warehouses(request)
 
 
 def _visible_transfers(request):

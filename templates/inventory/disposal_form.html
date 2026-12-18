@@ -1,0 +1,43 @@
+{% extends 'base.html' %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<div class="glass-container" style="padding: 2rem; max-width: 900px;">
+    <h2 style="color:#fff;">🔥 {{ title }}</h2>
+    <p style="color:#94a3b8;">البضاعة بتطلع من مخزن التالف بتكلفة دفعاتها بالظبط: مدين «مصاريف تالف وهالك» (5250) / دائن «بضاعة تالفة تحت التصرف» (1141).</p>
+    <form method="get" style="margin-bottom:1rem;">
+        <label>مخزن التالف
+            <select name="warehouse" class="form-control" onchange="this.form.submit()"><option value="">— اختار —</option>
+                {% for w in stores %}<option value="{{ w.pk }}"{% if store and w.pk == store.pk %} selected{% endif %}>{{ w.name }}</option>{% endfor %}</select>
+        </label>
+    </form>
+    {% if store %}
+    <form method="post">{% csrf_token %}
+        <input type="hidden" name="idempotency_key" value="{{ form_key }}">
+        <input type="hidden" name="warehouse" value="{{ store.pk }}">
+        <table class="data-table">
+            <thead><tr><th>الصنف</th><th>الموجود</th><th>القيمة</th><th>كمية الإعدام</th></tr></thead>
+            <tbody>
+            {% for p, qty, value in stock %}
+                <tr><td>{{ p.name }}<input type="hidden" name="product_id[]" value="{{ p.pk }}"></td>
+                    <td class="en">{{ qty|floatformat:"-2g" }}</td><td class="en">{{ value|floatformat:"2g" }}</td>
+                    <td><input type="number" name="quantity[]" min="0" max="{{ qty|stringformat:'s' }}" step="any" class="form-control"
+                               value="{% if picked == p.pk %}{{ qty|stringformat:'s' }}{% endif %}"></td></tr>
+            {% empty %}
+                <tr><td colspan="4" style="text-align:center; color:#94a3b8;">المخزن ده فاضي.</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: 1rem;">
+            <label>سبب الإعدام *
+                <select name="reason" class="form-control" required><option value="">— اختار —</option>
+                    {% for r in reasons %}<option value="{{ r.pk }}">{{ r.name }}</option>{% endfor %}</select></label>
+            <label>التاريخ<input type="date" name="date" class="form-control" value="{{ today|date:'Y-m-d' }}"></label>
+            <label>أسماء اللجنة (اختياري، اسم في كل سطر)<textarea name="committee" class="form-control" rows="3"></textarea></label>
+            <label>ملاحظات<textarea name="notes" class="form-control" rows="3"></textarea></label>
+        </div>
+        <button type="submit" class="btn-orange" style="margin-top:1rem;">اعمل المحضر</button>
+    </form>
+    {% endif %}
+    <p style="margin-top:1rem;"><a href="{% url 'inventory:damaged_aging' %}">↩ أعمار التالف</a></p>
+</div>
+{% endblock %}

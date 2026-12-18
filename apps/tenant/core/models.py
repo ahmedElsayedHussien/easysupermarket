@@ -277,6 +277,7 @@ class SystemSetting(models.Model):
     show_nav_stock_transfers = models.BooleanField(default=True, verbose_name=_('التحويلات'))
     show_nav_stocktake = models.BooleanField(default=True, verbose_name=_('الجرد'))
     show_nav_adjustments = models.BooleanField(default=True, verbose_name=_('التسويات'))
+    show_nav_damaged_goods = models.BooleanField(default=True, verbose_name=_('التالف'))
     show_nav_advanced_reports = models.BooleanField(default=True, verbose_name=_('التقارير المتقدمة'))
     show_nav_statements = models.BooleanField(default=True, verbose_name=_('القوائم المالية'))
     show_nav_chart_of_accounts = models.BooleanField(default=True, verbose_name=_('دليل الحسابات'))

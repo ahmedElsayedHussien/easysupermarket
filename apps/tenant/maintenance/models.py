@@ -450,6 +450,7 @@ class TicketPart(models.Model):
         """Dr «صيانة تحت التنفيذ» / Cr inventory at the part's FIFO cost, the day it is added: the stock and its
         ledger leave together, so an open ticket never makes the inventory differ from 1140. Once."""
         from apps.tenant.accounting.posting import post_entry
+        from apps.tenant.inventory.inventory_account import inventory_account_for
         from apps.tenant.services.journal_service import _get_system_account
         cost = Decimal(str(self.actual_cost or 0))
         if self.wip_entry_id or cost <= 0 or not self.pk:
@@ -457,7 +458,7 @@ class TicketPart(models.Model):
         desc = f'قطعة {self.product.name} على تذكرة صيانة #{self.ticket_id} (تحت التنفيذ)'
         entry = post_entry(date=timezone.localdate(), reference=f'MNT-WIP-{self.ticket_id}-{self.pk}',
                            description=desc, lines=[(_get_system_account('1146'), cost, Decimal('0'), desc),
-                                                    (_get_system_account('1140'), Decimal('0'), cost, desc)],
+                                                    (inventory_account_for(self.warehouse), Decimal('0'), cost, desc)],
                            user=user, source=self.ticket)
         TicketPart.objects.filter(pk=self.pk).update(wip_entry=entry)
         self.wip_entry = entry

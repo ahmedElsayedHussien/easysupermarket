@@ -341,25 +341,10 @@ class Product(models.Model):
         return result or Decimal('0')
 
     def get_average_cost(self, warehouse=None):
-        """
-        Returns weighted average cost per unit from available batches.
-        """
-        qs = InventoryBatch.objects.filter(
-            product=self,
-            quantity_remaining__gt=Decimal('0')
-        )
-        if warehouse:
-            qs = qs.filter(warehouse=warehouse)
-        # Weighted average sum(qty * cost) / sum(qty), both computed by the database
-        agg = qs.aggregate(
-            q=Sum('quantity_remaining'),
-            v=Sum(F('quantity_remaining') * F('unit_cost'),
-                  output_field=models.DecimalField(max_digits=30, decimal_places=8)),
-        )
-        total_qty = agg['q'] or Decimal('0')
-        if total_qty == 0:
-            return self.last_purchase_price
-        return unit((agg['v'] or Decimal('0')) / total_qty)
+        """The unit cost by THE rule (inventory.cost.cost_of): the warehouse's average, else the sound warehouses'
+        (None = them only, like get_stock), else the last purchase price; a damaged warehouse: its own batches."""
+        from .cost import cost_of
+        return cost_of(self, warehouse)
 
     @property
     def is_low_stock(self):
@@ -640,6 +625,9 @@ class StockMovement(models.Model):
         ('CANCEL_OUT', 'إلغاء وارد (مرتجع / تسوية زيادة) — خروج من دفعته'),
         ('OPENING_ADJ_IN', 'تعديل رصيد أول المدة — زيادة'),
         ('OPENING_ADJ_OUT', 'تعديل رصيد أول المدة — نقص'),
+        ('DISPOSAL_OUT', 'إعدام تالف (محضر إعدام)'),
+        ('DISPOSAL_CANCEL', 'إلغاء محضر إعدام — رجوع للدفعة'),
+        ('SCRAP_OUT', 'بيع تالف / خردة'),
         # quantity 0, value only: what the ledger moved on the inventory account (1140) with no goods moving —
         # a deficit covered at another cost, a rounding, a revaluation (stock_value.settle_stock_value)
         ('COST_ADJ_IN', 'تسوية تكلفة — زيادة'),
@@ -992,3 +980,83 @@ class ProductBarcode(models.Model):
 
     def __str__(self):
         return f'{self.barcode} → {self.product}'
+
+
+# ---------------------------------------------------------------------------
+# محضر إعدام — damaged goods written off (disposal.py)
+# ---------------------------------------------------------------------------
+
+class DamagedDisposal(models.Model):
+    """«محضر إعدام»: goods of a damaged-goods warehouse destroyed. Posted at once: the batches leave
+    (DISPOSAL_OUT) and Dr 5250 «تالف وهالك» / Cr 1141 at their exact cost. Cancelled: the entry is reversed and the
+    goods go back to the batches they left (DISPOSAL_CANCEL)."""
+    POSTED, CANCELLED = 'POSTED', 'CANCELLED'
+    STATUS_CHOICES = [(POSTED, 'مرحّل'), (CANCELLED, 'ملغي')]
+
+    number = models.CharField(max_length=30, unique=True, editable=False, verbose_name=_('رقم المحضر'))
+    date = models.DateField(default=timezone.localdate, verbose_name=_('التاريخ'))
+    warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, related_name='disposals',
+                                  limit_choices_to={'is_damaged': True}, verbose_name=_('مخزن التالف'))
+    reason = models.ForeignKey('core.ReasonCode', on_delete=models.PROTECT, related_name='+',
+                               verbose_name=_('سبب الإعدام'))
+    committee = models.TextField(blank=True, default='', verbose_name=_('أسماء اللجنة'))
+    notes = models.TextField(blank=True, default='', verbose_name=_('ملاحظات'))
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=POSTED, verbose_name=_('الحالة'))
+    total_cost = models.DecimalField(max_digits=20, decimal_places=4, default=Decimal('0'),
+                                     verbose_name=_('التكلفة'))
+    entry = models.ForeignKey('accounting.JournalEntry', on_delete=models.PROTECT, null=True, blank=True,
+                              related_name='+', verbose_name=_('القيد'))
+    cancel_entry = models.ForeignKey('accounting.JournalEntry', on_delete=models.PROTECT, null=True, blank=True,
+                                     related_name='+', verbose_name=_('قيد الإلغاء'))
+    cancel_reason = models.ForeignKey('core.ReasonCode', on_delete=models.PROTECT, null=True, blank=True,
+                                      related_name='+', verbose_name=_('سبب الإلغاء'))
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name='+', verbose_name=_('بواسطة'))
+    created_at = models.DateTimeField(auto_now_add=True)
+    cancelled_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                     related_name='+', verbose_name=_('ألغاه'))
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = _('محضر إعدام')
+        verbose_name_plural = _('محاضر الإعدام')
+        ordering = ['-date', '-id']
+        permissions = [
+            ('dispose_damaged', 'إعدام بضاعة تالفة (محضر إعدام وإلغاؤه)'),
+            ('sell_damaged', 'بيع تالف / خردة من مخزن التالف'),
+        ]
+
+    def __str__(self):
+        return self.number
+
+    @property
+    def branch_id(self):
+        return self.warehouse.branch_id
+
+    def save(self, *args, **kwargs):
+        if not self.number:
+            from django.db import transaction
+            from apps.tenant.core.sequences import max_numeric_suffix, next_sequence
+            prefix = f'DSP-{(self.date or timezone.localdate()).year}-'
+            with transaction.atomic():
+                n = next_sequence(f'damaged_disposal:{prefix}',
+                                  seed=lambda: max_numeric_suffix(DamagedDisposal.objects.all(), 'number', prefix))
+                self.number = f'{prefix}{n:05d}'
+                return super().save(*args, **kwargs)
+        return super().save(*args, **kwargs)
+
+
+class DamagedDisposalLine(models.Model):
+    disposal = models.ForeignKey(DamagedDisposal, on_delete=models.CASCADE, related_name='lines',
+                                 verbose_name=_('المحضر'))
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name='+', verbose_name=_('الصنف'))
+    quantity = models.DecimalField(max_digits=18, decimal_places=4, verbose_name=_('الكمية'))
+    unit_cost = models.DecimalField(max_digits=18, decimal_places=4, default=Decimal('0'),
+                                    verbose_name=_('تكلفة الوحدة'))
+    total_cost = models.DecimalField(max_digits=20, decimal_places=4, default=Decimal('0'),
+                                     verbose_name=_('التكلفة'))
+
+    class Meta:
+        verbose_name = _('بند محضر إعدام')
+        verbose_name_plural = _('بنود محاضر الإعدام')
+        ordering = ['id']

@@ -47,16 +47,17 @@ def _listed(qs, number_field, label, fix):
 
 
 def inventory_gap():
-    """(stock value of the batches, ledger 1140 incl. sub-accounts, difference) — the reconciliation the tests run.
-    Stock movements are stamped with the time they were entered, not the document's date, so a value «as of» an old
-    day can't be rebuilt exactly; the check is the current one, made at closing."""
-    from django.db.models import DecimalField, F
-    from apps.tenant.inventory.models import InventoryBatch
-    from apps.tenant.inventory.stock_value import inventory_ledger_balance
-    stock = InventoryBatch.objects.exclude(quantity_remaining=0).aggregate(
-        v=Sum(F('quantity_remaining') * F('unit_cost'), output_field=DecimalField(max_digits=22, decimal_places=4)))['v'] or ZERO
-    ledger = inventory_ledger_balance()                # 1140 or what it is mapped to (ربط الحسابات)
-    return stock, ledger, stock - ledger
+    """(stock value, ledger of the inventory accounts, difference) — the reconciliation the tests run. Each account
+    is matched with its own warehouses (1140 the sound ones, 1141 the damaged ones): the difference is the sum of
+    each one's own, so goods counted on the wrong account show even when the totals agree. Stock movements are
+    stamped with the time they were entered, not the document's date, so a value «as of» an old day can't be
+    rebuilt exactly; the check is the current one, made at closing."""
+    from apps.tenant.inventory.stock_value import pool_gaps
+    pools = pool_gaps()
+    stock = sum((p[1] for p in pools), ZERO)
+    ledger = sum((p[2] for p in pools), ZERO)
+    gap = sum((abs(p[3]) for p in pools), ZERO)
+    return stock, ledger, gap if stock - ledger >= 0 else -gap
 
 
 def pre_close_checks(start_after, until):

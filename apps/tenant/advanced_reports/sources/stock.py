@@ -32,6 +32,7 @@ MOVEMENT_TYPES = {
     'OPENING_ADJ_IN': 'تعديل رصيد أول المدة — زيادة', 'OPENING_ADJ_OUT': 'تعديل رصيد أول المدة — نقص',
     'CANCEL_IN': 'إلغاء بيع (رجوع للمخزن)', 'CANCEL_OUT': 'إلغاء مرتجع (خروج)',
     'COST_ADJ_IN': 'تسوية تكلفة — زيادة', 'COST_ADJ_OUT': 'تسوية تكلفة — نقص',
+    'DISPOSAL_OUT': 'إعدام تالف', 'DISPOSAL_CANCEL': 'إلغاء محضر إعدام (رجوع)', 'SCRAP_OUT': 'بيع تالف / خردة',
 }
 VALUE = F('value')          # the movement's own value: the subsidiary ledger of 1140
 

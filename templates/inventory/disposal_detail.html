@@ -1,0 +1,42 @@
+{% extends 'base.html' %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<style>@media print { .no-print { display: none !important; } .glass-container { background: #fff !important; color: #000 !important; } .glass-container * { color: #000 !important; } }</style>
+<div class="glass-container" style="padding: 2rem; max-width: 900px;">
+    <div class="no-print" style="display:flex; gap:.75rem; margin-bottom:1rem;">
+        <button type="button" class="btn-orange" onclick="window.print()">🖨️ طباعة</button>
+        <a href="{% url 'inventory:disposal_list' %}" class="btn-ghost">↩ محاضر الإعدام</a>
+    </div>
+    <h2 style="text-align:center;">محضر إعدام بضاعة تالفة رقم <span class="en">{{ doc.number }}</span></h2>
+    {% if doc.status == 'CANCELLED' %}<p style="text-align:center; color:#ff4757; font-weight:bold;">ملغي — {{ doc.cancel_reason.name }} ({{ doc.cancelled_at|date:"Y-m-d" }})</p>{% endif %}
+    <p>إنه في يوم <b>{{ doc.date|date:"Y-m-d" }}</b> تم إعدام البضاعة التالفة الموضحة أدناه من مخزن <b>{{ doc.warehouse.name }}</b>{% if doc.warehouse.branch %} — فرع <b>{{ doc.warehouse.branch }}</b>{% endif %}،
+       وذلك بسبب: <b>{{ doc.reason.name }}</b>.</p>
+    <table class="data-table">
+        <thead><tr><th>#</th><th>الصنف</th><th>الكمية</th><th>تكلفة الوحدة</th><th>التكلفة</th></tr></thead>
+        <tbody>
+        {% for l in lines %}<tr><td>{{ forloop.counter }}</td><td>{{ l.product.name }}</td><td class="en">{{ l.quantity|floatformat:"-2g" }}</td>
+            <td class="en">{{ l.unit_cost|floatformat:"2g" }}</td><td class="en">{{ l.total_cost|floatformat:"2g" }}</td></tr>{% endfor %}
+        </tbody>
+        <tfoot><tr><th colspan="4">الإجمالي</th><th class="en">{{ doc.total_cost|floatformat:"2g" }}</th></tr></tfoot>
+    </table>
+    {% if doc.notes %}<p>ملاحظات: {{ doc.notes }}</p>{% endif %}
+    {% if doc.entry %}<p class="no-print" style="color:#94a3b8;">القيد: {{ doc.entry.reference }}</p>{% endif %}
+    <h4 style="margin-top:2rem;">توقيعات اللجنة</h4>
+    <table class="data-table">
+        <thead><tr><th>الاسم</th><th>التوقيع</th></tr></thead>
+        <tbody>
+        {% for name in committee %}<tr><td>{{ name }}</td><td style="height:2.5rem;"></td></tr>
+        {% empty %}<tr><td style="height:2.5rem;"></td><td></td></tr><tr><td style="height:2.5rem;"></td><td></td></tr><tr><td style="height:2.5rem;"></td><td></td></tr>{% endfor %}
+        </tbody>
+    </table>
+    <p style="margin-top:1.5rem;">أمين المخزن: ........................ &nbsp;&nbsp; المدير: ........................</p>
+    {% if can_cancel %}
+    <form method="post" action="{% url 'inventory:disposal_cancel' doc.pk %}" class="no-print" style="margin-top:2rem; display:flex; gap:.5rem; align-items:end;"
+          onsubmit="return confirm('إلغاء المحضر هيعكس قيده ويرجّع البضاعة لمخزن التالف. متأكد؟');">{% csrf_token %}
+        <label>سبب الإلغاء<select name="reason" class="form-control" required><option value="">— اختار —</option>
+            {% for r in cancel_reasons %}<option value="{{ r.pk }}">{{ r.name }}</option>{% endfor %}</select></label>
+        <button type="submit" class="btn-ghost" style="color:#ff4757; border-color:#ff4757;">إلغاء المحضر</button>
+    </form>
+    {% endif %}
+</div>
+{% endblock %}

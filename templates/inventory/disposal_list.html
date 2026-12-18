@@ -1,0 +1,36 @@
+{% extends 'base.html' %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<div class="glass-container" style="padding: 2rem;">
+    <div class="top-header" style="margin-bottom: 1.5rem;">
+        <h2 style="margin: 0; color: #fff;">📄 {{ title }}</h2>
+        <div style="display: flex; gap: 0.75rem;">
+            <a href="{% url 'inventory:damaged_aging' %}" class="btn-ghost">🗑️ أعمار التالف</a>
+            {% if can_dispose %}<a href="{% url 'inventory:disposal_create' %}" class="btn-orange">➕ محضر إعدام</a>{% endif %}
+        </div>
+    </div>
+    <div class="data-table-container">
+        <table class="data-table">
+            <thead><tr><th>رقم المحضر</th><th>التاريخ</th><th>المخزن</th><th>السبب</th><th>التكلفة</th><th>الحالة</th><th>بواسطة</th></tr></thead>
+            <tbody>
+            {% for d in disposals %}
+                <tr>
+                    <td class="en"><a href="{% url 'inventory:disposal_detail' d.pk %}">{{ d.number }}</a></td>
+                    <td class="en">{{ d.date|date:"Y-m-d" }}</td>
+                    <td>{{ d.warehouse.name }}</td>
+                    <td>{{ d.reason.name }}</td>
+                    <td class="en">{{ d.total_cost|floatformat:"2g" }}</td>
+                    <td>{% if d.status == 'CANCELLED' %}<span class="badge-status badge-danger">ملغي</span>{% else %}<span class="badge-status badge-success">مرحّل</span>{% endif %}</td>
+                    <td>{{ d.created_by|default:"-" }}</td>
+                </tr>
+            {% empty %}
+                <tr><td colspan="7" style="text-align:center; color:#94a3b8;">مفيش محاضر إعدام.</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if page_obj.has_other_pages %}<p>{% if page_obj.has_previous %}<a href="?page={{ page_obj.previous_page_number }}">‹ السابق</a>{% endif %}
+        صفحة {{ page_obj.number }} من {{ page_obj.paginator.num_pages }}
+        {% if page_obj.has_next %}<a href="?page={{ page_obj.next_page_number }}">التالي ›</a>{% endif %}</p>{% endif %}
+</div>
+{% endblock %}

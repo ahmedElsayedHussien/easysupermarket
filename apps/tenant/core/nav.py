@@ -19,6 +19,7 @@ NAV_ITEMS = {
     'stock_transfers': ('show_nav_stock_transfers', None),
     'stocktake': ('show_nav_stocktake', None),
     'adjustments': ('show_nav_adjustments', None),
+    'damaged_goods': ('show_nav_damaged_goods', None),
     'advanced_reports_link': ('show_nav_advanced_reports', None),
     'statements': ('show_nav_statements', None),
     'chart_of_accounts': ('show_nav_chart_of_accounts', None),

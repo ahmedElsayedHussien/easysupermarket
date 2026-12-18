@@ -1,7 +1,8 @@
 from django.core.management.base import BaseCommand
 from django.conf import settings
 from apps.tenant.accounting.models import Account
-from apps.tenant.accounting.promotions_account import PROMO_CODE, PROMO_NAME, SERVICES_CODE, SERVICES_NAME
+from apps.tenant.accounting.promotions_account import (DAMAGED_CODE, DAMAGED_NAME, PROMO_CODE, PROMO_NAME, SCRAP_CODE,
+                                                        SCRAP_NAME, SERVICES_CODE, SERVICES_NAME)
 
 import logging
 
@@ -108,6 +109,8 @@ CHART = [
 MAPPED_CHART = [
     (PROMO_CODE, PROMO_NAME, Account.EXPENSE, '5200', {'allow_direct_payment': False}),
     (SERVICES_CODE, SERVICES_NAME, Account.EXPENSE, '5200', {'allow_direct_payment': False}),
+    (DAMAGED_CODE, DAMAGED_NAME, Account.ASSET, '1100', {'allow_direct_payment': False}),
+    (SCRAP_CODE, SCRAP_NAME, Account.REVENUE, '4000'),
 ]
 # Older versions made the rental equipment account '1110-EQ' under cash: it answers for 1215 (moved under 1200).
 LEGACY_CODES = {'1215': '1110-EQ'}
@@ -244,6 +247,12 @@ def setup_chart_of_accounts_data():
     if made.get('5200') is not None:
         ensure_promotions_account(made['5200'])
         ensure_purchased_services_account(made['5200'])
+    # the damaged goods' stock (1141) and a scrap sale's revenue (4150) — found by their mapping too
+    from apps.tenant.accounting.promotions_account import ensure_damaged_stock_account, ensure_scrap_revenue_account
+    if made.get('1100') is not None:
+        ensure_damaged_stock_account(made['1100'])
+    if made.get('4000') is not None:
+        ensure_scrap_revenue_account(made['4000'])
 
     Account.objects.filter(code='5360', name__contains='وااشتراكات').update(name='مصاريف رسوم واشتراكات حكومية وتراخيص')
     Account.objects.filter(code='2130', name='ضريبة القيمة المضافة').update(name='ضريبة القيمة المضافة - مخرجات (مبيعات)')

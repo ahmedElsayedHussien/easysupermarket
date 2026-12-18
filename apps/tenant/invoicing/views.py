@@ -28,6 +28,7 @@ from django.utils.dateparse import parse_date
 from apps.tenant.core.settings_helpers import get_pos_defaults, round_cash, setting as setting_value
 
 from apps.tenant.core.money import money  # noqa: E402
+from apps.tenant.inventory.cost import cost_of, costs_of  # noqa: E402
 from .sale_rules import (DISCOUNT_CAP_TOLERANCE, discount_cap_error, is_generic_cash_customer,  # noqa: E402
                          return_unit_price,
                          max_discount_pct_for, unit_price_for)
@@ -114,23 +115,15 @@ def pos_view(request):
         stock_map = dict(
             stock_qs.values('product_id').annotate(total=Sum('quantity_remaining')).values_list('product_id', 'total')
         )
-        cost_data = stock_qs.values('product_id').annotate(
-            total_qty=Sum('quantity_remaining'),
-            total_val=Sum(F('quantity_remaining') * F('unit_cost'))
-        )
-        cost_map = {
-            item['product_id']: (item['total_val'] / item['total_qty'])
-            for item in cost_data if item['total_qty'] and item['total_qty'] > 0
-        }
     else:
         stock_map = {}
-        cost_map = {}
 
     branch_prices = Product.branch_price_map([p.id for p in products_list], current_branch)
+    costs = costs_of(products_list, current_warehouse) if current_warehouse else {}   # THE rule, in bulk
     for p in products_list:
         p.sale_price = branch_prices.get(p.id, p.sale_price)
         p.pos_stock = stock_map.get(p.id, Decimal('0'))
-        p.pos_avg_cost = cost_map.get(p.id, p.last_purchase_price or Decimal('0'))
+        p.pos_avg_cost = costs.get(p.id, Decimal('0'))
         p.pos_last_purchase = p.last_purchase_price if p.last_purchase_price else p.pos_avg_cost
         p.pos_last_sale = latest_sale_dict.get(p.id, p.sale_price or Decimal('0'))
     
@@ -453,6 +446,14 @@ def pos_shift_charge_cashier(request, pk):
     except _VE as e:
         messages.error(request, ' '.join(e.messages))
     return redirect('core:report_shift_detail', pk=pk)
+
+
+def _return_damaged_stores(invoice):
+    """A purchase invoice's return may take the goods out of a damaged-goods warehouse of its branch."""
+    if invoice.invoice_type != Invoice.PURCHASE:
+        return []
+    from apps.tenant.inventory.models import damaged_warehouses_of
+    return list(damaged_warehouses_of(invoice.branch_id).exclude(pk=invoice.warehouse_id))
 
 
 def _deposit_targets(session, user):
@@ -1054,6 +1055,7 @@ def invoice_detail(request, invoice_id):
         'credit_status': _invoice_credit_status(invoice),
         'return_reasons': reasons.choices(reasons.RETURN),
         'cancel_reasons': reasons.choices(reasons.CANCEL),
+        'return_damaged_stores': _return_damaged_stores(invoice),
     }
     # «التسويات»: why «إلغاء» is disabled; a return's amount on account settles like a voucher (the link component)
     from apps.tenant.accounting.allocation_services import (KIND_OF_RETURN, excess_of, live_allocation_lines,
@@ -2169,6 +2171,18 @@ def process_invoice_return(request, invoice_id):
         except _VE as e:
             return JsonResponse({'status': 'error', 'message': ' '.join(e.messages)})
 
+        # a purchase return may take the goods out of a damaged-goods warehouse of the invoice's branch (damaged goods
+        # back to the supplier: Cr 1141 at their cost — the gap to the return's price on 5110 as ever)
+        return_store = original_invoice.warehouse
+        if return_type == Invoice.RETURN_PURCHASE and str(data.get('from_warehouse_id') or '').isdigit() \
+                and int(data['from_warehouse_id']) != original_invoice.warehouse_id:
+            from apps.tenant.inventory.models import damaged_warehouses_of
+            return_store = damaged_warehouses_of(original_invoice.branch_id).filter(
+                pk=int(data['from_warehouse_id'])).first()
+            if return_store is None:
+                return JsonResponse({'status': 'error', 'message':
+                                     'المرتجع يطلع من مخزن الفاتورة أو من مخزن تالف لنفس الفرع بس.'})
+
         damaged_items = [it for it in items if it.get('condition') == 'DAMAGED']
         if damaged_items:
             if return_type != Invoice.RETURN_SALE:
@@ -2206,7 +2220,7 @@ def process_invoice_return(request, invoice_id):
                 insta_bank_account_id=insta_bank_account_id,
                 pos_machine=original_invoice.pos_machine,
                 branch=original_invoice.branch,
-                warehouse=original_invoice.warehouse,
+                warehouse=return_store,
                 date=timezone.localdate(),
                 payment_type=payment_type,
                 status=Invoice.DRAFT,
@@ -2436,7 +2450,7 @@ def sales_return_no_invoice(request):
                         serial_list = request.POST.getlist(f'serial_line_{idx}[]')
                         condition_list = request.POST.getlist(f'condition_line_{idx}[]')
                         # stock value of a returned device = its cost, not the refund price
-                        unit_cost = prod.get_average_cost(warehouse) or prod.last_purchase_price or Decimal('0')
+                        unit_cost = cost_of(prod, warehouse)
                         for j in range(int(qty)):
                             sn = serial_list[j] if j < len(serial_list) else ''
                             i1 = imei_1_list[j] if j < len(imei_1_list) else ''

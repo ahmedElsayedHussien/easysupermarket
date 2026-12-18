@@ -299,8 +299,12 @@ class Invoice(_TaxDisplay, models.Model):
     # where the invoice was made — set by every creation path (UNKNOWN = not said: no bonus); promotions read it
     SOURCE_POS, SOURCE_OFFICE, SOURCE_REP_APP, SOURCE_REP_SHORTAGE, SOURCE_UNKNOWN = (
         'POS', 'OFFICE', 'REP_APP', 'REP_SHORTAGE', 'UNKNOWN')
+    # «بيع تالف / خردة» (invoicing.scrap_sale): the one sale a damaged-goods warehouse may make — its revenue on
+    # «إيرادات بيع تالف وخردة», its cost on «تالف وهالك» (5250)
+    SOURCE_SCRAP = 'SCRAP'
     SOURCE_CHOICES = [(SOURCE_POS, 'نقطة البيع'), (SOURCE_OFFICE, 'المكتب'), (SOURCE_REP_APP, 'تطبيق المندوب'),
-                      (SOURCE_REP_SHORTAGE, 'فاتورة عجز مندوب'), (SOURCE_UNKNOWN, 'غير محدد')]
+                      (SOURCE_REP_SHORTAGE, 'فاتورة عجز مندوب'), (SOURCE_SCRAP, 'بيع تالف / خردة'),
+                      (SOURCE_UNKNOWN, 'غير محدد')]
     source = models.CharField(max_length=12, choices=SOURCE_CHOICES, default=SOURCE_UNKNOWN, db_index=True,
                               verbose_name='مصدر الفاتورة')
     pos_session = models.ForeignKey(
@@ -463,6 +467,11 @@ class Invoice(_TaxDisplay, models.Model):
     @property
     def is_credit_note(self):
         return self.invoice_type in self.CREDIT_NOTE_TYPES
+
+    @property
+    def is_scrap_sale(self):
+        """«بيع تالف / خردة»: a sale from a damaged-goods warehouse (invoicing.scrap_sale)."""
+        return self.invoice_type == self.SALE and self.source == self.SOURCE_SCRAP
 
     @property
     def gross_subtotal(self):

@@ -17,6 +17,7 @@ from django.db.models import F
 from django.utils import timezone
 
 from apps.tenant.core.money import money, unit
+from apps.tenant.inventory.cost import cost_of
 
 ZERO = Decimal('0')
 VAN, DAMAGED = 'VAN', 'DAMAGED'
@@ -60,7 +61,7 @@ def stock_rows(rep, source):
     for p in Product.objects.filter(pk__in=list(stock)).order_by('name'):
         price = shortage_unit_price(p, warehouse.branch)
         rows.append({'product': p, 'qty': stock[p.id], 'price': money(price),
-                     'cost': unit(p.get_average_cost(warehouse) or ZERO)})
+                     'cost': unit(cost_of(p, warehouse))})
     return rows
 
 
@@ -94,7 +95,7 @@ def create_shortage_invoice(rep, source, rows, user=None, unloading_line_ids=())
                                       f'{warehouse.name} ({(stock.get(product.id) or ZERO).normalize():f}).')
             normal = shortage_unit_price(product, warehouse.branch)
             price = money(_dec(r.get('price'), product.name)) if r.get('price') not in (None, '') else money(normal)
-            cost = unit(product.get_average_cost(warehouse) or ZERO)
+            cost = unit(cost_of(product, warehouse))
             if price < cost:
                 raise ValidationError(f'"{product.name}": السعر ({price:.2f}) أقل من التكلفة ({cost:.2f}).')
             lines.append((product, qty, price))

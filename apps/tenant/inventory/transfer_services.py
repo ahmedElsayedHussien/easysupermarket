@@ -27,8 +27,15 @@ def post_transfer(from_wh, to_wh, items, user=None, notes='', date=None, skip_ex
     if not items:
         raise ValueError('مفيش كميات تتحوّل.')
     from .movement_date import stock_document_date
+    from .inventory_account import is_damaged_store
+    from .stock_value import stock_operation
     date = date or timezone.localdate()
-    with transaction.atomic(), stock_document_date(date):
+    # sound -> damaged (or back): the goods change account too (1140 <-> 1141), so the movements and that entry
+    # are checked as one operation; damaged -> damaged (a van's damaged store -> the branch's): no entry
+    crossing = is_damaged_store(from_wh) != is_damaged_store(to_wh)
+    from contextlib import nullcontext
+    checked = stock_operation(warehouse=to_wh, reference='تحويل') if crossing else nullcontext()
+    with transaction.atomic(), stock_document_date(date), checked:
         doc = StockTransfer.objects.create(date=date, from_warehouse=from_wh,
                                            to_warehouse=to_wh, notes=notes or '', created_by=user)
         total = Decimal('0')
@@ -51,7 +58,28 @@ def post_transfer(from_wh, to_wh, items, user=None, notes='', date=None, skip_ex
             total += cost
         doc.total_cost = total
         doc.save(update_fields=['total_cost'])
+        if crossing:
+            post_damaged_move(doc, from_wh, to_wh, user)
     return doc
+
+
+def post_damaged_move(doc, from_wh, to_wh, user=None):
+    """The entry of a transfer between a sound warehouse and a damaged one, at the exact cost of what moved (its
+    TRANSFER_IN movements): into damaged = Dr 1141 / Cr 1140, back to sound = Dr 1140 / Cr 1141."""
+    from apps.tenant.accounting.posting import post_entry
+    from .inventory_account import inventory_account_for, is_damaged_store
+    from .stock_value import signed_value
+    moved = sum((signed_value(m) for m in StockMovement.objects.filter(
+        reference=doc.number, warehouse=to_wh, movement_type='TRANSFER_IN')), Decimal('0'))
+    if moved <= 0:
+        return None
+    into = is_damaged_store(to_wh)
+    label = (f'{"دخول تالف" if into else "رجوع من التالف للسليم"}: تحويل {doc.number} من {from_wh.name} إلى '
+             f'{to_wh.name}')
+    return post_entry(date=doc.date, reference=doc.number, description=label, user=user, source=doc,
+                      kind='DAMAGED', branch=from_wh.branch_id or to_wh.branch_id,
+                      lines=[(inventory_account_for(to_wh), moved, Decimal('0'), label),
+                             (inventory_account_for(from_wh), Decimal('0'), moved, label)])
 
 
 def post_van_transfer(*args, **kwargs):

@@ -55,6 +55,8 @@ class CompositeReportsTests(TestCase):
         cls.bought = buy(w.product, 910, 5, due_date=TODAY - datetime.timedelta(days=5))
         buy(w.product, 70, 5, warehouse=cls.wh_damaged)
         Warehouse.objects.filter(pk=cls.wh_damaged.pk).update(is_damaged=True)     # 70 damaged: in no figure
+        from apps.tenant.inventory.inventory_account import reclassify_damaged_stock
+        reclassify_damaged_stock()                         # its value to 1141, as after the migrate (old damaged stock)
         cls.sale = sell(w.product, 410, 10, date=START, due_date=TODAY - datetime.timedelta(days=12))
         sell(w.product, 200, 10, date=TODAY, **far)
         make_invoice(w, 'RETURN_SALE', lines=[(w.product, 10, 10)], payment_type='CREDIT', parent_invoice=cls.sale)

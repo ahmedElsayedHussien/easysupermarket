@@ -402,6 +402,40 @@ def check_invoice_tax_posting(invoice, entry):
         raise AssertionError(f'{invoice.invoice_number}: total {invoice.total_amount} != net+add-deduct {expected_total}')
 
 
+def stock_lines_by_account(invoice, amount_field, filters=None):
+    """[(inventory account, amount)] of an invoice's goods lines: each line on its own warehouse's account (the
+    warehouse its stock really moved in — line.stock_warehouse, else the invoice's): 1140, or 1141 for a
+    damaged-goods warehouse (inventory.inventory_account — the one rule)."""
+    from django.db.models import Sum
+    from apps.tenant.inventory.inventory_account import split_by_store
+    from apps.tenant.inventory.models import Warehouse
+    rows = list(invoice.lines.filter(**(filters or {})).exclude(product__product_type='SERVICE').order_by()
+                .values('stock_warehouse_id').annotate(v=Sum(amount_field)))
+    stores = Warehouse.objects.in_bulk({r['stock_warehouse_id'] or invoice.warehouse_id for r in rows} - {None})
+    return split_by_store([(stores.get(r['stock_warehouse_id'] or invoice.warehouse_id), r['v'] or Decimal('0'))
+                           for r in rows])
+
+
+def _split_amount(parts, total):
+    """[(account, amount)] rescaled so they add up to ``total`` exactly — the remainder on the largest part (a
+    purchase's goods net vs its lines' own subtotals)."""
+    parts = [[acc, amt] for acc, amt in parts if amt]
+    if not parts:
+        return []
+    gap = total - sum((amt for _, amt in parts), Decimal('0'))
+    if gap:
+        max(parts, key=lambda p: abs(p[1]))[1] += gap
+    return [(acc, amt) for acc, amt in parts if amt]
+
+
+def _stock_parts(invoice, filters, total, amount_field='cogs_amount'):
+    """stock_lines_by_account rescaled to ``total`` (_split_amount); no goods line: all of it on the invoice's
+    warehouse's account."""
+    from apps.tenant.inventory.inventory_account import inventory_account_for
+    parts = stock_lines_by_account(invoice, amount_field, filters) or [(inventory_account_for(invoice.warehouse), total)]
+    return _split_amount(parts, total)
+
+
 def post_sale_invoice(invoice) -> 'JournalEntry':
     from apps.tenant.accounting.models import JournalEntry, JournalItem
     from django.contrib.contenttypes.models import ContentType
@@ -412,7 +446,12 @@ def post_sale_invoice(invoice) -> 'JournalEntry':
 
     revenue_account = _get_system_account('4100')    # Sales Revenue
     cogs_account = _get_system_account('5100')        # COGS
-    inventory_account = _get_system_account('1140')   # Inventory
+    scrap = invoice.is_scrap_sale or (invoice.invoice_type == 'RETURN_SALE' and invoice.parent_invoice_id
+                                      and invoice.parent_invoice.is_scrap_sale)
+    if scrap:   # «بيع تالف / خردة»: its own revenue; its cost is a loss («تالف وهالك»), never cost of sales
+        from apps.tenant.accounting.promotions_account import scrap_revenue_account
+        revenue_account = scrap_revenue_account()
+        cogs_account = _get_system_account('5250')
 
     # --- Totals ---
     subtotal = invoice.subtotal
@@ -587,8 +626,9 @@ def post_sale_invoice(invoice) -> 'JournalEntry':
         from apps.tenant.accounting.promotions_account import promotions_account
         items_to_create.append(JournalItem(entry=entry, account=promotions_account(), debit=bonus_cogs,
                                            credit=Decimal('0'), description=f'تكلفة بونص عروض - {invoice.invoice_number}'))
-        items_to_create.append(JournalItem(entry=entry, account=inventory_account, debit=Decimal('0'),
-                                           credit=bonus_cogs, description=f'إخراج مخزون بونص - {invoice.invoice_number}'))
+        for inventory_account, amount in _stock_parts(invoice, {'is_bonus': True}, bonus_cogs):
+            items_to_create.append(JournalItem(entry=entry, account=inventory_account, debit=Decimal('0'),
+                                               credit=amount, description=f'إخراج مخزون بونص - {invoice.invoice_number}'))
 
     # COGS entry: Dr COGS / Cr Inventory
     if total_cogs > 0:
@@ -599,13 +639,15 @@ def post_sale_invoice(invoice) -> 'JournalEntry':
             credit=Decimal('0'),
             description=f'تكلفة البضاعة المباعة - {invoice.invoice_number}'
         ))
-        items_to_create.append(JournalItem(
-            entry=entry,
-            account=inventory_account,
-            debit=Decimal('0'),
-            credit=total_cogs,
-            description=f'إخراج مخزون - {invoice.invoice_number}'
-        ))
+        # each line's cost off its own warehouse's account (1140, or 1141 for a damaged-goods one)
+        for inventory_account, amount in _stock_parts(invoice, {'is_bonus': False}, total_cogs):
+            items_to_create.append(JournalItem(
+                entry=entry,
+                account=inventory_account,
+                debit=Decimal('0'),
+                credit=amount,
+                description=f'إخراج مخزون - {invoice.invoice_number}'
+            ))
         
     # Reverse entries for RETURN_SALE
     if is_return:
@@ -620,7 +662,8 @@ def post_sale_invoice(invoice) -> 'JournalEntry':
             item.debit, item.credit = item.credit, item.debit
             
             # If this is the revenue line, change its account to Sales Returns
-            if item.account == revenue_account or item.account.code == '4110':
+            # (a scrap sale's return takes its revenue back off «إيرادات بيع تالف وخردة» itself)
+            if not scrap and (item.account == revenue_account or item.account.code == '4110'):
                 item.account = sales_return_account
                 
             item.description = item.description.replace('مبيعات', 'مرتجع مبيعات').replace('استحقاق', 'عكس استحقاق')
@@ -642,9 +685,6 @@ def _create_sale_payment_entry(invoice):
 def post_purchase_invoice(invoice) -> 'JournalEntry':
     from apps.tenant.accounting.models import JournalEntry, JournalItem
     from django.contrib.contenttypes.models import ContentType
-
-    # --- Accounts ---
-    inventory_account = _get_system_account('1140')   # Inventory
 
     # ALWAYS route through Accounts Payable (for traceability)
     credit_account = _partner_account(invoice.partner if invoice.partner_id else None, 'payable_account', '2110')
@@ -698,21 +738,25 @@ def post_purchase_invoice(invoice) -> 'JournalEntry':
 
     # Dr: Inventory (the goods' net cost)
     goods_net = net_subtotal - services_total
-    inventory_value, price_gap = goods_net, Decimal('0')
+    inventory_value, price_gap, at_cost = goods_net, Decimal('0'), False
     if is_return:
         goods_cost = invoice.lines.exclude(product__product_type='SERVICE').aggregate(
             cost=_Sum('cogs_amount'))['cost'] or Decimal('0')
         if goods_cost > 0:
-            inventory_value = goods_cost                                  # stock leaves at its batch cost
+            inventory_value, at_cost = goods_cost, True                   # stock leaves at its batch cost
             price_gap = goods_net - goods_cost                            # + : returned above cost
     if inventory_value > 0:
-        items_to_create.append(JournalItem(
-            entry=entry,
-            account=inventory_account,
-            debit=inventory_value,
-            credit=Decimal('0'),
-            description=f'مخزون مشتريات - {invoice.invoice_number}'
-        ))
+        # each line on its own warehouse's account (1140, or 1141 for a damaged-goods one): a return at its
+        # lines' batch cost, a purchase at its goods net
+        for inventory_account, amount in _stock_parts(invoice, {}, inventory_value,
+                                                      'cogs_amount' if at_cost else 'subtotal'):
+            items_to_create.append(JournalItem(
+                entry=entry,
+                account=inventory_account,
+                debit=amount,
+                credit=Decimal('0'),
+                description=f'مخزون مشتريات - {invoice.invoice_number}'
+            ))
     if price_gap:
         try:
             gap_account = _get_system_account('5110')     # مردودات ومسموحات المشتريات

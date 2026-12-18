@@ -13,6 +13,7 @@ from decimal import Decimal
 from django.core.exceptions import ValidationError
 
 from .models import InventoryBatch, StockAdjustment, StockAdjustmentLine, StockMovement
+from .cost import cost_of
 
 ZERO = Decimal('0')
 
@@ -74,7 +75,7 @@ def base_cost(adj, line, factor):
     """The cost of one base unit of the line: the one typed, else the product's average / last purchase price."""
     if line.unit_cost > ZERO and factor > ZERO:
         return line.unit_cost / factor
-    cost = line.product.get_average_cost(adj.warehouse) or line.product.last_purchase_price or ZERO
+    cost = cost_of(line.product, adj.warehouse)
     if cost <= ZERO:
         # goods at cost 0 would make every later sale of them look like pure profit
         raise AdjustmentAbort(f'الصنف "{line.product.name}" مالوش تكلفة (لا متوسط ولا آخر سعر شراء) — '
@@ -94,6 +95,7 @@ def post_increase(adj, user):
     adjustment, then POSTED. add_inventory_batch offsets any prior deficit batches."""
     from apps.tenant.services.fifo_engine import add_inventory_batch
     from apps.tenant.services.journal_service import _get_system_account
+    from .inventory_account import inventory_account_for
     require_reasons(adj)
     ref, total = reference_of(adj), ZERO
     opening = adj.adjustment_type == 'OPENING'
@@ -114,7 +116,7 @@ def post_increase(adj, user):
     if total > ZERO:
         desc = f'رصيد افتتاحي بضاعة تسوية {adj.id}' if opening else f'زيادة بضاعة تسوية {adj.id}'
         post_adjustment_journal(adj, user, f'ADJ-{adj.id}', f'تسوية مخزون رقم {adj.id}: {adj.reason}', [
-            (_get_system_account('1140'), total, ZERO, desc),
+            (inventory_account_for(adj.warehouse), total, ZERO, desc),
             (_get_system_account('3999' if opening else '4999'), ZERO, total, desc)])
     adj.status = StockAdjustment.POSTED
     adj.save()
@@ -127,8 +129,7 @@ def surplus_adjustment(warehouse, rows, reason, user=None):
     adjustment screen, its count goes through his day close."""
     adj = StockAdjustment.objects.create(adjustment_type='IN', warehouse=warehouse, reason=reason[:255], created_by=user)
     for product, qty, code in rows:
-        here = InventoryBatch.objects.filter(product=product, warehouse=warehouse, quantity_remaining__gt=0).exists()
-        cost = product.get_average_cost(warehouse if here else None) or ZERO
+        cost = cost_of(product, warehouse)
         if cost <= ZERO:
             raise AdjustmentAbort(f'"{product.name}" مالوش تكلفة (لا متوسط ولا آخر سعر شراء) — سجّلها في كارت الصنف الأول.')
         StockAdjustmentLine.objects.create(adjustment=adj, product=product, quantity=qty, unit_cost=cost,

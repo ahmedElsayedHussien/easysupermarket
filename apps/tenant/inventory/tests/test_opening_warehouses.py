@@ -78,6 +78,8 @@ class MisplacedOpeningTests(TestCase):
         self.store = make_warehouse(self.w.branch, 'توالف عربية قديمة')
         update_or_create_product_opening_stock(self.w.product, self.store, D('8'), D('4'), user=self.w.admin)
         Warehouse.objects.filter(pk=self.store.pk).update(is_damaged=True)       # as recorded before the rule
+        from apps.tenant.inventory.inventory_account import reclassify_damaged_stock
+        reclassify_damaged_stock()                         # its value to 1141, as after the migrate
         self.store.refresh_from_db()
 
     def test_zero_it_then_enter_it_in_the_main_warehouse(self):

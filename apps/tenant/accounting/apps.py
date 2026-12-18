@@ -27,6 +27,13 @@ def auto_populate_chart_of_accounts(sender, **kwargs):
     except Exception:
         log.exception('apply_statement_lines failed after migrate (schema %s) — run: '
                       'python manage.py apply_statement_lines --schema %s', schema, schema)
+    # the damaged goods from before «بضاعة تالفة تحت التصرف» (1141): moved to it once (a step of its own)
+    try:
+        from apps.tenant.inventory.inventory_account import reclassify_damaged_stock
+        reclassify_damaged_stock()
+    except Exception:
+        log.exception('reclassify_damaged_stock failed after migrate (schema %s) — run: '
+                      'python manage.py reclassify_damaged_stock --schema %s', schema, schema)
     # then every cash box / bank / wallet gets its sub-account (warns, never stops the migrate)
     try:
         import logging

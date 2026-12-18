@@ -9,6 +9,7 @@ from apps.tenant.core.access import (
     allowed_branches, get_allowed_branch_ids, get_branch_scope, is_branch_restricted,
 )
 from apps.tenant.core.money import money, unit
+from .cost import cost_of, costs_of
 
 PAGE_SIZE_CHOICES = ('25', '50', '100')
 
@@ -609,6 +610,7 @@ def product_bulk_import(request):
                 return render(request, 'inventory/product_bulk_import.html', page_ctx)
 
         warehouse_costs = {}
+        store_costs = []                    # [(warehouse, cost)]: each to its own inventory account (1140 / 1141)
         created_count = 0
         updated_count = 0
         skipped_count = 0
@@ -843,7 +845,7 @@ def product_bulk_import(request):
                                         existing_product.save(update_fields=list(set(update_fields)))
 
                                         if quantity > Decimal('0') and row_wh:
-                                            unit_cost_used = cost_price if cost_price > 0 else (existing_product.get_average_cost(row_wh) or Decimal('0'))
+                                            unit_cost_used = cost_price if cost_price > 0 else cost_of(existing_product, row_wh)
                                             add_inventory_batch(
                                                 product=existing_product,
                                                 warehouse=row_wh,
@@ -872,7 +874,7 @@ def product_bulk_import(request):
                                             in_sheet_prod.sale_price = sale_price
                                             in_sheet_prod.save(update_fields=['sale_price', 'updated_at'])
                                         if quantity > Decimal('0') and row_wh:
-                                            unit_cost_used = cost_price if cost_price > 0 else (in_sheet_prod.get_average_cost(row_wh) or Decimal('0'))
+                                            unit_cost_used = cost_price if cost_price > 0 else cost_of(in_sheet_prod, row_wh)
                                             add_inventory_batch(
                                                 product=in_sheet_prod,
                                                 warehouse=row_wh,
@@ -929,6 +931,7 @@ def product_bulk_import(request):
                         total_opening_cost += row_cost
                         if row_cost and row_wh:
                             warehouse_costs[row_wh.name] = warehouse_costs.get(row_wh.name, Decimal('0')) + row_cost
+                            store_costs.append((row_wh, row_cost))
                         for cache, key, prod in cache_updates:
                             cache[key] = prod
                         for seen, key in sheet_marks:
@@ -938,7 +941,8 @@ def product_bulk_import(request):
             if total_opening_cost > Decimal('0'):
                 wh_names = '، '.join(sorted(warehouse_costs)) or (warehouse.name if warehouse else '')
                 try:
-                    inv_acc = _get_system_account('1140')
+                    from .inventory_account import split_by_store
+                    by_account = split_by_store(store_costs or [(warehouse, total_opening_cost)])
                     opening_acc = _get_system_account('3999')
                     je = JournalEntry.objects.create(
                         date=timezone.localdate(),
@@ -947,10 +951,11 @@ def product_bulk_import(request):
                         status=JournalEntry.DRAFT,
                         created_by=request.user
                     )
-                    JournalItem.objects.create(
-                        entry=je, account=inv_acc, debit=total_opening_cost, credit=Decimal('0'),
-                        description=f'إجمالي تكلفة بضاعة رصيد افتتاحي (استيراد إكسيل) - {wh_names}'
-                    )
+                    for inv_acc, amount in by_account:
+                        JournalItem.objects.create(
+                            entry=je, account=inv_acc, debit=amount, credit=Decimal('0'),
+                            description=f'إجمالي تكلفة بضاعة رصيد افتتاحي (استيراد إكسيل) - {wh_names}'
+                        )
                     JournalItem.objects.create(
                         entry=je, account=opening_acc, debit=Decimal('0'), credit=total_opening_cost,
                         description=f'أرصدة افتتاحية رأس مال بضاعة (استيراد إكسيل) - {wh_names}'
@@ -1389,7 +1394,7 @@ def adjustment_create(request):
             if entered_cost > Decimal('0'):
                 final_cost = entered_cost
             else:
-                base_avg = product.get_average_cost(warehouse) or Decimal('0')
+                base_avg = cost_of(product, warehouse)
                 final_cost = unit(base_avg * conversion)
 
             StockAdjustmentLine.objects.create(
@@ -1536,7 +1541,8 @@ def adjustment_confirm(request, pk):
                         mark_reason(adj, line, ref, 'ADJ_SHORTAGE')
 
                 if total_gain_cost > Decimal('0') or total_loss_cost > Decimal('0'):
-                    inventory_acc = _get_system_account('1140')
+                    from .inventory_account import inventory_account_for
+                    inventory_acc = inventory_account_for(adj.warehouse)
                     gain_acc = _get_system_account('4999')
                     loss_acc = _get_system_account('5250')
                     items = []
@@ -1576,8 +1582,9 @@ def adjustment_confirm(request, pk):
                     mark_reason(adj, line, ref)
 
                 if total_cost > Decimal('0'):
+                    from .inventory_account import inventory_account_for
                     exp_acc = _get_system_account('5250')
-                    inv_acc = _get_system_account('1140')
+                    inv_acc = inventory_account_for(adj.warehouse)
                     post_adjustment_journal(
                         adj, request.user, f'ADJ-{adj.id}', f'تسوية عجز/إعدام مخزون #{adj.id}: {adj.reason}',
                         [
@@ -1665,23 +1672,14 @@ def stocktake_create(request):
                     .values('product_id').annotate(t=Sum('quantity_remaining'))
                     .values_list('product_id', 't')
                 )
-                # Weighted average cost over positive batches, one query
-                cost_rows = (
-                    InventoryBatch.objects.filter(warehouse=wh, quantity_remaining__gt=0)
-                    .values('product_id')
-                    .annotate(
-                        q=Sum('quantity_remaining'),
-                        v=Sum(ExpressionWrapper(F('quantity_remaining') * F('unit_cost'),
-                                                output_field=DecimalField(max_digits=30, decimal_places=8))),
-                    )
-                )
-                cost_map = {r['product_id']: (r['v'] / r['q']) for r in cost_rows if r['q']}
                 serial_map = dict(
                     SerialItem.objects.filter(warehouse=wh, is_sold=False)
                     .values('product_id').annotate(c=Count('id'))
                     .values_list('product_id', 'c')
                 )
                 data = []
+                products = list(products)
+                costs = costs_of(products, wh)              # THE rule (inventory.cost.cost_of), in bulk
                 for p in products:
                     if p['product_type'] == 'SERVICE':
                         continue
@@ -1689,7 +1687,7 @@ def stocktake_create(request):
                         stock = Decimal(serial_map.get(p['id'], 0))
                     else:
                         stock = stock_map.get(p['id']) or Decimal('0')
-                    avg_cost = cost_map.get(p['id']) or p['last_purchase_price'] or Decimal('0')
+                    avg_cost = costs[p['id']]
                     data.append({
                         'id': p['id'],
                         'name': p['name'],
@@ -1887,17 +1885,8 @@ def api_products(request):
         stock_map = dict(
             batch_qs.values('product_id').annotate(total=Sum('quantity_remaining')).values_list('product_id', 'total')
         )
-        cost_rows = batch_qs.values('product_id').annotate(
-            total_qty=Sum('quantity_remaining'),
-            total_val=Sum(F('quantity_remaining') * F('unit_cost'))
-        )
-        cost_map = {
-            row['product_id']: (row['total_val'] / row['total_qty'])
-            for row in cost_rows if row['total_qty'] and row['total_qty'] > 0
-        }
     else:
         stock_map = {}
-        cost_map = {}
 
     # Branch prices for all listed products in one query (instead of one per product)
     branch_price_map = {}
@@ -1917,10 +1906,11 @@ def api_products(request):
         negative_ok = global_negative_stock_allowed()
 
     products_data = []
+    costs = costs_of(products_list, wh) if wh else {}         # THE rule (inventory.cost.cost_of), in bulk
     for p in products_list:
         sp = branch_price_map.get(p.id, p.sale_price)
         avail_stock = stock_map.get(p.id, Decimal('0'))
-        avg_cost = cost_map.get(p.id, p.last_purchase_price or Decimal('0'))
+        avg_cost = costs.get(p.id, p.last_purchase_price or Decimal('0'))
         lp = p.last_purchase_price if p.last_purchase_price else avg_cost
         ls = latest_sale_dict.get(p.id, sp)
         products_data.append({

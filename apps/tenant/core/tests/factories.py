@@ -310,20 +310,16 @@ def assertInventoryMatchesLedger(test_case=None, max_diff=Decimal('0.01')):
     and the serial-numbered units in a warehouse (their own cost) — matches the posted ledger balance of account 1140 (including sub-accounts). Company-wide on purpose:
     1140 is one account for every warehouse, so comparing one warehouse with it would mean nothing.
     """
-    from apps.tenant.inventory.stock_value import stock_on_hand_value
+    from apps.tenant.inventory.stock_value import pool_gaps
 
-    batch_val = stock_on_hand_value()          # the batches and the serial-numbered units in stock
-
-    from apps.tenant.inventory.stock_value import inventory_ledger_balance
-    ledger_val = inventory_ledger_balance()          # 1140 or what it is mapped to (ربط الحسابات)
-
-    diff = batch_val - ledger_val
-    if abs(diff) > max_diff:
-        msg = (
-            f"فارق بين تقييم المخزون وحساب 1140: "
-            f"قيمة الدفعات = {batch_val:.2f} ج.م، "
-            f"رصيد الأستاذ (حساب 1140) = {ledger_val:.2f} ج.م، "
-            f"الفارق = {diff:.2f} ج.م"
+    # each account against its own warehouses: 1140 the sound ones, 1141 the damaged ones
+    bad = [(label, stock, ledger, diff) for label, stock, ledger, diff in pool_gaps() if abs(diff) > max_diff]
+    if bad:
+        msg = ' | '.join(
+            f"فارق بين تقييم المخزون وحساب {label}: "
+            f"قيمة الدفعات = {stock:.2f} ج.م، "
+            f"رصيد الأستاذ = {ledger:.2f} ج.م، "
+            f"الفارق = {diff:.2f} ج.م" for label, stock, ledger, diff in bad
         )
         if test_case is not None:
             test_case.fail(msg)

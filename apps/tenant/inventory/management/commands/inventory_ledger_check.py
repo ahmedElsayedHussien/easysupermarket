@@ -49,6 +49,12 @@ class Command(BaseCommand):
         self.stdout.write(f"{'إجمالي قيمة الدفعات:':<43} {total_batches_val:>20.2f}")
         self.stdout.write(f"{'قيمة أجهزة السيريال في المخازن:':<43} {serials_val:>20.2f}")
         self.stdout.write(f"{'رصيد حساب 1140 في الأستاذ:':<43} {ledger_balance:>20.2f}")
+        from apps.tenant.inventory.stock_value import pool_gaps
+        pools = pool_gaps()                 # each account against its own warehouses (1140 sound, 1141 damaged)
+        for label, stock, ledger, diff in pools:
+            self.stdout.write(f"{label}: الدفعات {stock:.2f} — الأستاذ {ledger:.2f} — الفارق {diff:.2f}")
+        if any(abs(p[3]) >= Decimal('0.01') for p in pools) and abs(total_diff) < Decimal('0.01'):
+            total_diff = max((p[3] for p in pools), key=abs)       # one account off, the other offsetting it
         self.stdout.write(f"{'الفارق الإجمالي:':<43} {total_diff:>20.2f}")
         self.stdout.write("=" * 80)
 

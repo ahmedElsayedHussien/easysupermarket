@@ -24,6 +24,7 @@ DOCUMENT_TYPES = {
     'STOCK_ADJ': 'تسوية مخزون', 'STOCK_COST': 'فروق تكلفة مخزون', 'OPENING': 'أرصدة افتتاحية',
     'ASSET': 'أصول ثابتة', 'LOAN': 'قروض', 'CUSTODY': 'عُهد', 'TAX': 'تسوية ضرايب', 'ESERVICE': 'خدمات إلكترونية',
     'INTERMEDIARY': 'تسويات شركات التحصيل', 'REP_CREDIT': 'رصيد مندوب تحت الحساب',
+    'DAMAGED': 'بضاعة تالفة (دخول ورجوع وإعدام)',
     'SHIFT': 'ورديات', 'MAINTENANCE': 'صيانة', 'RENTAL': 'إيجارات', 'CLOSING': 'إقفال سنة', 'MANUAL': 'قيد يدوي',
     'OTHER': 'أخرى',
 }
@@ -40,6 +41,7 @@ TYPES = {
     'hr.payroll': 'PAYROLL', 'hr.payrollpayment': 'PAYROLL', 'hr.endofservice': 'PAYROLL',
     'hr.employeeloan': 'EMPLOYEE_LOAN',
     'inventory.stockadjustment': 'STOCK_ADJ',
+    'inventory.damageddisposal': 'DAMAGED', 'inventory.stocktransfer': 'DAMAGED',
     'inventory.product': 'OPENING', 'partners.partner': 'OPENING', 'accounting.treasury': 'OPENING',
     'accounting.bankaccount': 'OPENING', 'accounting.ewallet': 'OPENING',
     'accounting.fixedasset': 'ASSET', 'accounting.assetdepreciationlog': 'ASSET',

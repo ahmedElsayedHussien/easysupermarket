@@ -1,0 +1,46 @@
+{% extends 'base.html' %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<div class="glass-container" style="padding: 2rem; max-width: 960px;">
+    <h2 style="color:#fff;">💰 {{ title }}</h2>
+    <p style="color:#94a3b8;">فاتورة بيع من مخزن التالف بالسعر المتفق عليه: الإيراد على «إيرادات بيع تالف وخردة»، والتكلفة على «مصاريف تالف وهالك» (5250) من «بضاعة تالفة تحت التصرف» (1141).
+       الضريبة والفاتورة الإلكترونية زي أي فاتورة بيع.</p>
+    <form method="get" style="margin-bottom:1rem;">
+        <label>مخزن التالف
+            <select name="warehouse" class="form-control" onchange="this.form.submit()"><option value="">— اختار —</option>
+                {% for w in stores %}<option value="{{ w.pk }}"{% if store and w.pk == store.pk %} selected{% endif %}>{{ w.name }}</option>{% endfor %}</select>
+        </label>
+    </form>
+    {% if store %}
+    <form method="post">{% csrf_token %}
+        <input type="hidden" name="idempotency_key" value="{{ form_key }}">
+        <input type="hidden" name="warehouse" value="{{ store.pk }}">
+        <table class="data-table">
+            <thead><tr><th>الصنف</th><th>الموجود</th><th>التكلفة</th><th>الكمية</th><th>سعر الوحدة</th></tr></thead>
+            <tbody>
+            {% for p, qty, value in stock %}
+                <tr><td>{{ p.name }}<input type="hidden" name="product_id[]" value="{{ p.pk }}"></td>
+                    <td class="en">{{ qty|floatformat:"-2g" }}</td><td class="en">{{ value|floatformat:"2g" }}</td>
+                    <td><input type="number" name="quantity[]" min="0" max="{{ qty|stringformat:'s' }}" step="any" class="form-control"
+                               value="{% if picked == p.pk %}{{ qty|stringformat:'s' }}{% endif %}"></td>
+                    <td><input type="number" name="price[]" min="0" step="0.01" class="form-control"></td></tr>
+            {% empty %}
+                <tr><td colspan="5" style="text-align:center; color:#94a3b8;">المخزن ده فاضي.</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: 1rem;">
+            <label>العميل<select name="partner" class="form-control"><option value="">عميل نقدي</option>
+                {% for c in customers %}<option value="{{ c.pk }}">{{ c.name }}</option>{% endfor %}</select></label>
+            <label>التاريخ<input type="date" name="date" class="form-control" value="{{ today|date:'Y-m-d' }}"></label>
+            <label>طريقة السداد<select name="payment" class="form-control"><option value="CASH">كاش</option><option value="CREDIT">آجل</option></select></label>
+            <label>الخزنة (للكاش)<select name="treasury" class="form-control"><option value="">— اختار —</option>
+                {% for t in treasuries %}<option value="{{ t.pk }}">{{ t.name }}</option>{% endfor %}</select></label>
+            <label style="grid-column: span 2;">ملاحظات<textarea name="notes" class="form-control" rows="2"></textarea></label>
+        </div>
+        <button type="submit" class="btn-orange" style="margin-top:1rem;">اعمل الفاتورة ورحّلها</button>
+    </form>
+    {% endif %}
+    <p style="margin-top:1rem;"><a href="{% url 'inventory:damaged_aging' %}">↩ أعمار التالف</a></p>
+</div>
+{% endblock %}

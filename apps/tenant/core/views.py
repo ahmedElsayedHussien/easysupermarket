@@ -351,7 +351,8 @@ def admin_dashboard(request):
     total_products = Product.objects.filter(is_active=True).count()
 
     # --- Active Users ---
-    active_users_list = tenant_users_queryset(request).filter(is_active=True)[:5]
+    active_users_list = tenant_users_queryset(request).filter(is_active=True).order_by(  # the 5 last logged in
+        F('last_login').desc(nulls_last=True), 'pk')[:5]
     users_with_branches = []
     for u in active_users_list:
         branch_obj = None

@@ -91,6 +91,8 @@ SECTIONS = (
         Item('الجرد', 'inventory:stocktake', '🧮', nav='stocktake', perm='inventory.perform_stocktake', active=('inventory:stocktake*',)),
         Item('التسويات', 'inventory:adjustment_list', '⚖️', nav='adjustments', perm='inventory.view_stockadjustment',
              active=('inventory:adjustment*',)),
+        Item('التالف', 'inventory:damaged_aging', '🗑️', nav='damaged_goods', perm='inventory.view_damageddisposal',
+             active=('inventory:damaged_aging', 'inventory:disposal*', 'inventory:scrap_sale*')),
     )),
     Section('purchases', 'المشتريات', '🛒', (
         Item('فاتورة مشتريات جديدة', 'invoicing:purchase_invoice', '➕', nav='create_purchase', perm='invoicing.add_purchase_invoice'),

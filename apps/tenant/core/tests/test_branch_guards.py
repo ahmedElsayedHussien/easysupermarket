@@ -197,6 +197,10 @@ class Documents:
         self.attendance_import = AttendanceImport.objects.create(
             file_name='guard-a.xlsx', file_hash='g' * 10, date_from=today, date_to=today, created_by=self.clerk_user)
         self.adjustment = StockAdjustment.objects.create(adjustment_type='OUT', warehouse=self.wh, reason='GUARD-ADJ')
+        from apps.tenant.core.tests.factories import test_reason
+        from apps.tenant.inventory.models import DamagedDisposal, Warehouse
+        self.damaged_wh = Warehouse.objects.create(name='GUARD-DMG-A', code='GUARD-DMG-A', branch=self.a, is_damaged=True)
+        self.disposal = DamagedDisposal.objects.create(warehouse=self.damaged_wh, reason=test_reason('STOCK_ADJ'))
         self.ticket = MaintenanceTicket.objects.create(branch=a, customer=self.customer, device_model='GUARD-DEVICE',
                                                        issue_description='عطل')
         self.part = TicketPart.objects.create(ticket=self.ticket, product=self.product, warehouse=self.wh,
@@ -254,7 +258,7 @@ class Documents:
             'voucher_number': 'voucher payment', 'expense_number': 'expense', 'transfer_number': 'transfer',
             'reference': 'entry sale_entry alert', 'cheque_number': 'cheque_in cheque_bounced cheque_out',
             'book_number': 'cheque_book', 'transaction_number': 'eservice', 'code': 'asset loan',
-            'number': 'custody po loading unloading stock_transfer', 'quotation_number': 'quotation',
+            'number': 'custody po loading unloading stock_transfer disposal', 'quotation_number': 'quotation',
             'reason': 'adjustment leave van_change', 'device_model': 'ticket', 'file_name': 'attendance_import'}
         out = {attr: str(getattr(getattr(self, attr), field)) for field, attrs in fields.items() for attr in attrs.split()}
         return {**out, 'clerk': 'GUARD-CLERK', 'rep': 'GUARD-REP'}
@@ -335,6 +339,7 @@ TARGETS = {
     **urls('inventory', 'stock_transfer_detail', pk('stock_transfer')),
     **urls('inventory', 'warehouse_update warehouse_delete', pk('wh')),
     **urls('inventory', 'adjustment_detail adjustment_confirm adjustment_delete', pk('adjustment')),
+    **urls('inventory', 'disposal_detail disposal_cancel', pk('disposal')),
     **urls('accounting', 'journal_detail journal_reverse journal_delete_draft', pk('entry', 'sale_entry')),
     **urls('accounting', 'treasury_update treasury_delete', pk('box')),
     **urls('accounting', 'money_box_adjust_opening', boxes),
@@ -391,7 +396,7 @@ LISTS = {
     'invoicing:quotation_list': 'quotation', 'invoicing:recent_transactions_api': 'shortage',
     'core:report_sales_detailed': 'sale pos_sale shortage sale_return', 'core:report_sales_returns': 'sale_return',
     'core:report_detailed_purchases': 'purchase', 'core:report_sales_users': 'clerk rep', 'core:report_shifts': 'clerk',
-    'core:admin_dashboard': 'shortage clerk',
+    'core:admin_dashboard': 'shortage',          # its users: the 5 last logged in, not a list of them
     'einvoicing:invoice_approval_list': 'shortage', 'einvoicing:invoice_history': 'service',
     'core:report_einvoicing': 'service',
     # the sales reps
@@ -416,6 +421,7 @@ LISTS = {
     'core:report_liquidity_position': 'box bank ewallet',
     # stock
     'inventory:adjustment_list': 'adjustment', 'inventory:stock_transfer_list': 'stock_transfer',
+    'inventory:disposal_list': 'disposal',
     'inventory:dashboard': 'adjustment', 'inventory:warehouse_list': 'wh', 'inventory:opening_stock_list': 'wh',
     'inventory:stock_list': 'wh', 'core:report_item_movement': 'stock_transfer shortage',
     'core:report_warehouse_stock': 'wh',
@@ -448,7 +454,9 @@ NOT_LISTS = {
     **urls('accounting', 'partner_open_invoices', 'فواتير الطرف المفتوحة: من غير طرف بترجع فاضية (وبتتفلتر بالفرع)'),
     **urls('advanced_reports', 'index statements statements_ratios', _SUMS),
     **urls('advanced_reports', 'save statements_apply_defaults statements_save', _ACTION),
-    **urls('core', 'branch_create reason_list', _COMPANY), **urls('core', 'branch_list', 'قايمة الفروع نفسها'),
+    **urls('core', 'branch_create reason_list', _COMPANY),
+    **urls('inventory', 'disposal_create scrap_sale_create', _FORM),
+    **urls('inventory', 'damaged_aging', _SUMS), **urls('core', 'branch_list', 'قايمة الفروع نفسها'),
     **urls('core', 'main_screen reports_index alerts_api', 'روابط وعدّادات، مفيهاش أرقام مستندات'),
     **urls('core', 'pwa_manifest pwa_sw', 'ملفات التطبيق'),
     **urls('core', 'branch_status_api encryption_key settings_dashboard system_settings user_create '
@@ -621,6 +629,8 @@ FORMS_ELSEWHERE = {
     'maintenance:deliver_ticket': 'test_branch_scoping', 'hr:payroll_pay': 'خزن الفرع من parse_source (test_branch_scope)',
     'invoicing:update_invoice_payment_method': 'test_branch_guards: test_payment_method_boxes',
     'inventory:product_create': 'نفس قاعدة product_opening_stock (opening_warehouses بفرع المستخدم)',
+    'inventory:disposal_create': 'test_damaged_goods (مخازن التالف بفرع المستخدم: damaged_stores)',
+    'inventory:scrap_sale_create': 'test_damaged_goods (scrap_warehouses بفرع المستخدم)',
     'inventory:product_update': 'نفس قاعدة product_opening_stock (opening_warehouses بفرع المستخدم)',
 }
 FORMS_BY_DESIGN = {

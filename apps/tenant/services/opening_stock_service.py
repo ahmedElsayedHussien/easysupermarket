@@ -75,12 +75,8 @@ def get_product_opening_info(product: Product, warehouse: Warehouse = None):
     if warehouse is None:
         warehouse = default_opening_warehouse()
 
-    default_cost = product.last_purchase_price or Decimal('0')
-    if default_cost <= Decimal('0'):
-        try:
-            default_cost = product.get_average_cost(warehouse) or Decimal('0')
-        except Exception:
-            default_cost = Decimal('0')
+    from apps.tenant.inventory.cost import cost_of
+    default_cost = cost_of(product, warehouse)
     default_cost = money(default_cost)
 
     if not warehouse:
@@ -215,12 +211,8 @@ def _update_or_create_product_opening_stock(product, warehouse, new_quantity, un
 
     # Auto-fallback to product purchase price or average cost if unit_cost is zero
     if unit_cost <= Decimal('0'):
-        fallback_cost = prod_locked.last_purchase_price or Decimal('0')
-        if fallback_cost <= Decimal('0'):
-            try:
-                fallback_cost = prod_locked.get_average_cost(wh_locked) or Decimal('0')
-            except Exception:
-                fallback_cost = Decimal('0')
+        from apps.tenant.inventory.cost import cost_of
+        fallback_cost = cost_of(prod_locked, wh_locked)
         if fallback_cost > Decimal('0'):
             unit_cost = money(fallback_cost)
 
@@ -251,7 +243,8 @@ def _update_or_create_product_opening_stock(product, warehouse, new_quantity, un
             batch = InventoryBatch.objects.select_for_update(of=('self',)).filter(pk=batch_id).first()
 
     today = timezone.localdate()
-    inv_acc = _get_system_account('1140')
+    from apps.tenant.inventory.inventory_account import inventory_account_for
+    inv_acc = inventory_account_for(wh_locked)              # 1140, or 1141 for a damaged-goods warehouse
     opening_equity_acc = _get_system_account('3999')
     prod_ct = ContentType.objects.get_for_model(Product)
 

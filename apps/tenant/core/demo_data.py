@@ -661,11 +661,10 @@ def setup_demo_data(with_transactions=False, keep_users=None, log=print):
 
 def run_checks():
     """The five checks after the data: each {'name', 'ok', 'detail'}."""
-    from apps.tenant.accounting.models import Account, StockValueAlert
+    from apps.tenant.accounting.models import StockValueAlert
     from apps.tenant.accounting.statement_lines import unclassified_with_postings
     from apps.tenant.accounting.statements import statement_balance
     from apps.tenant.core.reports_views.taxes import tax_reconciliation
-    from apps.tenant.inventory.stock_value import stock_on_hand_value
     today = timezone.localdate()
     out = []
     balance = statement_balance(today)
@@ -673,10 +672,10 @@ def run_checks():
     out.append({'name': 'الميزانية متوازنة', 'ok': all(balance['balanced']),
                 'detail': f'الأصول {totals["total_assets"][0]:,.2f} = الخصوم وحقوق الملكية '
                           f'{totals["total_liabilities_and_equity"][0]:,.2f}'})
-    stock = stock_on_hand_value()
-    ledger = Account.objects.get(code='1140').current_balance
-    out.append({'name': 'قيمة المخزون = حساب 1140', 'ok': abs(stock - ledger) < D('0.01'),
-                'detail': f'المخزون {stock:,.2f} — 1140 {ledger:,.2f}'})
+    from apps.tenant.inventory.stock_value import pool_gaps
+    pools = pool_gaps()                 # 1140 with the sound warehouses, 1141 with the damaged ones — each alone
+    out.append({'name': 'قيمة المخزون = حساب 1140 (و1141 للتالف)', 'ok': all(abs(p[3]) < D('0.01') for p in pools),
+                'detail': ' — '.join(f'{p[0]}: المخزون {p[1]:,.2f} / الحساب {p[2]:,.2f}' for p in pools)})
     rows = tax_reconciliation(today.replace(month=1, day=1) - datetime.timedelta(days=366), today)
     gaps = [r for r in rows if abs(r.get('difference') or 0) >= D('0.01')]
     out.append({'name': 'تقرير الضرايب مطابق للدفاتر', 'ok': not gaps,

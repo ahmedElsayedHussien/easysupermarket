@@ -19,6 +19,7 @@ from decimal import Decimal
 from typing import Optional, List, Dict, Any
 import logging
 from apps.tenant.core.money import unit
+from apps.tenant.inventory.cost import cost_of
 
 
 logger = logging.getLogger(__name__)
@@ -215,13 +216,17 @@ def _process_sale_invoice(invoice, lines):
 
     total_cogs = Decimal('0')
     used_serials = set()
-    if getattr(invoice.warehouse, 'is_damaged', False):
-        # the one exception: a rep's shortage invoice («عجز مبيعات») on HIS «توالف العربية»
+    if invoice.is_scrap_sale and not getattr(invoice.warehouse, 'is_damaged', False):
+        raise ValidationError('«بيع تالف / خردة» من مخزن تالف بس.')
+    if getattr(invoice.warehouse, 'is_damaged', False) and invoice.invoice_type == Invoice.SALE:
+        # the exceptions: a scrap sale («بيع تالف / خردة»), a rep's shortage invoice («عجز مبيعات») on HIS
+        # «توالف العربية»; a purchase return may take damaged goods back to the supplier
         from apps.tenant.invoicing.models import SalesRep
         shortage = (invoice.partner_id and invoice.partner.is_rep_shortage
                     and SalesRep.objects.filter(van_damaged_warehouse_id=invoice.warehouse_id).exists())
-        if not shortage:
-            raise ValidationError(f'مينفعش البيع من مخزن التوالف "{invoice.warehouse.name}".')
+        if not shortage and not invoice.is_scrap_sale:
+            raise ValidationError(f'مينفعش البيع من مخزن التوالف "{invoice.warehouse.name}" — '
+                                  'إلا «بيع تالف / خردة».')
 
     from apps.tenant.inventory.availability import available_map as stock_available, global_negative_stock_allowed
     from apps.tenant.inventory.availability import negative_allowed
@@ -301,7 +306,7 @@ def _process_sale_invoice(invoice, lines):
         base_quantity = line.base_quantity
         is_return_purchase = (invoice.invoice_type == Invoice.RETURN_PURCHASE)
         notes_text = f'مرتجع مشتريات - فاتورة {invoice.invoice_number}' if is_return_purchase else f'بيع - فاتورة {invoice.invoice_number}'
-        m_type = 'RETURN_OUT' if is_return_purchase else 'OUT'
+        m_type = 'RETURN_OUT' if is_return_purchase else ('SCRAP_OUT' if invoice.is_scrap_sale else 'OUT')
         consumptions = []
         if is_return_purchase and getattr(line, 'original_line_id', None):
             # Return the goods from the batch(es) received by the original purchase line first
@@ -462,7 +467,8 @@ def _process_purchase_invoice(invoice, lines):
 
         # For RETURN_SALE, use the exact original line's unit COGS if available from parent invoice, else fallback to average_cost / last_purchase_price
         if is_return_sale:
-            unit_cost = line.product.get_average_cost(invoice.warehouse) or line.product.last_purchase_price
+            from apps.tenant.inventory.cost import cost_of
+            unit_cost = cost_of(line.product, invoice.warehouse)
             if getattr(invoice, 'parent_invoice', None):
                 orig_line = line.original_line if getattr(line, 'original_line_id', None) else None
                 if orig_line is None:
@@ -799,7 +805,7 @@ def _cancel_invoice_core(invoice_id: int, user=None):
                 base_qty -= _restore_consumed(invoice, line.product, base_qty, consumed)
                 if base_qty <= Decimal('0'):
                     continue
-                unit_cost = unit(line.cogs_amount / (line.quantity * conv)) if (line.cogs_amount > 0 and line.quantity > 0) else (line.product.get_average_cost(invoice.warehouse) or Decimal('0'))
+                unit_cost = unit(line.cogs_amount / (line.quantity * conv)) if (line.cogs_amount > 0 and line.quantity > 0) else cost_of(line.product, invoice.warehouse)
 
                 add_inventory_batch(
                     product=line.product,
@@ -1014,10 +1020,11 @@ def _cancel_invoice_core(invoice_id: int, user=None):
 
 def _consumed_batches(invoice, movement_type='OUT'):
     """{product_id: [[batch, qty still to give back, cost it left at], ...]} — the batches the document
-    took its goods from (its OUT / RETURN_OUT stock movements, newest first)."""
+    took its goods from (its OUT / RETURN_OUT stock movements, newest first; a scrap sale's are SCRAP_OUT)."""
     from apps.tenant.inventory.models import StockMovement
     out = {}
-    for m in (StockMovement.objects.filter(reference=invoice.invoice_number, movement_type=movement_type,
+    types = (movement_type, 'SCRAP_OUT') if movement_type == 'OUT' else (movement_type,)
+    for m in (StockMovement.objects.filter(reference=invoice.invoice_number, movement_type__in=types,
                                            warehouse=invoice.warehouse, batch__isnull=False)
               .select_related('batch').order_by('-id')):
         out.setdefault(m.product_id, []).append([m.batch, m.quantity, m.unit_cost])
@@ -1157,6 +1164,7 @@ def _returned_goods_expiry(return_invoice, product):
     parent = return_invoice.parent_invoice if getattr(return_invoice, 'parent_invoice_id', None) else None
     if parent is None:
         return None
-    return (StockMovement.objects.filter(reference=parent.invoice_number, movement_type='OUT', product=product,
+    return (StockMovement.objects.filter(reference=parent.invoice_number, movement_type__in=('OUT', 'SCRAP_OUT'),
+                                         product=product,
                                          batch__expiry_date__isnull=False)
             .order_by('batch__expiry_date').values_list('batch__expiry_date', flat=True).first())

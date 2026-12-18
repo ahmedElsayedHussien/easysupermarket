@@ -1,0 +1,52 @@
+{% extends 'base.html' %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<div class="glass-container" style="padding: 2rem;">
+    <div class="top-header" style="margin-bottom: 1.5rem;">
+        <h2 style="margin: 0; color: #fff;">🗑️ {{ title }}</h2>
+        <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+            <a href="{% url 'inventory:disposal_list' %}" class="btn-ghost">📄 محاضر الإعدام</a>
+            {% if can_dispose %}<a href="{% url 'inventory:disposal_create' %}" class="btn-orange">➕ محضر إعدام</a>{% endif %}
+            {% if can_sell %}<a href="{% url 'inventory:scrap_sale_create' %}" class="btn-orange">💰 بيع تالف / خردة</a>{% endif %}
+        </div>
+    </div>
+    <p style="color:#94a3b8;">البضاعة اللي في مخازن التالف (حساب 1141 «بضاعة تالفة تحت التصرف») — من إمتى، وطرق خروجها:
+       مرتجع للمورد، رجوع للسليم، إعدام، أو بيع خردة.</p>
+    <form method="get" style="margin-bottom: 1rem; display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: end;">
+        <input type="text" name="q" value="{{ q }}" class="form-control" placeholder="🔍 الصنف أو الباركود" aria-label="بحث" style="max-width: 260px;">
+        <select name="branch" class="form-control" aria-label="الفرع" style="max-width: 180px;"><option value="">كل الفروع</option>
+            {% for b in branches %}<option value="{{ b.pk }}"{% if b.pk == branch_id %} selected{% endif %}>{{ b.name }}</option>{% endfor %}</select>
+        <select name="warehouse" class="form-control" aria-label="المخزن" style="max-width: 220px;"><option value="">كل مخازن التالف</option>
+            {% for w in stores %}<option value="{{ w.pk }}"{% if w.pk == warehouse_id %} selected{% endif %}>{{ w.name }}</option>{% endfor %}</select>
+        <label style="color:#cbd5e1;">أقدم من <input type="number" name="days" min="0" value="{{ min_days|default_if_none:'' }}" class="form-control" style="max-width: 90px; display:inline-block;"> يوم</label>
+        <button type="submit" class="btn-orange">عرض</button>
+        <button type="submit" name="export" value="excel" class="btn-ghost">📊 Excel</button>
+    </form>
+    <p style="color:#cbd5e1;">الإجمالي: الكمية <b>{{ total_qty|floatformat:"-2g" }}</b> · القيمة بالتكلفة <b style="color:#00e5ff;">{{ total_value|floatformat:"2g" }}</b></p>
+    <div class="data-table-container">
+        <table class="data-table">
+            <thead><tr><th>الصنف</th><th>المخزن</th><th>الكمية</th><th>القيمة</th><th>تاريخ دخوله التالف</th><th>عدد الأيام</th><th>المصير</th></tr></thead>
+            <tbody>
+            {% for r in rows %}
+                <tr>
+                    <td>{{ r.product.name }}</td>
+                    <td>{{ r.warehouse.name }}{% if r.warehouse.branch %} <small style="color:#94a3b8;">({{ r.warehouse.branch }})</small>{% endif %}</td>
+                    <td class="en">{{ r.qty|floatformat:"-2g" }}</td>
+                    <td class="en">{{ r.value|floatformat:"2g" }}</td>
+                    <td class="en">{{ r.entered|date:"Y-m-d" }}</td>
+                    <td class="en">{{ r.days }}</td>
+                    <td style="white-space:nowrap;">
+                        {% if can_return %}<a class="btn-ghost" href="{% url 'invoicing:purchase_invoice_list' %}?q={{ r.product.name|urlencode }}" title="افتح فاتورة الشراء واعمل مرتجع — «البضاعة تطلع من» مخزن التالف">↩ مرتجع</a>{% endif %}
+                        {% if can_transfer %}<a class="btn-ghost" href="{% url 'inventory:transfer_stock' %}?from={{ r.warehouse.pk }}">♻️ رجوع</a>{% endif %}
+                        {% if can_dispose %}<a class="btn-ghost" href="{% url 'inventory:disposal_create' %}?warehouse={{ r.warehouse.pk }}&product={{ r.product.pk }}">🔥 إعدام</a>{% endif %}
+                        {% if can_sell %}<a class="btn-ghost" href="{% url 'inventory:scrap_sale_create' %}?warehouse={{ r.warehouse.pk }}&product={{ r.product.pk }}">💰 بيع</a>{% endif %}
+                    </td>
+                </tr>
+            {% empty %}
+                <tr><td colspan="7" style="text-align:center; color:#94a3b8;">مفيش تالف.</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

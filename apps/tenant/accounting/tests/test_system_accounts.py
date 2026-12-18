@@ -72,7 +72,7 @@ class InventoryMappedTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.w = build_world()
-        cls.store = Account.objects.create(code='1141', name='مخزون البضاعة - مربوط', account_type=Account.ASSET,
+        cls.store = Account.objects.create(code='1149', name='مخزون البضاعة - مربوط', account_type=Account.ASSET,
                                            parent=Account.objects.get(code='1100'))
         set_mapping('1140', cls.store)
 

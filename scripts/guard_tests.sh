@@ -14,6 +14,7 @@ GUARDS=(
   apps.tenant.inventory.tests.test_inventory_ledger_check  # batches = ledger 1140 (assertInventoryMatchesLedger)
   apps.tenant.invoicing.tests.test_invoice_integrity       # a posted invoice is fixed, the unit factor is kept
   apps.tenant.inventory.tests.test_stock_value_ledger      # movements = the subsidiary ledger of 1140 on any date; every type classified
+  apps.tenant.inventory.tests.test_damaged_goods           # 1140 = the sound warehouses, 1141 = the damaged ones; no written '1140' outside inventory_account_for
   apps.tenant.core.tests.test_demo_data                    # a whole company through the real services: the 5 checks pass
   apps.tenant.accounting.tests.test_settlement_guards      # settlements only via allocation_services; open − on account + other = balance
   apps.tenant.core.tests.test_tenant_isolation             # one company never reaches another's users, sessions, rows, files, backups
