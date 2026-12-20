@@ -71,3 +71,15 @@ class AdminClosesShiftTests(TestCase):
             self.assertNotContains(self.client.get(url), self.link(self.mine))
         self.client.post(self.close, {'session_id': self.mine.pk, 'actual_balance': '1000'})
         self.assertEqual(self.status(self.mine), POSSession.OPEN)
+
+    def test_the_shift_screens_carry_the_company_name_and_logo(self):
+        from apps.tenant.core.models import SystemSetting
+        SystemSetting.objects.filter(pk=1).update(store_name='شركة الاختبار', company_logo='logos/shift-test.png')
+        self.admin_on(self.w.branch)
+        r = self.client.get(reverse('core:report_shifts'), {'date_from': '2026-01-01', 'date_to': '2026-01-31'})
+        self.assertContains(r, 'من 2026-01-01 إلى 2026-01-31')
+        login(self.client, self.w.cashier)
+        for r in (r, self.client.get(reverse('invoicing:shift_report'))):
+            self.assertContains(r, 'class="company-header"')
+            self.assertContains(r, 'شركة الاختبار')
+            self.assertContains(r, 'logos/shift-test.png')

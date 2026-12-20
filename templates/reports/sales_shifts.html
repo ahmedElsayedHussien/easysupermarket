@@ -2,6 +2,7 @@
 {% load static %}
 
 {% block content %}
+{% with "من "|add:date_from|add:" إلى "|add:date_to as period %}{% include 'includes/company_header.html' with subtitle=period %}{% endwith %}
 <div class="content-header mb-4">
     <div class="content-title">
         <h1>🕒 {{ title }}</h1>
