@@ -175,6 +175,9 @@
                         <a href="{% url 'core:report_shift_detail' item.session.id %}" class="btn btn-sm btn-orange-primary px-3">
                             📊 تقرير مفصل
                         </a>
+                        {% if can_close_shifts and item.session.status == 'OPEN' %}
+                        <a href="{% url 'invoicing:pos_close_shift' %}?session_id={{ item.session.id }}" class="btn btn-sm btn-orange" style="margin-top: 4px;">🔒 اقفل الوردية</a>
+                        {% endif %}
                     </td>
                 </tr>
                 {% empty %}

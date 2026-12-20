@@ -9,7 +9,10 @@
                 <i class="fas fa-lock" style="color: var(--neon-orange); text-shadow: 0 0 10px var(--neon-orange-glow);"></i> 
                 إغلاق الوردية وجرد الدرج
             </h2>
-            <p style="color: var(--text-secondary);">الرجاء إدخال النقدية الفعلية الموجودة في الدرج لإنهاء ورديتك بأمان</p>
+            <p style="color: var(--text-secondary);">الرجاء إدخال النقدية الفعلية الموجودة في الدرج لإنهاء {% if session.user_id == request.user.id %}ورديتك{% else %}الوردية{% endif %} بأمان</p>
+            {% if session.user_id != request.user.id %}
+            <div class="p-2 rounded" style="border: 1px solid var(--status-warning); color: var(--text-primary);">⚠️ دي وردية <b>{{ session.user|display_name }}</b> (#{{ session.pk }}{% if session.branch %} — {{ session.branch.name }}{% endif %}) المفتوحة من {{ session.start_time|date:"Y-m-d H:i" }}</div>
+            {% endif %}
         </div>
 
         <div class="row mb-4">

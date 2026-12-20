@@ -595,6 +595,9 @@
                     <span class="pill-badge" style="background: rgba(0,229,255,0.15); color: #00e5ff; border: 1px solid #00e5ff; font-size: 0.9rem; padding: 0.45rem 1rem;">
                         <i class="fas fa-lock-open"></i> وردية مفتوحة حالياً
                     </span>
+                    {% if can_charge_cashier %}
+                    <a href="{% url 'invoicing:pos_close_shift' %}?session_id={{ details.session.id }}" class="btn btn-sm btn-orange">🔒 اقفل الوردية</a>
+                    {% endif %}
                     {% else %}
                     <span class="pill-badge" style="background: rgba(46,213,115,0.15); color: #2ed573; border: 1px solid #2ed573; font-size: 0.9rem; padding: 0.45rem 1rem;">
                         <i class="fas fa-lock"></i> وردية مغلقة ومرحلة

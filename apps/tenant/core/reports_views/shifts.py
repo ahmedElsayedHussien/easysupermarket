@@ -100,9 +100,11 @@ class ShiftReportView(CustomPermissionRequiredMixin, TemplateView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
+        from apps.tenant.core.decorators import is_admin_user
         from apps.tenant.invoicing.models import POSSession
         from django.contrib.auth import get_user_model
         from django.core.paginator import Paginator
+        context['can_close_shifts'] = is_admin_user(self.request.user)
         from django.db.models import Q
         from django.utils import timezone
         import datetime

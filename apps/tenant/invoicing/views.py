@@ -204,6 +204,14 @@ def _pos_default_ids(branch, open_session=None):
         'pos_default_ewallet_id': d['ewallet'].id if d['ewallet'] else None,
     }
 
+def other_open_shifts(request):
+    """The open shifts of the OTHER cashiers the user may close: an admin, those of the branch chosen in the header
+    (all when none is); anybody else, none."""
+    if not is_admin_user(request.user):
+        return POSSession.objects.none()
+    return filter_by_branch(POSSession.objects.filter(status=POSSession.OPEN), request).exclude(user=request.user)
+
+
 @never_cache
 @login_required
 @custom_permission_required('invoicing.view_invoice', redirect_url='core:main_screen')
@@ -297,6 +305,7 @@ def pos_open_shift(request):
         'default_balance': default_balance,
         'default_busy': default_busy,
         'treasury_locked': treasury_locked,
+        'other_shifts': other_open_shifts(request).select_related('user', 'branch', 'treasury').order_by('start_time'),
     }
     return render(request, 'pos/open_shift.html', context)
 
@@ -315,18 +324,19 @@ def pos_close_shift(request):
             messages.error(request, 'رقم الوردية غير صالح.')
             return redirect('invoicing:pos_open_shift')
         open_session = POSSession.objects.filter(id=int(requested_session_id), status=POSSession.OPEN).first()
-        # Closing another cashier's shift requires an explicit session id AND admin rights
-        if open_session and open_session.user_id != request.user.id and not is_admin_user(request.user):
-            open_session = None
+        # another cashier's shift: an admin, for a shift of the branch he is on (every branch when none is chosen)
+        if open_session and open_session.user_id != request.user.id:
+            if not is_admin_user(request.user):
+                open_session = None
+            elif not other_open_shifts(request).filter(pk=open_session.pk).exists():
+                messages.error(request, f'الوردية #{open_session.pk} على فرع «{open_session.branch}» — '
+                                        'اختار الفرع ده من فوق الأول وبعدين اقفلها.')
+                return redirect('core:report_shifts')
     else:
         open_session = POSSession.objects.filter(user=request.user, status=POSSession.OPEN).first()
         if not open_session and is_admin_user(request.user):
-            other_open = POSSession.objects.filter(status=POSSession.OPEN).count()
-            if other_open:
-                messages.warning(
-                    request,
-                    'ليس لديك وردية مفتوحة. لإغلاق وردية كاشير آخر يجب تحديد رقم الوردية صراحةً (session_id).'
-                )
+            if other_open_shifts(request).exists():
+                messages.warning(request, 'مفيش وردية مفتوحة باسمك. اختار الوردية اللي عايز تقفلها من القايمة.')
                 return redirect('invoicing:pos_open_shift')
 
     if not open_session:
