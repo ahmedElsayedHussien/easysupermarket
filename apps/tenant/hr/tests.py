@@ -318,6 +318,13 @@ class PayrollAndAttendanceReportTests(TestCase):
         r = self.client.get(reverse('hr:attendance_report'), {**self.period, 'export': 'excel'})
         self.assertEqual(r['Content-Type'], 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 
+    def test_the_sheet_is_landscape_only_with_the_pay_columns(self):
+        """12 columns do not fit a portrait page: the last ones were cut off on paper."""
+        url = reverse('hr:attendance_report')
+        self.assertContains(self.client.get(url, self.period), 'size: A4 landscape')
+        login(self.client, make_user('att_print', role='CASHIER', branch=self.w.branch, perms=('hr.view_attendance',)))
+        self.assertNotContains(self.client.get(url, self.period), 'size: A4 landscape')
+
     def test_employee_month_day_by_day(self):
         r = self.client.get(reverse('hr:attendance_report'), {**self.period, 'employee': self.emp.id})
         states = {d['date'].day: d['state'] for d in r.context['days']}

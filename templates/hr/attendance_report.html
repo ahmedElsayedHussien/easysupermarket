@@ -37,6 +37,15 @@
 @media print {
   .sidebar, .navbar, .ar-tools, .no-print { display: none !important; }
   .ar-panel, .kpi { border-color: #999; }
+  /* with the pay columns the table is 12 columns wide: the sheet turns sideways and the headings may wrap */
+  {% if show_pay %}@page { size: A4 landscape; margin: 10mm; }{% endif %}
+  .ar { max-width: none; gap: .6rem; }
+  .ar-panel { padding: 0; border: none; }
+  .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .kpi { padding: .4rem .6rem; }
+  .table-scroll { overflow: visible; }
+  .ar-table th { white-space: normal; }
+  .ar-table tfoot { display: table-row-group; }   /* the total once, after the last employee */
 }
 </style>
 {% endblock %}
@@ -59,7 +68,7 @@
                 {% if modules_on.hr_payroll %}{% if show_pay %}<a class="ar-btn" href="{% url 'hr:payroll_list' %}?month={{ month }}&year={{ year|stringformat:'d' }}">💸 مسير الشهر</a>{% endif %}{% endif %}
             </form>
         </div>
-        <p class="note" style="margin:.5rem 0 0;">أيام العمل = أيام الشهر من غير الإجازة الأسبوعية (لحد النهارده في الشهر الحالي، ومن تاريخ تعيين الموظف). الغياب = يوم عمل من غير حضور ولا إجازة. {% if grace_minutes %}سماحية التأخير {{ grace_minutes }} دقيقة في اليوم.{% endif %} دوس على اسم الموظف تشوف شهره يوم بيوم.</p>
+        <p class="note" style="margin:.5rem 0 0;">أيام العمل = أيام الشهر من غير الإجازة الأسبوعية (لحد النهارده في الشهر الحالي، ومن تاريخ تعيين الموظف). الغياب = يوم عمل من غير حضور ولا إجازة. {% if grace_minutes %}سماحية التأخير {{ grace_minutes }} دقيقة في اليوم.{% endif %} <span class="no-print">دوس على اسم الموظف تشوف شهره يوم بيوم.</span></p>
     </div>
 
     {% if rows %}
