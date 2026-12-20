@@ -1,8 +1,11 @@
 """The settings at the client: the production settings pass `check --deploy` (a LAN install over plain HTTP, and behind
 HTTPS), SETTINGS_PROFILE in .env picks the settings, and the first-run .env carries production values."""
+import compileall
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from unittest import mock
 
@@ -109,3 +112,26 @@ class FirstRunEnvTests(SimpleTestCase):
         example = (ROOT / '.env.example').read_text(encoding='utf-8')
         self.assertIn('\nDEBUG=False', example)
         self.assertIn('\nALLOW_DEMO_RESET=False', example)
+
+
+class ReleaseEnvTests(SimpleTestCase):
+    """The release is .pyc only and runs from any folder: it reads the .env beside it, not where it was built."""
+
+    def test_the_env_of_the_folder_it_runs_from(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / 'config'
+            shutil.copytree(ROOT / 'config', target, ignore=shutil.ignore_patterns('__pycache__'))
+            self.assertTrue(compileall.compile_dir(target, ddir='Z:/built/elsewhere/config', legacy=True, quiet=1))
+            for source in target.rglob('*.py'):
+                source.unlink()
+            (Path(folder) / '.env').write_text(
+                'SETTINGS_PROFILE=production\nDB_ENGINE=sqlite\nBACKUP_PASSWORD=of-this-folder\nSECRET_KEY=' + 'k' * 60,
+                encoding='utf-8')
+            env = {k: v for k, v in os.environ.items() if k not in (
+                'DJANGO_SETTINGS_MODULE', 'SETTINGS_PROFILE', 'DB_ENGINE', 'BACKUP_PASSWORD', 'SECRET_KEY')}
+            res = subprocess.run(
+                [sys.executable, '-c', 'from config.profile import settings_module as m; '
+                 'from config.settings import production as p; print(m(), p.BACKUP_PASSWORD, len(p.SECRET_KEY))'],
+                cwd=folder, env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.split(), ['config.settings.production', 'of-this-folder', '60'])

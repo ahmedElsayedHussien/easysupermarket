@@ -3,7 +3,7 @@ EasySupermarket - Development Settings
 Reads sensitive config from .env file using python-decouple
 """
 from .base import *
-from decouple import config
+from config.profile import config
 
 from .sqlite import is_postgres, sqlite_settings
 

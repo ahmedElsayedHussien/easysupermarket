@@ -9,7 +9,7 @@ are silenced, so `manage.py check --deploy --settings=config.settings.production
 """
 import sys
 
-from decouple import config
+from config.profile import config
 from django.core.exceptions import ImproperlyConfigured
 from django.core.management.utils import get_random_secret_key
 

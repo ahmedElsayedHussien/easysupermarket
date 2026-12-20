@@ -4,7 +4,7 @@ EasySupermarket - PostgreSQL Multi-Tenant Test Settings
 Runs the full test suite against PostgreSQL with django-tenants schemas active:
     python manage.py test --settings=config.settings.test_pg
 """
-from decouple import config
+from config.profile import config
 
 from .base import *  # noqa: F401,F403
 

@@ -337,7 +337,7 @@ ADVANCED_REPORTS_STATEMENT_TIMEOUT = 15
 # =============================================================================
 # ENCRYPTION (.env — setup_database.bat writes both on a new install; keep a copy of them OUTSIDE this machine)
 # =============================================================================
-from decouple import config as _env  # noqa: E402
+from config.profile import config as _env  # noqa: E402
 
 # the key of the encrypted fields (a Fernet key: core.crypto). Empty on an install from before it existed: the key
 # is then derived from SECRET_KEY until `manage.py rotate_field_key` moves the data to a key of its own.
