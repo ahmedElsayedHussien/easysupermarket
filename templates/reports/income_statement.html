@@ -2,6 +2,7 @@
 {% block title %}{{ title }}{% endblock %}
 
 {% block content %}
+{% include 'includes/company_header.html' with period_from=date_from|date:'Y-m-d' period_to=date_to|date:'Y-m-d' %}
 <div class="container-fluid">
     <div class="d-flex justify-between align-center mb-4">
         <h2 class="text-neon-gold">{{ title }} (Income Statement)</h2>

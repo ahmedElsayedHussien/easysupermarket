@@ -1,10 +1,11 @@
-{# the company's logo and name (settings, core.company) above a report, on the screen and on paper; subtitle: optional line #}
+{# the company's logo and name (settings, core.company) above a report, on the screen and on paper; optional: subtitle (a line), period_from / period_to (dates as text) #}
 {% if company.name or company.logo_url %}
 <div class="company-header" style="display: flex; align-items: center; gap: 12px; padding-bottom: 10px; margin-bottom: 14px; border-bottom: 2px solid var(--neon-orange);">
     {% if company.logo_url %}<img src="{{ company.logo_url }}" alt="" style="max-height: 52px; max-width: 150px; object-fit: contain;">{% endif %}
     <div>
         <div class="company-header-text" style="font-size: 1.25rem; font-weight: 800; color: var(--text-primary);">{{ company.name }}</div>
         {% if subtitle or company.tax_number %}<div class="company-header-text" style="font-size: .85rem; color: var(--text-secondary);">{{ subtitle }}{% if subtitle and company.tax_number %} · {% endif %}{% if company.tax_number %}الرقم الضريبي {{ company.tax_number }}{% endif %}</div>{% endif %}
+        {% if period_from or period_to %}<div class="company-header-text" style="font-size: .85rem; color: var(--text-secondary);">{% if period_from %}من {{ period_from }}{% endif %}{% if period_from and period_to %} {% endif %}{% if period_to %}إلى {{ period_to }}{% endif %}</div>{% endif %}
     </div>
 </div>
 <style>@media print { .company-header-text { color: #000 !important; } }</style>

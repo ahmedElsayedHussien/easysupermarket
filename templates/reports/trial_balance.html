@@ -3,6 +3,7 @@
 {% block title %}ميزان المراجعة{% endblock %}
 
 {% block content %}
+{% include 'includes/company_header.html' with period_from=start_date period_to=end_date %}
 <div class="content-header" style="display: flex; justify-content: space-between; align-items: center;">
     <div class="content-title">
         <h1>⚖️ ميزان المراجعة (Trial Balance)</h1>

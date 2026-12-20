@@ -28,6 +28,7 @@
 {% endblock %}
 
 {% block content %}
+{% include 'includes/company_header.html' %}
 <div class="ag">
     <div class="ag-panel">
         <h1>⏳ أعمار الديون بالفاتورة — {% if side == 'suppliers' %}المستحق للموردين{% else %}المستحق على العملاء{% endif %}</h1>

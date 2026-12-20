@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 
 {% block content %}
+{% include 'includes/company_header.html' with period_from=date_from period_to=date_to %}
 <div class="content-header">
     <div class="content-title">
         <h1>🔄 {{ title }}</h1>

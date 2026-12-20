@@ -4,6 +4,7 @@
 <style>.bad { color: var(--neon-red); font-weight: 700; } details > summary { cursor: pointer; }</style>
 {% endblock %}
 {% block content %}
+{% include 'includes/company_header.html' with period_from=date_from|date:'Y-m-d' period_to=date_to|date:'Y-m-d' %}
 <div class="vn">
     <div class="vn-panel">
         <div class="vn-head"><h1>🧭 التزام زيارات المناديب</h1>

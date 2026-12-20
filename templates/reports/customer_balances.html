@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 
 {% block content %}
+{% include 'includes/company_header.html' with period_from=start_date period_to=end_date %}
 <div class="content-header">
     <div class="content-title">
         <h1>👥 كشف حساب عميل</h1>

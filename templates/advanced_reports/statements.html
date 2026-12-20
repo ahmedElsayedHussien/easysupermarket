@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ title }}{% endblock %}
 {% block content %}
+{% include 'includes/company_header.html' %}
 <div class="content-header">
     <div class="content-title">
         <h1>📑 {{ title }}</h1>
@@ -78,7 +79,7 @@
 
 <div class="card st-print">
     <div class="st-print-head">
-        <div>{{ company_name }}</div><div>{{ title }}</div>
+        <div>{{ title }}</div>
         <div>{% if c.as_of %}في {{ c.date_to|date:"Y-m-d" }}{% else %}عن الفترة من {{ c.date_from|date:"Y-m-d" }} إلى {{ c.date_to|date:"Y-m-d" }}{% endif %}</div>
         <div>المبالغ بالجنيه المصري</div>
     </div>

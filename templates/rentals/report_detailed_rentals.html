@@ -3,6 +3,7 @@
 {% block title %}{{ title }}{% endblock %}
 
 {% block content %}
+{% include 'includes/company_header.html' with period_from=filters.start_date period_to=filters.end_date %}
 <div class="content-header">
     <div class="content-title">
         <h1 class="text-neon-cyan">🚜 تقرير المعدات المؤجرة التفصيلي</h1>

@@ -27,6 +27,7 @@
 {% endblock %}
 
 {% block content %}
+{% include 'includes/company_header.html' with period_from=date_from|date:'Y-m-d' period_to=date_to|date:'Y-m-d' %}
 <div class="cf">
     <div class="cf-panel">
         <h1>💧 قائمة التدفقات النقدية</h1>

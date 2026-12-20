@@ -19,6 +19,7 @@
 {% endblock %}
 
 {% block content %}
+{% include 'includes/company_header.html' with period_from=start_date|date:'Y-m-d' period_to=end_date|date:'Y-m-d' %}
 <div class="is">
     <div class="is-panel">
         <h1>🧾 {{ title }} — {{ partner.name }}</h1>

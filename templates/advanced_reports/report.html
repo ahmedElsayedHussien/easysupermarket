@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ title }}{% endblock %}
 {% block content %}
+{% include 'includes/company_header.html' %}
 <div class="content-header">
     <div class="content-title">
         <h1>📈 {{ heading }}</h1>{% if heading != title %}<div style="color: var(--text-muted);">{{ title }}</div>{% endif %}

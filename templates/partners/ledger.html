@@ -4,10 +4,12 @@
 {% block title %}{{ title }}{% endblock %}
 
 {% block content %}
+<div class="no-print">{% include 'includes/company_header.html' with period_from=start_date period_to=end_date %}</div>
 <!-- Official Print Header (Visible ONLY in print) -->
 <div class="official-print-header">
     <div class="print-brand-bar">
         <div class="print-brand-right">
+            {% if company.logo_url %}<img src="{{ company.logo_url }}" alt="" style="max-height: 48px; max-width: 140px; object-fit: contain;">{% endif %}
             <div class="print-company-name">{{ company.name|default:company_name }}</div>
             <div class="print-doc-badge">كشف حساب مالي رسمي معتمد</div>
         </div>
