@@ -117,11 +117,11 @@
             <div class="val">{{ figures.invoices }}</div>
             <div class="sub">{% if figures.invoices %}متوسط الفاتورة {% widthratio figures.sales figures.invoices 1 %} ج.م{% else %}لسه مفيش فواتير النهارده{% endif %}</div>
         </div>
-        <div class="kpi" style="--k: var(--neon-gold);">
+        {% if modules_on.pos %}<div class="kpi" style="--k: var(--neon-gold);">
             <div class="lbl">💵 الكاش في الأدراج دلوقتي</div>
             <div class="val">{% if figures.drawer_cash is None %}<span title="تعذّر حساب نقدية الأدراج — راجع سجل الأخطاء">—</span>{% else %}{{ figures.drawer_cash|floatformat:"0g" }} <small>ج.م</small>{% endif %}</div>
             <div class="sub">{% if figures.open_shifts %}{{ figures.open_shifts }} وردية مفتوحة{% else %}مفيش ورديات مفتوحة{% endif %}</div>
-        </div>
+        </div>{% endif %}
         <div class="kpi" style="--k: var(--neon-purple);">
             <div class="lbl">📈 مجمل ربح اليوم</div>
             <div class="val">{{ figures.profit|floatformat:"0g" }} <small>ج.م</small></div>

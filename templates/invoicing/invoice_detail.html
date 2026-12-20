@@ -29,7 +29,7 @@
         {% endif %}
         {% if invoice.status == 'POSTED' and rep_shortage %}
             {% if invoice.invoice_type == 'SALE' and perms.invoicing.close_rep_day and not is_fully_returned %}
-            <a class="btn" href="{% url 'invoicing:rep_shortage_correct' invoice.id %}" style="border:1px solid #ff7300; color:#ff7300; font-weight:bold; border-radius:8px;">✏️ تصحيح فاتورة العجز</a>
+            {% if modules_on.sales_reps %}<a class="btn" href="{% url 'invoicing:rep_shortage_correct' invoice.id %}" style="border:1px solid #ff7300; color:#ff7300; font-weight:bold; border-radius:8px;">✏️ تصحيح فاتورة العجز</a>{% endif %}
             {% endif %}
         {% elif invoice.status == 'POSTED' %}
             {% if invoice.invoice_type == 'SALE' and perms.invoicing.add_sales_return or invoice.invoice_type == 'PURCHASE' and perms.invoicing.add_purchase_invoice %}
@@ -47,7 +47,7 @@
             {% endif %}
         {% endif %}
         {% if invoice.status == 'POSTED' and invoice.invoice_type == 'SALE' and invoice.pos_session and invoice.pos_session.status == 'CLOSED' and perms.invoicing.correct_closed_shift_payment %}
-        <a class="btn" href="{% url 'invoicing:closed_shift_payment_correction' invoice.id %}" style="border:1px solid #ff7300; color:#ff7300; font-weight:bold; border-radius:8px;">🛠 تصحيح طريقة السداد (وردية مقفولة)</a>
+        {% if modules_on.pos %}<a class="btn" href="{% url 'invoicing:closed_shift_payment_correction' invoice.id %}" style="border:1px solid #ff7300; color:#ff7300; font-weight:bold; border-radius:8px;">🛠 تصحيح طريقة السداد (وردية مقفولة)</a>{% endif %}
         {% endif %}
         <button class="btn btn-neon-green" onclick="printThermalReceipt({{ invoice.id }})">🖨 طباعة حرارية</button>
         {% if invoice.invoice_type == 'SALE' or invoice.invoice_type == 'RETURN_SALE' %}
@@ -387,7 +387,7 @@ document.querySelectorAll('form.inv-undo').forEach(function (f) {
             {# a serial-numbered unit too: «تالف» sends it to the damaged-goods warehouse #}
             <select class="return-condition" title="حالة المرتجع" style="margin-top:6px; background:rgba(0,0,0,0.3); color:#f1f5f9; border:1px solid rgba(255,255,255,0.15); border-radius:8px; padding:4px 6px; font-family:'Tajawal',sans-serif;">
               <option value="SOUND">سليم — يتباع تاني</option>
-              <option value="DAMAGED">تالف — لمخزن التوالف</option>
+              {% if modules_on.damaged %}<option value="DAMAGED">تالف — لمخزن التوالف</option>{% endif %}
             </select>
             {% endif %}
           </div>

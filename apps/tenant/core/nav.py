@@ -142,10 +142,12 @@ def _has_employee_profile(user):
 
 def build_sidebar_nav(user, setting, is_admin):
     """Compute a flat dict of item_<name> and sec_<section> visibility booleans."""
+    from .modules import is_open
     nav = {}
     has_profile = None
     for key, (field, perm) in NAV_ITEMS.items():
         visible = (setting is None or (field is None or getattr(setting, field, True)))
+        visible = visible and is_open('nav', key)            # a link of a switched-off module
         if visible and perm is not None:
             visible = user.has_perm(perm)
         if visible and key in _ADMIN_ONLY_ITEMS:

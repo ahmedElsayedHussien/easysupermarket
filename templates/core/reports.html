@@ -22,9 +22,9 @@
         <button class="reports-tab" onclick="switchReportTab('accounting')">💰 تقارير المحاسبة</button>
         <button class="reports-tab" onclick="switchReportTab('liquidity')">💧 تقارير السيولة والأرصدة</button>
         {% endif %}
-        <button class="reports-tab" onclick="switchReportTab('rentals')">🚜 تقارير التأجير</button>
-        <button class="reports-tab" onclick="switchReportTab('maintenance')">🛠️ تقارير الصيانة</button>
-        <button class="reports-tab" onclick="switchReportTab('hr')">👥 الرواتب والحضور</button>
+        {% if modules_on.rentals %}<button class="reports-tab" onclick="switchReportTab('rentals')">🚜 تقارير التأجير</button>{% endif %}
+        {% if modules_on.maintenance %}<button class="reports-tab" onclick="switchReportTab('maintenance')">🛠️ تقارير الصيانة</button>{% endif %}
+        {% if modules_on.hr_payroll or modules_on.attendance %}<button class="reports-tab" onclick="switchReportTab('hr')">👥 الرواتب والحضور</button>{% endif %}
     </div>
 
     <!-- Tabs Content -->
@@ -35,14 +35,14 @@
         <div id="tab-sales" class="report-tab-pane active">
             <h3 style="color: var(--neon-blue); margin-bottom: 1rem;">تقارير المبيعات</h3>
             <div class="reports-grid">
-                <div class="report-card">
+                {% if modules_on.pos %}<div class="report-card">
                     <div class="report-icon">🕒</div>
                     <div class="report-info">
                         <h4>يومية الكاشير (الورديات)</h4>
                         <p>تقرير بتقفيل الورديات، المبيعات، ومطابقة النقدية مع العجز والزيادة لكل كاشير.</p>
                         <a href="{% url 'core:report_shifts' %}" class="btn btn-sm btn-orange">عرض التقرير</a>
                     </div>
-                </div>
+                </div>{% endif %}
                 <div class="report-card">
                     <div class="report-icon">📈</div>
                     <div class="report-info">
@@ -314,22 +314,22 @@
                         <a href="{% url 'core:report_balance_sheet' %}" class="btn btn-sm btn-orange">عرض الميزانية</a>
                     </div>
                 </div>
-                <div class="report-card" style="border: 1px solid rgba(255, 115, 0, 0.4); background: linear-gradient(135deg, rgba(255, 115, 0, 0.08), rgba(0,0,0,0.2));">
+                {% if modules_on.fixed_assets_loans %}<div class="report-card" style="border: 1px solid rgba(255, 115, 0, 0.4); background: linear-gradient(135deg, rgba(255, 115, 0, 0.08), rgba(0,0,0,0.2));">
                     <div class="report-icon" style="color: #ff7300;">🏢</div>
                     <div class="report-info">
                         <h4 style="color: #ff9d42;">سجل الأصول الثابتة والإهلاك</h4>
                         <p>بيان شامل بجميع الأصول الثابتة، تكلفة الشراء، مجمع الإهلاك المتراكم، وصافي القيمة الدفترية ومعدل الاستهلاك.</p>
                         <a href="{% url 'core:report_fixed_assets' %}" class="btn btn-sm btn-orange">عرض التقرير</a>
                     </div>
-                </div>
-                <div class="report-card" style="border: 1px solid rgba(0, 229, 255, 0.4); background: linear-gradient(135deg, rgba(0, 229, 255, 0.08), rgba(0,0,0,0.2));">
+                </div>{% endif %}
+                {% if modules_on.fixed_assets_loans %}<div class="report-card" style="border: 1px solid rgba(0, 229, 255, 0.4); background: linear-gradient(135deg, rgba(0, 229, 255, 0.08), rgba(0,0,0,0.2));">
                     <div class="report-icon" style="color: #00e5ff;">🏦</div>
                     <div class="report-info">
                         <h4 style="color: #00e5ff;">تقرير القروض والتسهيلات والتمويل</h4>
                         <p>متابعة تفصيلية للقروض والتسهيلات البنكية، إجمالي الالتزام القائم، المسدد، الفوائد، والأقساط المتأخرة.</p>
                         <a href="{% url 'core:report_loans' %}" class="btn btn-sm btn-orange">عرض التقرير</a>
                     </div>
-                </div>
+                </div>{% endif %}
                 <div class="report-card">
                     <div class="report-icon">🧾</div>
                     <div class="report-info">
@@ -378,14 +378,14 @@
                         <a href="{% url 'core:report_partners' %}" class="btn btn-sm btn-orange">عرض التقرير</a>
                     </div>
                 </div>
-                <div class="report-card">
+                {% if modules_on.einvoicing %}<div class="report-card">
                     <div class="report-icon" style="color: var(--neon-cyan);">☁️</div>
                     <div class="report-info">
                         <h4 style="color: var(--neon-cyan);">الفواتير الإلكترونية المعتمدة</h4>
                         <p>الفواتير المرفوعة بنجاح للمنظومة وقيمة المبيعات والضرائب المرفوعة.</p>
                         <a href="{% url 'core:report_einvoicing' %}" class="btn btn-sm btn-orange">عرض التقرير</a>
                     </div>
-                </div>
+                </div>{% endif %}
             </div>
         </div>
         {% endif %}
@@ -447,14 +447,14 @@
                 </div>
 
                 <!-- 5. Cashier Shifts -->
-                <div class="report-card">
+                {% if modules_on.pos %}<div class="report-card">
                     <div class="report-icon" style="color: #fbbf24; background: rgba(251, 191, 36, 0.1);">🕒</div>
                     <div class="report-info">
                         <h4>يومية الكاشير وحركة الصندوق</h4>
                         <p>تقرير تقفيل الورديات، جرد نقدية الدرج، ومطابقة المبيعات النقدية مع العجز والزيادة لكل كاشير.</p>
                         <a href="{% url 'core:report_shifts' %}" class="btn btn-sm btn-orange">عرض يومية الكاشير</a>
                     </div>
-                </div>
+                </div>{% endif %}
 
                 <!-- 6. Cash Expenses -->
                 <div class="report-card">
@@ -470,7 +470,7 @@
         {% endif %}
 
         <!-- Rentals Tab -->
-        <div id="tab-rentals" class="report-tab-pane" style="display: none;">
+        {% if modules_on.rentals %}<div id="tab-rentals" class="report-tab-pane" style="display: none;">
             <h3 style="color: var(--neon-blue); margin-bottom: 1rem;">تقارير التأجير والمعدات المؤجرة</h3>
             <div class="reports-grid">
                 <div class="report-card" style="border: 1px solid rgba(0, 229, 255, 0.4); background: linear-gradient(135deg, rgba(0, 229, 255, 0.08), rgba(0,0,0,0.2));">
@@ -500,8 +500,8 @@
             </div>
         </div>
 
-        <!-- Maintenance Tab -->
-        <div id="tab-maintenance" class="report-tab-pane" style="display: none;">
+        {% endif %}<!-- Maintenance Tab -->
+        {% if modules_on.maintenance %}<div id="tab-maintenance" class="report-tab-pane" style="display: none;">
             <h3 style="color: var(--neon-cyan); margin-bottom: 1rem;">تقارير الصيانة وتذاكر الإصلاح</h3>
             <div class="reports-grid">
                 <div class="report-card">
@@ -523,36 +523,36 @@
             </div>
         </div>
 
-        <!-- HR Tab -->
+        {% endif %}<!-- HR Tab -->
         <div id="tab-hr" class="report-tab-pane" style="display: none;">
             <h3 style="color: var(--neon-green); margin-bottom: 1rem;">تقارير الرواتب والحضور</h3>
             <div class="reports-grid">
-                <div class="report-card">
+                {% if modules_on.hr_payroll %}<div class="report-card">
                     <div class="report-icon">💵</div>
                     <div class="report-info">
                         <h4>مسيرات الرواتب والاستحقاقات</h4>
                         <p>تقرير بالرواتب الأساسية، البدلات، الخصومات وصافي الرواتب المستحقة والاعتمادات المحاسبية.</p>
                         <a href="{% url 'hr:payroll_list' %}" class="btn btn-sm btn-orange">عرض المسيرات</a>
                     </div>
-                </div>
+                </div>{% endif %}
                 {% if perms.hr.view_attendance %}
-                <div class="report-card">
+                {% if modules_on.attendance %}<div class="report-card">
                     <div class="report-icon">📊</div>
                     <div class="report-info">
                         <h4>تقرير الحضور والغياب والرواتب</h4>
                         <p>لكل موظف في الشهر: أيام العمل والحضور والإجازة والغياب، ساعات التأخير والإضافي، وخصومات وصافي الراتب. مع حضور كل موظف يوم بيوم وتصدير إكسيل.</p>
                         <a href="{% url 'hr:attendance_report' %}" class="btn btn-sm btn-orange">عرض التقرير</a>
                     </div>
-                </div>
+                </div>{% endif %}
                 {% endif %}
-                <div class="report-card">
+                {% if modules_on.attendance %}<div class="report-card">
                     <div class="report-icon">📍</div>
                     <div class="report-info">
                         <h4>سجل الحضور والانصراف بـ GPS</h4>
                         <p>متابعة تسجيل الحضور والانصراف اللحظي وتأخيرات وساعات إضافي الموظفين.</p>
                         <a href="{% url 'hr:attendance_dashboard' %}" class="btn btn-sm btn-orange">عرض السجل</a>
                     </div>
-                </div>
+                </div>{% endif %}
             </div>
         </div>
 

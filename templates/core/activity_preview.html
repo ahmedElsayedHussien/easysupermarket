@@ -1,0 +1,26 @@
+{% extends 'base.html' %}
+{% block title %}مراجعة التغيير{% endblock %}
+
+{% block content %}
+<div class="glass-container" style="padding: 2rem; max-width: 900px; margin: 0 auto;">
+    <h2 style="margin: 0 0 1rem; color: var(--text-primary);">🔎 مراجعة التغيير قبل الحفظ</h2>
+    <p style="color: var(--text-primary);">النشاط: {% if new_activity %}<span class="text-muted">{{ old_activity.name|default:"—" }}</span> ← {% endif %}<strong>{{ activity.icon }} {{ activity.name }}</strong></p>
+
+    {% if opens %}<div class="alert alert-success"><strong>هتتفتح:</strong>
+        <ul style="margin: .4rem 0 0;">{% for m in opens %}<li>{{ m.icon }} {{ m.name }} — {{ m.description }}</li>{% endfor %}</ul></div>{% endif %}
+    {% if closes %}<div class="alert alert-warning"><strong>هتتقفل (بياناتها محفوظة):</strong>
+        <ul style="margin: .4rem 0 0;">{% for m in closes %}<li>{{ m.icon }} {{ m.name }}</li>{% endfor %}</ul></div>{% endif %}
+    {% if blocked %}<div class="alert alert-danger"><strong>{% if new_activity %}هتفضل مفتوحة لأن عليها شغل لسه ما خلصش:{% else %}مش هينفع تتقفل قبل ما الشغل المفتوح يخلص:{% endif %}</strong>
+        <ul style="margin: .4rem 0 0;">{% for b in blocked %}<li>{{ b.module.icon }} <strong>{{ b.module.name }}</strong>
+            <ul>{% for r in b.reasons %}<li>{{ r }}</li>{% endfor %}</ul></li>{% endfor %}</ul></div>{% endif %}
+    {% if not opens and not closes and not blocked %}<p class="text-muted">مفيش فرق في المميزات.</p>{% endif %}
+
+    <form method="post" style="display: flex; gap: .75rem; margin-top: 1.4rem;">
+        {% csrf_token %}<input type="hidden" name="step" value="save"><input type="hidden" name="modules_sent" value="1">
+        <input type="hidden" name="activity" value="{{ activity.key }}">
+        {% for k in keys %}<input type="hidden" name="modules" value="{{ k }}">{% endfor %}
+        {% if can_save %}<button type="submit" class="btn btn-orange">✔ احفظ التغيير</button>{% endif %}
+        <a href="{% url 'core:activity_settings' %}" class="btn btn-ghost">رجوع</a>
+    </form>
+</div>
+{% endblock %}

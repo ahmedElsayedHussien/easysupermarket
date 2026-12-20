@@ -5,9 +5,9 @@
 <div class="glass-container" style="padding: 2rem;">
     <div class="top-header">
         <h2 style="margin: 0; color: #fff;"><i class="fas fa-code-branch text-gold" style="margin-left: 0.5rem;"></i> فروع الشركة</h2>
-        <a href="{% url 'core:branch_create' %}" class="btn-orange" style="text-decoration: none;">
+        {% if modules_on.multi_branch %}<a href="{% url 'core:branch_create' %}" class="btn-orange" style="text-decoration: none;">
             <i class="fas fa-plus"></i> إضافة فرع
-        </a>
+        </a>{% endif %}
     </div>
 
     <div class="module-grid module-grid-3">

@@ -328,6 +328,7 @@ window.setReason = function (i, v) { idemKey = null; cart[i].reason_id = v || nu
 window.setPrice = function (i, v) { idemKey = null; cart[i].price = v; requote(); };
 window.resetPrice = function (i) { idemKey = null; cart[i].price = ''; render(); requote(); };
 window.setDiscType = function (i, t) { idemKey = null; cart[i].disc_type = t; render(); requote(); };
+var DAMAGED_ON = {{ modules_on.damaged|yesno:'true,false' }};       // the «التالف» module (core.modules)
 // a return line: sound goes back into the van, damaged into «توالف العربية» (never sold)
 window.setCondition = function (i, c) { idemKey = null; cart[i].condition = c; render(); requote(); };
 window.removeLine = function (i) { idemKey = null; cart.splice(i, 1); render(); renderProducts(); requote(); };
@@ -355,7 +356,7 @@ function render() {
                 DISC_REASONS.map(function (r) { return '<option value="' + r.id + '"' + (String(r.id) === String(l.reason_id || '') ? ' selected' : '') + '>' + esc(r.name) + '</option>'; }).join('') + '</select></div>' : '') +
             (q ? '<div class="taxline">' + (parseFloat(q.tax_rate) ? 'ض.ق.م ' + esc(q.tax_rate) + '% = ' + money(q.tax) : 'معفى من الضريبة') +
                 (parseFloat(q.wht) ? ' · خصم وإضافة ' + esc(q.wht_rate) + '% = −' + money(q.wht) : '') + '</div>' : '') +
-            (mode === 'return' ? '<div class="sub">الحالة <span class="dt"><button type="button" class="' + ((l.condition || 'SOUND') === 'SOUND' ? 'on' : '') + '" onclick="setCondition(' + i + ',&quot;SOUND&quot;)">سليم يتباع تاني</button><button type="button" class="' + (l.condition === 'DAMAGED' ? 'on' : '') + '" onclick="setCondition(' + i + ',&quot;DAMAGED&quot;)">تالف</button></span>' +
+            (mode === 'return' && DAMAGED_ON ? '<div class="sub">الحالة <span class="dt"><button type="button" class="' + ((l.condition || 'SOUND') === 'SOUND' ? 'on' : '') + '" onclick="setCondition(' + i + ',&quot;SOUND&quot;)">سليم يتباع تاني</button><button type="button" class="' + (l.condition === 'DAMAGED' ? 'on' : '') + '" onclick="setCondition(' + i + ',&quot;DAMAGED&quot;)">تالف</button></span>' +
                 (l.condition === 'DAMAGED' ? '<span class="muted"> يروح «توالف العربية» ومش بيتباع</span>' : '') + '</div>' : '') +
             (over ? '<div class="warn-line">⚠ أكتر من ' + (mode === 'return' ? 'المتبقي في الفاتورة' : 'اللي في العربية') + ' (' + esc(p.qty) + ' ' + esc(p.uoms[0].name) + ')</div>' : '') + '</div>';
     }).join('');

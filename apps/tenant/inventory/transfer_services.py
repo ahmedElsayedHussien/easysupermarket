@@ -28,6 +28,9 @@ def post_transfer(from_wh, to_wh, items, user=None, notes='', date=None, skip_ex
         raise ValueError('مفيش كميات تتحوّل.')
     from .movement_date import stock_document_date
     from .inventory_account import is_damaged_store
+    from apps.tenant.core.modules import module_enabled
+    if is_damaged_store(to_wh) and not module_enabled('damaged'):
+        raise ValueError('وحدة «التالف والإعدام» مش مفعّلة — مينفعش تحويل لمخزن توالف.')
     from .stock_value import stock_operation
     date = date or timezone.localdate()
     # sound -> damaged (or back): the goods change account too (1140 <-> 1141), so the movements and that entry

@@ -9,7 +9,7 @@
         {% empty %}<p class="muted">العربية فاضية — اعمل طلب تحميل.</p>{% endfor %}
     </div>
 </div>
-{% if products %}
+{% if products and modules_on.damaged %}
 <form method="post" class="card">
     {% csrf_token %}<input type="hidden" name="action" value="mark_damaged">
     <h2>💔 سجّله تالف</h2>

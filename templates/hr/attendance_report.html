@@ -55,7 +55,7 @@
                 </select>
                 <a class="ar-btn" href="?month={{ month }}&year={{ year|stringformat:'d' }}&export=excel">⬇️ إكسيل</a>
                 <button type="button" class="ar-btn" onclick="window.print()">🖨️ طباعة</button>
-                {% if show_pay %}<a class="ar-btn" href="{% url 'hr:payroll_list' %}?month={{ month }}&year={{ year|stringformat:'d' }}">💸 مسير الشهر</a>{% endif %}
+                {% if modules_on.hr_payroll %}{% if show_pay %}<a class="ar-btn" href="{% url 'hr:payroll_list' %}?month={{ month }}&year={{ year|stringformat:'d' }}">💸 مسير الشهر</a>{% endif %}{% endif %}
             </form>
         </div>
         <p class="note" style="margin:.5rem 0 0;">أيام العمل = أيام الشهر من غير الإجازة الأسبوعية (لحد النهارده في الشهر الحالي، ومن تاريخ تعيين الموظف). الغياب = يوم عمل من غير حضور ولا إجازة. {% if grace_minutes %}سماحية التأخير {{ grace_minutes }} دقيقة في اليوم.{% endif %} دوس على اسم الموظف تشوف شهره يوم بيوم.</p>

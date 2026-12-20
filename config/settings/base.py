@@ -92,6 +92,8 @@ MIDDLEWARE = [
     'apps.tenant.core.middleware.BranchMiddleware',
     # current user / IP for the audit log (apps.tenant.core.audit)
     'apps.tenant.core.audit.AuditMiddleware',
+    # the screens of a switched-off module do not open (apps.tenant.core.modules)
+    'apps.tenant.core.middleware.ModuleMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'django.middleware.locale.LocaleMiddleware',
 ]

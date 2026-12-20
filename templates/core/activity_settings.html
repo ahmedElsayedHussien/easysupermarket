@@ -1,0 +1,20 @@
+{% extends 'base.html' %}
+{% block title %}النشاط والمميزات{% endblock %}
+
+{% block content %}
+<div class="glass-container" style="padding: 2rem;">
+    <div class="top-header">
+        <h2 style="margin: 0; color: var(--text-primary);">🧩 النشاط والمميزات</h2>
+        <a href="{% url 'core:settings_dashboard' %}" class="btn btn-ghost">العودة للإعدادات</a>
+    </div>
+    <p class="text-muted" style="margin: .5rem 0 1.2rem;">
+        الميزة المقفولة شاشاتها بتختفي، ومفيش أي بيانات بتتمسح ولا رقم في الحسابات بيتغيّر. لما تفتحها تاني كل حاجة بترجع زي ما كانت.
+        الميزة اللي عليها شغل مفتوح (شيك تحت التحصيل، وردية مفتوحة…) مش بتتقفل قبل ما يخلص.
+    </p>
+    <form method="post">
+        {% csrf_token %}<input type="hidden" name="step" value="preview">
+        {% include 'core/_module_picker.html' %}
+        <div style="margin-top: 1.6rem;"><button type="submit" class="btn btn-orange">راجع التغيير قبل الحفظ ←</button></div>
+    </form>
+</div>
+{% endblock %}

@@ -15,6 +15,8 @@ from django.urls import reverse
 from django.utils.datastructures import MultiValueDict
 from django.views.decorators.http import require_POST
 
+from apps.tenant.core.modules import is_open
+
 from .engine import periods
 from .engine.composite import COMPOSITES
 from .engine.definition import MAX_DIMS, TWO_DIM_VIEWS, VIEWS, Selection, column_order
@@ -118,18 +120,18 @@ def index(request):
     user = request.user
     sections = {}
     for ds in DATASETS.values():
-        if ds.allowed(user):
+        if ds.allowed(user) and is_open('reports', f'source:{ds.key}'):
             sec = sections.setdefault(ds.section or ds.label, {'sources': [], 'saved': [], 'presets': []})
             sec['sources'].append({'label': ds.label, 'url': reverse('advanced_reports:source', args=[ds.key])})
     for p in PRESETS.values():
         ds = DATASETS[p.selection.dataset]
-        if ds.allowed(user):
+        if ds.allowed(user) and is_open('reports', f'source:{ds.key}') and is_open('reports', f'preset:{p.key}'):
             sections[ds.section or ds.label]['presets'].append({
                 'title': p.title, 'description': p.description, 'source': ds.label,
                 'url': screen_url(p.selection, preset=p.key)})
     for s in SavedReport.visible_to(user).select_related('owner'):
         ds = DATASETS.get(s.dataset)
-        if ds is not None and ds.allowed(user):
+        if ds is not None and ds.allowed(user) and is_open('reports', f'source:{ds.key}'):
             sections[ds.section or ds.label]['saved'].append({'report': s, 'source': ds.label})
     from .composite_views import SAVED_PREFIX, composite_of, composite_url
     composites = [c for c in COMPOSITES.values() if c.allowed(user)]

@@ -159,7 +159,10 @@ class WarehouseListView(CustomPermissionRequiredMixin, ListView):
 def _own_branches_only(form, request):
     """The warehouse form's branch: the user's own (every one for the admin) — another branch is an invalid choice."""
     from apps.tenant.core.access import allowed_branches
+    from apps.tenant.core.modules import module_enabled
     form.fields['branch'].queryset = allowed_branches(request)
+    if not module_enabled('damaged') and not form.instance.is_damaged:      # no new damaged-goods warehouse
+        del form.fields['is_damaged']
     return form
 
 

@@ -91,6 +91,19 @@ class SystemSettingUpdateView(LoginRequiredMixin, AdminRequiredMixin, UpdateView
     template_name = 'core/settings.html'
     success_url = reverse_lazy('core:system_settings')
 
+    def get_form(self, form_class=None):
+        """The settings of a switched-off module are not on the form — so saving it leaves them as they were."""
+        from .modules import is_open
+        from .nav import NAV_ITEMS
+        form = super().get_form(form_class)
+        links = {}
+        for key, (field, _) in NAV_ITEMS.items():
+            links.setdefault(field, []).append(is_open('nav', key))
+        for name in list(form.fields):
+            if not is_open('settings', name) or (name in links and not any(links[name])):
+                del form.fields[name]
+        return form
+
     def get_object(self, queryset=None):
         return SystemSetting.get_settings()
 
@@ -171,6 +184,10 @@ def main_screen(request):
     now = timezone.localtime()
     today = now.date()
     is_admin_user_ = _is_admin(request.user)
+
+    from .modules import company_state
+    if is_admin_user_ and not company_state().activity:      # a new company: its admin chooses the activity first
+        return redirect('core:setup_wizard')
 
     total_products = 0
     low_stock_count = 0
@@ -490,12 +507,13 @@ class TenantUserQuerysetMixin:
 
 def _permission_context(form):
     """Permission sections for core/user_form.html (one query, no per-checkbox lookups)."""
-    from .permission_catalog import grouped_for_form, role_defaults_ids
+    from .permission_catalog import grouped_for_form, hidden_count, role_defaults_ids
     if form.is_bound:
         checked = [int(v) for v in form.data.getlist('user_permissions') if str(v).isdigit()]
     else:
         checked = form.fields['user_permissions'].initial or []
     return {'permission_sections': grouped_for_form(checked),
+            'hidden_permissions': hidden_count(checked),
             'role_defaults': role_defaults_ids()}
 
 

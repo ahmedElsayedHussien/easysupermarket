@@ -17,6 +17,7 @@ GUARDS=(
   apps.tenant.inventory.tests.test_damaged_goods           # 1140 = the sound warehouses, 1141 = the damaged ones; no written '1140' outside inventory_account_for
   apps.tenant.core.tests.test_demo_data                    # a whole company through the real services: the 5 checks pass
   apps.tenant.accounting.tests.test_settlement_guards      # settlements only via allocation_services; open − on account + other = balance
+  apps.tenant.core.tests.test_modules                      # every url belongs to a module; a switched-off one is refused everywhere, its data and the books untouched
   apps.tenant.core.tests.test_tenant_isolation             # one company never reaches another's users, sessions, rows, files, backups
   apps.tenant.core.tests.test_branch_guards                # a branch user never reaches another branch's document, every URL with an id
   apps.tenant.accounting.tests.test_cheque_branches        # cheques by branch on every screen; the liquidity dashboard

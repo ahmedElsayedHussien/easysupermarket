@@ -100,7 +100,8 @@ def _assignable_reps(request):
 
 def _rep_field_context(request):
     """«المندوب المسؤول» on the partner screen: shown to invoicing.manage_rep_routes only."""
-    if not request.user.has_perm('invoicing.manage_rep_routes'):
+    from apps.tenant.core.modules import module_enabled
+    if not request.user.has_perm('invoicing.manage_rep_routes') or not module_enabled('sales_reps'):
         return {'can_assign_rep': False}
     return {'can_assign_rep': True, 'sales_reps': _assignable_reps(request)}
 
@@ -111,7 +112,12 @@ def _assign_rep_from_form(request, partner):
     if 'sales_rep' not in request.POST or not request.user.has_perm('invoicing.manage_rep_routes'):
         return
     from django.core.exceptions import ValidationError
+    from apps.tenant.core.modules import module_enabled
     from apps.tenant.invoicing.route_services import transfer_customers
+    if not module_enabled('sales_reps'):
+        if (request.POST.get('sales_rep') or '') != str(partner.sales_rep_id or ''):
+            messages.error(request, 'المندوب المسؤول ما اتغيرش: وحدة «مناديب المبيعات» مش مفعّلة.')
+        return
     rep_id = request.POST.get('sales_rep') or ''
     rep = _assignable_reps(request).filter(pk=rep_id).first() if rep_id else None
     if rep_id and rep is None:

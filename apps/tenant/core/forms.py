@@ -298,15 +298,25 @@ def catalog_permission_queryset():
     return Permission.objects.filter(id__in=[p.id for p in catalog_permissions().values()])
 
 
-def save_user_permissions(user, role, selected):
-    """ADMIN: every permission. Others: the ticked catalog permissions; permissions
-    outside the catalog (not shown on the screen) are left as they were."""
+def save_user_permissions(user, role, selected, was_admin=False):
+    """ADMIN: every permission. Others: the ticked catalog permissions; permissions not shown on the screen (outside the
+    catalog, or of a switched-off module) are left as they were — none is given there, none is taken. One who stops
+    being an admin (``was_admin``) keeps no hidden permission of a module: he held them as an admin only."""
     if role == Role.ADMIN:
         user.user_permissions.set(Permission.objects.all())
         return
-    catalog_ids = set(catalog_permission_queryset().values_list('id', flat=True))
-    keep = [pid for pid in user.user_permissions.values_list('id', flat=True) if pid not in catalog_ids]
-    user.user_permissions.set(keep + [p.id for p in selected])
+    from .permission_catalog import hidden_ids
+    hidden = hidden_ids()
+    shown = set(catalog_permission_queryset().values_list('id', flat=True)) - hidden
+    keep = [pid for pid in user.user_permissions.values_list('id', flat=True)
+            if pid not in shown and not (was_admin and pid in hidden)]
+    user.user_permissions.set(keep + [p.id for p in selected if p.id not in hidden])
+
+
+def role_choices(current=None):
+    """The roles offered: «مندوب مبيعات» only while the reps' module is on — or for who already is one."""
+    from .modules import module_enabled
+    return [c for c in Role.choices if c[0] != Role.SALES_REP or current == Role.SALES_REP or module_enabled('sales_reps')]
 
 
 class EmployeeUserCreationForm(UserCreationForm):
@@ -365,6 +375,7 @@ class EmployeeUserCreationForm(UserCreationForm):
             self.fields['username'].help_text = 'اسم تسجيل الدخول للنظام (حروف إنجليزية أو أرقام).'
         self.fields['branch'].help_text = NO_BRANCH_HELP
         self.fields['user_permissions'].queryset = catalog_permission_queryset()
+        self.fields['role'].choices = role_choices()
 
     def clean_device_code(self):
         return clean_device_code(self.cleaned_data.get('device_code'),
@@ -500,6 +511,9 @@ class EmployeeUserUpdateForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.fields['branch'].help_text = NO_BRANCH_HELP
         self.fields['user_permissions'].queryset = catalog_permission_queryset()
+        held = Employee.objects.filter(user=self.instance).values_list('role', flat=True).first() \
+            if self.instance and self.instance.pk else None
+        self.fields['role'].choices = role_choices(held)
         if self.instance and self.instance.pk:
             # Show the entered name, never the internal tenant prefix.
             self.initial['username'] = display_username(self.instance.username)
@@ -558,6 +572,7 @@ class EmployeeUserUpdateForm(forms.ModelForm):
 
         if commit:
             user.save()
+            was_admin = Employee.objects.filter(user=user, role=Role.ADMIN).exists()
             Employee.objects.update_or_create(
                 user=user,
                 defaults={
@@ -575,7 +590,7 @@ class EmployeeUserUpdateForm(forms.ModelForm):
                     'device_code': self.cleaned_data.get('device_code') or None,
                 }
             )
-            save_user_permissions(user, role, self.cleaned_data.get('user_permissions', []))
+            save_user_permissions(user, role, self.cleaned_data.get('user_permissions', []), was_admin=was_admin)
         return user
 
 

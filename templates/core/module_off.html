@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% block title %}الميزة دي مش مفعّلة{% endblock %}
+
+{% block content %}
+<div class="glass-container" style="padding: 3rem 2rem; max-width: 640px; margin: 2rem auto; text-align: center;">
+    <div style="font-size: 3rem;">🧩</div>
+    <h2 style="color: var(--text-primary); margin: .6rem 0;">الميزة دي مش مفعّلة</h2>
+    <p class="text-muted">«{{ module_names }}» مقفولة في شركتك. البيانات القديمة محفوظة زي ما هي.</p>
+    <div style="display: flex; gap: .75rem; justify-content: center; margin-top: 1.4rem;">
+        {% if is_admin %}<a href="{% url 'core:activity_settings' %}" class="btn btn-orange">فعّلها من الإعدادات</a>
+        {% else %}<span class="text-muted">اطلب من مدير النظام يفعّلها من الإعدادات ← النشاط والمميزات.</span>{% endif %}
+        <a href="{% url 'core:main_screen' %}" class="btn btn-ghost">الرئيسية</a>
+    </div>
+</div>
+{% endblock %}

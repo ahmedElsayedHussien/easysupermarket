@@ -67,7 +67,7 @@ class DemoDataTests(TestCase):
 
     def test_the_demo_with_transactions_passes_the_five_checks(self):
         lines = []
-        summary = demo_data.setup_demo_data(with_transactions=True, log=lines.append)
+        summary = demo_data.setup_demo_data(with_transactions=True, log=lines.append, activity='custom')
         checks = demo_data.run_checks()
         failed = [c for c in checks if not c['ok']]
         self.assertEqual(failed, [], checks)
@@ -78,3 +78,33 @@ class DemoDataTests(TestCase):
                       'تسويات تالف', 'تذاكر صيانة', 'عقود إيجار', 'مرتبات', 'فواتير إلكترونية في المحاكاة'):
             self.assertGreater(counts.get(label, 0), 0, label)
         self.assertEqual(summary['users'], ['accountant', 'admin', 'cashier1', 'cashier2', 'manager', 'rep1'])
+
+    def made(self, activity):
+        summary = demo_data.setup_demo_data(with_transactions=True, log=lambda *a: None, activity=activity)
+        failed = [c for c in demo_data.run_checks() if not c['ok']]
+        self.assertEqual(failed, [], activity)
+        return summary
+
+    def test_the_default_activity_makes_the_data_of_its_modules_only(self):
+        from apps.tenant.accounting.models import Cheque
+        from apps.tenant.core.modules import company_state
+        from apps.tenant.invoicing.models import SalesRep
+        from apps.tenant.maintenance.models import MaintenanceTicket
+        from apps.tenant.pricing.models import Promotion
+        from apps.tenant.rentals.models import Rental
+        summary = self.made('supermarket')
+        self.assertEqual(company_state().activity, 'supermarket')
+        self.assertGreater(summary['counts']['ورديات'], 0)
+        self.assertGreater(Cheque.objects.count(), 0)
+        for model in (SalesRep, MaintenanceTicket, Promotion, Rental):
+            self.assertFalse(model.objects.exists(), model)
+        self.assertNotIn('rep1', summary['users'])
+
+    def test_an_activity_without_pos_reps_or_branches(self):
+        from apps.tenant.core.models import Branch
+        from apps.tenant.invoicing.models import POSSession
+        from apps.tenant.rentals.models import Rental
+        self.made('rental')
+        self.assertEqual(Branch.objects.count(), 1)
+        self.assertFalse(POSSession.objects.exists())
+        self.assertTrue(Rental.objects.exists())

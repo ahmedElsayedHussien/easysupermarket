@@ -459,7 +459,7 @@ NOT_LISTS = {
     **urls('inventory', 'damaged_aging', _SUMS), **urls('core', 'branch_list', 'قايمة الفروع نفسها'),
     **urls('core', 'main_screen reports_index alerts_api', 'روابط وعدّادات، مفيهاش أرقام مستندات'),
     **urls('core', 'pwa_manifest pwa_sw', 'ملفات التطبيق'),
-    **urls('core', 'branch_status_api encryption_key settings_dashboard system_settings user_create '
+    **urls('core', 'activity_settings setup_wizard branch_status_api encryption_key settings_dashboard system_settings user_create '
                    'warehouses_by_branch_api report_balance_sheet report_cash_flow report_customer_debts report_expenses '
                    'report_general_ledger report_income_statement report_partners report_supplier_debts '
                    'report_trial_balance', _ADMIN),
@@ -650,7 +650,7 @@ class BranchWallTests(TestCase):
     def setUpTestData(cls):
         from apps.tenant.core.demo_data import setup_demo_data
         from apps.tenant.invoicing.models import SalesRep
-        setup_demo_data(with_transactions=True, log=lambda *a: None)
+        setup_demo_data(with_transactions=True, log=lambda *a: None, activity='custom')      # every module on
         cls.docs = Documents()
         cls.user = make_user('manager_b', role='MANAGER', branch=cls.docs.b)
         cls.rep_user = make_user('rep_b', role='SALES_REP', branch=cls.docs.b)

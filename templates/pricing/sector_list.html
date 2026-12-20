@@ -11,7 +11,7 @@
             <p style="color: var(--text-muted); margin: 0.25rem 0 0 0; font-size: 0.9rem;">تصنيف العملاء حسب القطاع السوقي (جملة، تجزئة، شركات، مطاعم) وتطبيق قوائم الأسعار آلياً</p>
         </div>
         <div class="content-actions" style="display: flex; gap: 0.75rem;">
-            <a href="{% url 'pricing:pricelist_list' %}" class="btn btn-secondary" style="border: 1px solid var(--border-default);">🏷️ قوائم الأسعار</a>
+            {% if modules_on.pricelists %}<a href="{% url 'pricing:pricelist_list' %}" class="btn btn-secondary" style="border: 1px solid var(--border-default);">🏷️ قوائم الأسعار</a>{% endif %}
             <a href="{% url 'pricing:sector_create' %}" class="btn btn-orange" style="box-shadow: 0 4px 15px rgba(255, 115, 0, 0.4); font-weight: bold; padding: 0.5rem 1.25rem;">
                 ➕ إضافة قطاع جديد
             </a>
@@ -84,9 +84,9 @@
                             {% endif %}
                         </td>
                         <td style="padding: 1rem; text-align: center;">
-                            <a href="{% url 'pricing:pricelist_list' %}?type=SECTOR&q={{ sector.name }}" class="btn btn-sm btn-ghost" style="color: #00e5ff; font-size: 0.85rem;" title="عرض قوائم أسعار هذا القطاع">
+                            {% if modules_on.pricelists %}<a href="{% url 'pricing:pricelist_list' %}?type=SECTOR&q={{ sector.name }}" class="btn btn-sm btn-ghost" style="color: #00e5ff; font-size: 0.85rem;" title="عرض قوائم أسعار هذا القطاع">
                                 🏷️ عرض القوائم
-                            </a>
+                            </a>{% endif %}
                         </td>
                         <td style="padding: 1rem; text-align: center; white-space: nowrap;">
                             <a href="{% url 'pricing:sector_edit' sector.id %}" class="btn btn-sm btn-ghost" style="color: var(--neon-cyan); margin-left: 0.4rem;" title="تعديل">

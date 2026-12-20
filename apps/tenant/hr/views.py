@@ -338,6 +338,11 @@ def payroll_process(request):
     # attendance of every employee in 2 queries (shared with the attendance report)
     summary = month_summary(employees, year, month, until=today, weekly_off=cfg['weekly_off'],
                             grace_hours=cfg['grace_hours'])
+    from apps.tenant.core.modules import module_enabled
+    if not module_enabled('attendance'):          # nobody records attendance: the salary is whole, no absence or delay
+        none = {'absent_days': 0, 'delay_hours': Decimal('0'), 'overtime_hours': Decimal('0'),
+                'deductible_delay': Decimal('0')}
+        summary = {emp_id: {**figures, **none} for emp_id, figures in summary.items()}
     from .loan_services import apply_to_payroll, due_installments
     month_payroll_ids = list(Payroll.objects.filter(employee__in=employees, year=year, month=month)
                              .values_list('id', flat=True))

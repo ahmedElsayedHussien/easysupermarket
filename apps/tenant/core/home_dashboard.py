@@ -16,6 +16,7 @@ from django.urls import reverse
 
 from .access import filter_by_branch
 from .decorators import is_admin_user
+from .modules import is_open, url_open
 
 logger = logging.getLogger(__name__)
 
@@ -142,9 +143,12 @@ def alerts(request, today, low_stock_count):
     user = request.user
     items = []
 
-    def add(icon, text, count, url, level='warning', action='اعرض'):
+    def add(icon, text, count, url, level='warning', action='اعرض', card=''):
         """``count`` is a number or a callable giving it. A count that fails is logged and its alert is
-        shown with «—» — never dropped silently, which would read as «nothing to do»."""
+        shown with «—» — never dropped silently, which would read as «nothing to do». ``card``: its key in
+        core.modules («alert:…») — an alert of a switched-off module is not shown (nor counted)."""
+        if card and not is_open('cards', f'alert:{card}'):
+            return
         if callable(count):
             try:
                 count = count()
@@ -169,23 +173,23 @@ def alerts(request, today, low_stock_count):
         add('⬆️', 'طلب تحميل مندوب مستني الاعتماد',
             lambda: filter_by_branch(LoadingOrder.objects.filter(status=LoadingOrder.PENDING), request,
                                      'rep__employee__branch').count(),
-            reverse('invoicing:loading_list') + '?status=PENDING', 'warning', 'اعتمد')
+            reverse('invoicing:loading_list') + '?status=PENDING', 'warning', 'اعتمد', card='loading_approve')
     if can(user, 'invoicing.issue_loadingorder'):
         add('📦', 'طلب تحميل معتمد مستني الصرف من المخزن',
             lambda: filter_by_branch(LoadingOrder.objects.filter(status=LoadingOrder.APPROVED), request,
                                      'rep__employee__branch').count(),
-            reverse('invoicing:loading_list') + '?status=APPROVED', 'warning', 'اصرف')
+            reverse('invoicing:loading_list') + '?status=APPROVED', 'warning', 'اصرف', card='loading_issue')
     if can(user, 'invoicing.receive_unloadingorder'):
         add('⬇️', 'طلب تفريغ مندوب مستني الاستلام',
             lambda: filter_by_branch(UnloadingOrder.objects.filter(status=UnloadingOrder.PENDING), request,
                                      'rep__employee__branch').count(),
-            reverse('invoicing:unloading_list'), 'warning', 'استلم')
+            reverse('invoicing:unloading_list'), 'warning', 'استلم', card='unloading')
 
     if can(user, 'invoicing.close_rep_day'):
         from apps.tenant.invoicing.rep_day import unclosed_days
         add('🌙', 'يوم مندوب فات تاريخه ولسه مااتقفلش',
             lambda: filter_by_branch(unclosed_days(today), request, 'rep__employee__branch').count(),
-            reverse('invoicing:rep_days') + '?status=LATE', 'warning', 'اقفل')
+            reverse('invoicing:rep_days') + '?status=LATE', 'warning', 'اقفل', card='rep_days')
 
     if is_admin_user(user):
         from apps.tenant.invoicing.models import POSSession
@@ -195,18 +199,19 @@ def alerts(request, today, low_stock_count):
             midnight = timezone.make_aware(midnight)
         stale = filter_by_branch(POSSession.objects.filter(status=POSSession.OPEN, start_time__lt=midnight),
                                  request).count()
-        add('🕒', 'وردية مفتوحة من يوم سابق ولسه متقفلتش', stale, reverse('core:report_shifts'), 'critical', 'راجع')
+        add('🕒', 'وردية مفتوحة من يوم سابق ولسه متقفلتش', stale, reverse('core:report_shifts'), 'critical', 'راجع',
+            card='stale_shifts')
 
     if can(user, 'einvoicing.view_einvoicelog'):
         from apps.tenant.einvoicing.models import EInvoiceLog
         logs = filter_by_branch(EInvoiceLog.objects.all(), request, field='invoice__branch')
         add('🧾', 'فاتورة إلكترونية مستنية تأكيدك قبل الإرسال',
             lambda: logs.filter(status='WAITING_APPROVAL').count(), reverse('einvoicing:invoice_approval_list'),
-            'warning', 'أكّد')
+            'warning', 'أكّد', card='einvoice_waiting')
         add('⛔', 'فاتورة إلكترونية مرفوضة أو فيها خطأ أو محتاجة إجراء',
             lambda: logs.filter(status__in=['INVALID', 'ERROR', 'REJECTED', 'CANCEL_PENDING', 'CANCEL_DECLINED',
                                             'REJECT_REQUESTED']).count(),
-            reverse('einvoicing:invoice_history'), 'critical', 'راجع')
+            reverse('einvoicing:invoice_history'), 'critical', 'راجع', card='einvoice_problems')
 
     from apps.tenant.accounting.accounting_dashboard_views import _can_view as can_accounting
     if can_accounting(user):
@@ -216,7 +221,7 @@ def alerts(request, today, low_stock_count):
             Q(cheque_type=ChequeType.RECEIVABLE,
               status__in=[ChequeStatus.UNDER_COLLECTION, ChequeStatus.IN_PORTFOLIO])
             | Q(cheque_type=ChequeType.PAYABLE, status=ChequeStatus.ISSUED),
-            due_date__lte=today).count(), reverse('accounting:accounting_dashboard'))
+            due_date__lte=today).count(), reverse('accounting:accounting_dashboard'), card='cheques')
 
     from apps.tenant.hr.models import EmployeeDocument, LeaveRequest, LoanRequest
     from apps.tenant.core.access import filter_by_user_branch
@@ -225,13 +230,15 @@ def alerts(request, today, low_stock_count):
     if can(user, 'hr.view_employeeprofile'):
         add('📄', 'مستند موظف انتهى أو هينتهي خلال 30 يوم', lambda: EmployeeDocument.objects.filter(
             employee__in=staff, expiry_date__lte=today + datetime.timedelta(days=30)).count(),
-            reverse('hr:employee_list'))
+            reverse('hr:employee_list'), card='employee_documents')
     if can(user, 'hr.change_leaverequest'):
         add('🌴', 'طلب إجازة مستني اعتمادك', lambda: LeaveRequest.objects.filter(
-            employee__in=staff, status=LeaveRequest.PENDING).count(), reverse('hr:leave_list'), 'warning', 'اعتمد')
+            employee__in=staff, status=LeaveRequest.PENDING).count(), reverse('hr:leave_list'), 'warning', 'اعتمد',
+            card='leaves')
     if can(user, 'hr.change_loanrequest'):
         add('💵', 'طلب سلفة من موظف مستني قرارك', lambda: LoanRequest.objects.filter(
-            employee__in=staff, status=LoanRequest.PENDING).count(), reverse('hr:loan_list'), 'warning', 'راجع')
+            employee__in=staff, status=LoanRequest.PENDING).count(), reverse('hr:loan_list'), 'warning', 'راجع',
+            card='loan_requests')
 
     order = {'critical': 0, 'warning': 1}
     items.sort(key=lambda i: order.get(i['level'], 2))
@@ -250,7 +257,8 @@ def quick_actions(user):
         ('👤', 'عميل / مورد جديد', 'partners:partner_create', ('partners.add_partner',), ''),
         ('📋', 'عرض سعر', 'invoicing:quotation_create', ('invoicing.add_quotation',), ''),
     ]
-    return [{'icon': i, 'label': l, 'url': reverse(u), 'key': k} for i, l, u, p, k in acts if can(user, *p)]
+    return [{'icon': i, 'label': l, 'url': reverse(u), 'key': k} for i, l, u, p, k in acts
+            if can(user, *p) and url_open(u)]
 
 
 def modules(user):
@@ -276,4 +284,4 @@ def modules(user):
         ('gray', '⚙️', 'الإعدادات', 'Settings', 'core:settings_dashboard', admin),
     ]
     return [{'color': c, 'icon': i, 'title': t, 'subtitle': s, 'url': reverse(u)}
-            for c, i, t, s, u, ok in mods if ok]
+            for c, i, t, s, u, ok in mods if ok and url_open(u) and is_open('cards', f'page:{u}')]

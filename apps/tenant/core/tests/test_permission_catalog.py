@@ -31,7 +31,7 @@ def perms_used_in_code():
     used = set()
     for path in glob.glob(os.path.join(root, 'apps', 'tenant', '**', '*.py'), recursive=True):
         norm = path.replace('\\', '/')
-        if '/migrations/' in norm or '/tests' in norm or norm.endswith('permission_catalog.py'):
+        if '/migrations/' in norm or '/tests' in norm or norm.endswith(('permission_catalog.py', 'core/modules.py')):
             continue
         used.update(PERM_RE.findall(open(path, encoding='utf-8').read()))
     for path in glob.glob(os.path.join(root, 'templates', '**', '*.html'), recursive=True):

@@ -31,7 +31,8 @@ def create_einvoice_log(sender, instance, created=False, **kwargs):
     if instance.status != Invoice.POSTED:
         return
     settings_obj = TaxIntegrationSettings.objects.first()
-    if not (settings_obj and settings_obj.enable_einvoicing):
+    from apps.tenant.core.modules import module_enabled
+    if not (settings_obj and settings_obj.enable_einvoicing and module_enabled('einvoicing')):
         return
 
     from .models import excluded_from_eta

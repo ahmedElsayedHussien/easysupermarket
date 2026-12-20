@@ -30,15 +30,15 @@
       <a class="lq-btn" href="{% url 'accounting:payment_list' %}">⬆️ سندات الصرف</a>
       <a class="lq-btn" href="{% url 'accounting:transfer_list' %}">🔄 تحويل الأموال{% if draft_transfers %} <span class="lq-badge">{{ draft_transfers }}</span>{% endif %}</a>
     </div></div>
-    <div class="lq-group"><h4>الشيكات والتمويل</h4><div class="lq-actions">
-      <a class="lq-btn" href="{% url 'accounting:cheque_list' %}">📑 إدارة الشيكات</a>
-      <a class="lq-btn" href="{% url 'accounting:loan_list' %}">🏦 القروض والتمويل</a>
+    {% if modules_on.cheques or modules_on.fixed_assets_loans %}<div class="lq-group"><h4>الشيكات والتمويل</h4><div class="lq-actions">
+      {% if modules_on.cheques %}<a class="lq-btn" href="{% url 'accounting:cheque_list' %}">📑 إدارة الشيكات</a>{% endif %}
+      {% if modules_on.fixed_assets_loans %}<a class="lq-btn" href="{% url 'accounting:loan_list' %}">🏦 القروض والتمويل</a>{% endif %}
     </div></div>
-    <div class="lq-group"><h4>الأصول الثابتة</h4><div class="lq-actions">
+    {% endif %}{% if modules_on.fixed_assets_loans %}<div class="lq-group"><h4>الأصول الثابتة</h4><div class="lq-actions">
       <a class="lq-btn" href="{% url 'accounting:fixed_asset_list' %}">🏛 الأصول الثابتة</a>
       {% if assets_pending_dep %}<a class="lq-btn" href="{% url 'accounting:fixed_asset_list' %}">⚙️ تشغيل الإهلاك <span class="lq-badge">{{ assets_pending_dep }}</span></a>{% endif %}
     </div></div>
-    <div class="lq-group"><h4>الدفاتر والتقارير</h4><div class="lq-actions">
+    {% endif %}<div class="lq-group"><h4>الدفاتر والتقارير</h4><div class="lq-actions">
       <a class="lq-btn" href="{% url 'accounting:journal_list' %}">📒 قيود اليومية</a>
       <a class="lq-btn" href="{% url 'accounting:chart_of_accounts' %}">📊 دليل الحسابات</a>
       <a class="lq-btn" href="{% url 'core:report_trial_balance' %}">⚖️ ميزان المراجعة</a>
@@ -64,19 +64,19 @@
     <a class="lq-alert st-warning{% if not drafts_total %} is-zero{% endif %}" href="{% url 'accounting:expense_list' %}">
       <div class="k">📝 مستندات غير مرحّلة</div><div class="v">{{ drafts_total }}</div>
       <div class="s">مصروفات {{ draft_expenses }} · سندات {{ draft_vouchers }} · تحويلات {{ draft_transfers }}</div></a>
-    <a class="lq-alert st-warning{% if not cheques_in.soon_n and not cheques_out.soon_n %} is-zero{% endif %}" href="#ac-cheques">
+    {% if modules_on.cheques %}<a class="lq-alert st-warning{% if not cheques_in.soon_n and not cheques_out.soon_n %} is-zero{% endif %}" href="#ac-cheques">
       <div class="k">📅 شيكات تستحق خلال {{ due_days }} أيام</div><div class="v">{{ cheques_in.soon_n|add:cheques_out.soon_n }}</div>
-      <div class="s">قبض <bdi dir="ltr">{{ cheques_in.soon_v|money }}</bdi> · صرف <bdi dir="ltr">{{ cheques_out.soon_v|money }}</bdi></div></a>
-    <a class="lq-alert st-critical{% if not cheques_in.over_n and not cheques_out.over_n %} is-zero{% endif %}" href="{% url 'accounting:cheque_list' %}">
+      <div class="s">قبض <bdi dir="ltr">{{ cheques_in.soon_v|money }}</bdi> · صرف <bdi dir="ltr">{{ cheques_out.soon_v|money }}</bdi></div></a>{% endif %}
+    {% if modules_on.cheques %}<a class="lq-alert st-critical{% if not cheques_in.over_n and not cheques_out.over_n %} is-zero{% endif %}" href="{% url 'accounting:cheque_list' %}">
       <div class="k">⛔ شيكات متأخرة عن الاستحقاق</div><div class="v">{{ cheques_in.over_n|add:cheques_out.over_n }}</div>
-      <div class="s">قبض <bdi dir="ltr">{{ cheques_in.over_v|money }}</bdi> · صرف <bdi dir="ltr">{{ cheques_out.over_v|money }}</bdi></div></a>
-    <a class="lq-alert st-serious{% if not bounced_month %} is-zero{% endif %}" href="{% url 'accounting:cheque_list' %}">
-      <div class="k">↩️ شيكات مرتدة هذا الشهر</div><div class="v">{{ bounced_month }}</div><div class="s">شيك</div></a>
-    <a class="lq-alert {% if installments.over_n %}st-critical{% else %}st-warning{% endif %}{% if not installments.soon_n and not installments.over_n %} is-zero{% endif %}" href="#ac-loans">
+      <div class="s">قبض <bdi dir="ltr">{{ cheques_in.over_v|money }}</bdi> · صرف <bdi dir="ltr">{{ cheques_out.over_v|money }}</bdi></div></a>{% endif %}
+    {% if modules_on.cheques %}<a class="lq-alert st-serious{% if not bounced_month %} is-zero{% endif %}" href="{% url 'accounting:cheque_list' %}">
+      <div class="k">↩️ شيكات مرتدة هذا الشهر</div><div class="v">{{ bounced_month }}</div><div class="s">شيك</div></a>{% endif %}
+    {% if modules_on.fixed_assets_loans %}<a class="lq-alert {% if installments.over_n %}st-critical{% else %}st-warning{% endif %}{% if not installments.soon_n and not installments.over_n %} is-zero{% endif %}" href="#ac-loans">
       <div class="k">🏦 أقساط قروض</div><div class="v">{{ installments.soon_n|add:installments.over_n }}</div>
-      <div class="s">قريبة <bdi dir="ltr">{{ installments.soon_v|money }}</bdi>{% if installments.over_n %} · متأخرة {{ installments.over_n }}{% endif %}</div></a>
-    <a class="lq-alert st-warning{% if not assets_pending_dep %} is-zero{% endif %}" href="{% url 'accounting:fixed_asset_list' %}">
-      <div class="k">⚙️ إهلاك {{ prev_month_label }} لم يُسجل</div><div class="v">{{ assets_pending_dep }}</div><div class="s">أصل نشط</div></a>
+      <div class="s">قريبة <bdi dir="ltr">{{ installments.soon_v|money }}</bdi>{% if installments.over_n %} · متأخرة {{ installments.over_n }}{% endif %}</div></a>{% endif %}
+    {% if modules_on.fixed_assets_loans %}<a class="lq-alert st-warning{% if not assets_pending_dep %} is-zero{% endif %}" href="{% url 'accounting:fixed_asset_list' %}">
+      <div class="k">⚙️ إهلاك {{ prev_month_label }} لم يُسجل</div><div class="v">{{ assets_pending_dep }}</div><div class="s">أصل نشط</div></a>{% endif %}
     {% if ledger_diff %}
     <a class="lq-alert st-critical" href="{% url 'core:report_trial_balance' %}">
       <div class="k">❗ ميزان المراجعة غير متوازن</div><div class="v"><bdi dir="ltr">{{ ledger_diff|money }}</bdi></div><div class="s">راجع القيود فوراً</div></a>
@@ -146,7 +146,7 @@
   </div>
 
   <div class="lq-grid2" style="grid-template-columns: minmax(0,1fr) minmax(0,1fr);">
-    <section class="lq-card" id="ac-cheques">
+    {% if modules_on.cheques %}<section class="lq-card" id="ac-cheques">
       <h3>📅 شيكات مستحقة / متأخرة <small>حتى {{ due_days }} أيام قادمة</small></h3>
       <div class="lq-scroll"><table class="lq-table">
         <thead><tr><th>الشيك</th><th>النوع</th><th>الشريك</th><th>الاستحقاق</th><th>المبلغ</th></tr></thead>
@@ -163,7 +163,7 @@
         </tbody>
       </table></div>
     </section>
-    <section class="lq-card" id="ac-loans">
+    {% endif %}{% if modules_on.fixed_assets_loans %}<section class="lq-card" id="ac-loans">
       <h3>🏦 أقساط قروض قريبة / متأخرة</h3>
       <div class="lq-scroll"><table class="lq-table">
         <thead><tr><th>القرض</th><th>القسط</th><th>الاستحقاق</th><th>المبلغ</th></tr></thead>
@@ -178,7 +178,7 @@
           {% empty %}<tr><td colspan="4" class="lq-empty">لا توجد أقساط مستحقة قريباً</td></tr>{% endfor %}
         </tbody>
       </table></div>
-    </section>
+    </section>{% endif %}
   </div>
 
   <section class="lq-card">

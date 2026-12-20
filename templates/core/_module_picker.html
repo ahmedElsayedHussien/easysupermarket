@@ -1,0 +1,56 @@
+{# The activity cards and the modules' switches (core.setup_views). Choosing an activity ticks its modules. #}
+<style>
+    .act-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:.9rem; margin-bottom:1.5rem; }
+    .act-card { position:relative; display:block; padding:1.1rem; border:2px solid var(--border-default); border-radius:12px; background:var(--bg-secondary); cursor:pointer; }
+    .act-card input { position:absolute; opacity:0; }
+    .act-card:has(input:checked) { border-color:var(--neon-orange, #ff7300); background:rgba(255,115,0,.08); }
+    .act-card:has(input:focus-visible) { outline:2px solid var(--neon-blue); outline-offset:2px; }
+    .act-card .ic { font-size:1.9rem; } .act-card .t { font-weight:800; color:var(--text-primary); margin:.35rem 0 .2rem; }
+    .act-card .d, .mod-row .d { font-size:.82rem; color:var(--text-muted); }
+    .mod-list { display:grid; grid-template-columns:repeat(auto-fill, minmax(310px, 1fr)); gap:.7rem; }
+    .mod-row { display:flex; gap:.7rem; align-items:flex-start; padding:.75rem .9rem; border:1px solid var(--border-default); border-radius:10px; background:var(--bg-secondary); cursor:pointer; }
+    .mod-row input { width:1.15rem; height:1.15rem; margin-top:.2rem; accent-color:var(--neon-green, #2ed573); flex-shrink:0; }
+    .mod-row .t { font-weight:700; color:var(--text-primary); } .mod-core { opacity:.75; cursor:default; }
+    .pick-h { color:var(--neon-blue); font-weight:800; margin:1.2rem 0 .7rem; }
+</style>
+<div class="act-grid" role="radiogroup" aria-label="النشاط">
+    {% for a in activities %}
+    <label class="act-card">
+        <input type="radio" name="activity" value="{{ a.key }}" required {% if a.key == activity %}checked{% endif %}>
+        <div class="ic">{{ a.icon }}</div><div class="t">{{ a.name }}</div><div class="d">{{ a.description }}</div>
+    </label>
+    {% endfor %}
+</div>
+<div id="modulePart">
+    <input type="hidden" name="modules_sent" value="1">
+    <h3 class="pick-h">المميزات اللي تقدر تفتحها وتقفلها</h3>
+    <div class="mod-list">
+        {% for r in module_rows %}
+        <label class="mod-row">
+            <input type="checkbox" name="modules" value="{{ r.module.key }}" {% if r.on %}checked{% endif %} {% if not r.entitled %}disabled{% endif %}>
+            <span><span class="t">{{ r.module.icon }} {{ r.module.name }}</span><br><span class="d">{{ r.module.description }}{% if not r.entitled %} — مش في الترخيص بتاعك{% endif %}</span></span>
+        </label>
+        {% endfor %}
+    </div>
+    <h3 class="pick-h">موجودة دايمًا</h3>
+    <div class="mod-list">
+        {% for m in core_modules %}
+        <div class="mod-row mod-core"><span><span class="t">✔ {{ m.icon }} {{ m.name }}</span><br><span class="d">{{ m.description }}</span></span></div>
+        {% endfor %}
+    </div>
+</div>
+{{ presets|json_script:"activityPresets" }}
+<script>
+(function () {
+    var presets = JSON.parse(document.getElementById('activityPresets').textContent);
+    document.querySelectorAll('input[name="activity"]').forEach(function (radio) {
+        radio.addEventListener('change', function () {
+            var on = presets[radio.value] || [];
+            document.querySelectorAll('input[name="modules"]').forEach(function (box) {
+                if (!box.disabled) box.checked = on.indexOf(box.value) !== -1;
+            });
+            document.dispatchEvent(new Event('activity-chosen'));
+        });
+    });
+})();
+</script>

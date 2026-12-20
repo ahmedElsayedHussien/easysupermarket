@@ -54,6 +54,15 @@ def account(code):
     return Account.objects.get(code=code)
 
 
+def company_modules(*closed, activity='custom'):
+    """The company's activity chosen (no wizard) and every module on but ``closed``."""
+    from apps.tenant.core.models import CompanySetup
+    from apps.tenant.core.modules import OPTIONAL_KEYS
+    assert set(closed) <= set(OPTIONAL_KEYS), closed
+    CompanySetup.objects.update_or_create(pk=1, defaults={
+        'activity': activity, 'enabled_modules': [k for k in OPTIONAL_KEYS if k not in closed]})
+
+
 def system_settings(**overrides):
     from apps.tenant.core.models import SystemSetting
     s = SystemSetting.get_settings()
@@ -332,6 +341,7 @@ def build_world():
     from apps.tenant.accounting.taxes import ensure_default_tax_types
     ensure_default_tax_types()          # never rely on the migration's seed (a TransactionTestCase truncates it)
     settings_obj = system_settings()
+    company_modules()                   # «مخصص»: every module on, no first-login wizard
     branch = make_branch('الفرع الرئيسي', code='MAIN')
     warehouse = make_warehouse(branch, 'المخزن الرئيسي', code='WH-MAIN')
     treasury = make_treasury(branch, 'خزينة الفرع الرئيسي')

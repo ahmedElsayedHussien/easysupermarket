@@ -10,6 +10,8 @@ Arabic sentence saying what it opens. This is THE list shown on the user screen:
 Admins (role ADMIN / platform superusers) always have everything.
 """
 
+from .modules import is_open
+
 SECTIONS = [
     ('🛒', 'نقطة البيع والمبيعات', [
         ('invoicing.view_invoice', 'فتح نقطة البيع وفتح وردية، وعرض فواتير البيع والشراء'),
@@ -318,8 +320,9 @@ def catalog_permissions():
 
 
 def grouped_for_form(checked_ids=()):
-    """[{icon, title, items: [{id, code, label, checked}]}] in catalog order."""
-    perms = catalog_permissions()
+    """[{icon, title, items: [{id, code, label, checked}]}] in catalog order — without the permissions of the modules
+    that are switched off (kept as they are on save: forms.save_user_permissions)."""
+    perms = {c: p for c, p in catalog_permissions().items() if is_open('perms', c)}
     checked_ids = set(checked_ids)
     out = []
     for icon, title, items in SECTIONS:
@@ -328,6 +331,16 @@ def grouped_for_form(checked_ids=()):
         if rows:
             out.append({'icon': icon, 'title': title, 'items': rows})
     return out
+
+
+def hidden_ids():
+    """The catalog's permissions of the switched-off modules: not shown on the user screen, never given or taken there."""
+    return {p.id for c, p in catalog_permissions().items() if not is_open('perms', c)}
+
+
+def hidden_count(checked_ids):
+    """How many of the user's permissions wait for a switched-off module."""
+    return len(hidden_ids() & set(checked_ids))
 
 
 def role_defaults_ids():

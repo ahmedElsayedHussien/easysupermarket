@@ -388,6 +388,21 @@ class SystemSetting(models.Model):
 
 
 
+class CompanySetup(models.Model):
+    """The company's activity and the modules it uses — one row. Read it through core.modules (module_enabled), write it
+    through core.modules.set_modules only. No row, or an empty ``activity``: not chosen yet (everything is open)."""
+    activity = models.CharField(max_length=30, blank=True, default='', verbose_name=_('النشاط'))
+    enabled_modules = models.JSONField(default=list, blank=True, verbose_name=_('الوحدات المفعّلة'))
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = _('النشاط والمميزات')
+        verbose_name_plural = _('النشاط والمميزات')
+
+    def __str__(self):
+        return 'النشاط والمميزات'
+
+
 class ReasonCode(models.Model):
     """Why a movement happened, chosen from a list (الإعدادات ← أسباب الحركات): a sale return, an invoice
     cancellation, a stock adjustment line, a line discount above SystemSetting.discount_reason_above_pct.

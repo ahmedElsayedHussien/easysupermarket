@@ -1,0 +1,27 @@
+{% extends 'base.html' %}
+{% block title %}نشاطك إيه؟{% endblock %}
+
+{% block content %}
+<div class="glass-container" style="padding: 2rem; max-width: 1150px; margin: 0 auto;">
+    <div style="text-align: center; margin-bottom: 1.5rem;">
+        <h2 style="color: var(--text-primary); margin: 0 0 .4rem;">👋 أهلاً بيك — نشاطك إيه؟</h2>
+        <p class="text-muted" style="margin: 0;">هنظهر لك الشاشات اللي تخص شغلك بس. تقدر تغيّر أي حاجة بعدين من الإعدادات ← النشاط والمميزات.</p>
+    </div>
+    <form method="post" id="wizardForm">
+        {% csrf_token %}
+        {% include 'core/_module_picker.html' %}
+        <div style="display: flex; gap: .75rem; justify-content: center; margin-top: 1.8rem;">
+            <button type="submit" id="wizardStart" class="btn btn-orange" style="padding: .7rem 2.6rem; font-size: 1.05rem;">🚀 ابدأ</button>
+            <button type="submit" name="skip" value="1" formnovalidate class="btn btn-ghost">تخطّي — افتح كل المميزات</button>
+        </div>
+    </form>
+</div>
+<script>
+(function () {                                   // step 1: the activity; step 2: its modules
+    var part = document.getElementById('modulePart'), start = document.getElementById('wizardStart');
+    function sync() { var on = !!document.querySelector('input[name="activity"]:checked'); part.hidden = start.hidden = !on; }
+    document.addEventListener('activity-chosen', function () { sync(); part.scrollIntoView({behavior: 'smooth', block: 'start'}); });
+    sync();
+})();
+</script>
+{% endblock %}

@@ -3,7 +3,8 @@ the master data (company, branches, money boxes, users, taxes, catalogue, prices
 e-invoicing in simulation, opening balances) and, on request, three months of movements. Used by
 `manage.py reset_demo` and by its test.
 
-    setup_demo_data(with_transactions=False, keep_users=None, log=print) -> {'counts', 'users'}
+    setup_demo_data(with_transactions=False, keep_users=None, log=print, activity='supermarket')
+        -> {'counts', 'users'}    (core.activity_presets: the company gets its modules, and data of those modules only)
     run_checks() -> [{'name', 'ok', 'detail'}]
 
 A flow that lives in a screen only (purchase, POS shift / sale / close, returns, stock adjustment / stock-take,
@@ -20,6 +21,9 @@ from unittest import mock
 from django.db import connection
 from django.urls import reverse
 from django.utils import timezone
+
+from .activity_presets import DEFAULT_DEMO, PRESETS
+from .modules import module_enabled as on
 
 PASSWORD = 'Demo@12345'
 SEED = 42
@@ -93,8 +97,9 @@ class DemoError(Exception):
 
 # --- the master data ------------------------------------------------------------------------------------------------
 class Demo:
-    def __init__(self, log=print, keep_users=None):
+    def __init__(self, log=print, keep_users=None, activity=DEFAULT_DEMO):
         self.log = log
+        self.activity = activity
         self.keep_users = keep_users or {}
         self.rnd = random.Random(SEED)
         self.today = timezone.localdate()
@@ -104,6 +109,13 @@ class Demo:
 
     def count(self, label, n=1):
         self.counts[label] = self.counts.get(label, 0) + n
+
+    def modules(self):
+        """The company's activity and its modules — first: everything after asks core.modules what to make."""
+        from .modules import set_modules
+        preset = PRESETS[self.activity]
+        set_modules(preset.key, set(preset.modules))
+        self.count('وحدات مفتوحة', len(preset.modules))
 
     # the chart, the reasons, the taxes ----------------------------------------------------------------------
     def foundations(self):
@@ -128,6 +140,8 @@ class Demo:
         s.store_name, s.tax_number = 'شركة مسار التجريبية', COMPANY_TAX_ID
         s.store_address, s.store_phone = 'شارع التحرير، الدقي، الجيزة', '0233334444'
         s.save()
+        if not on('einvoicing'):
+            return
         TaxIntegrationSettings.objects.update_or_create(id=1, defaults=dict(
             client_id='demo-client', company_id=COMPANY_TAX_ID, taxpayer_activity_code='4711',
             enable_einvoicing=True, mode=TaxIntegrationSettings.SIMULATION, governate='الجيزة',
@@ -138,16 +152,20 @@ class Demo:
         from apps.tenant.core.models import Branch
         from apps.tenant.inventory.models import Warehouse
         self.main = Branch.objects.create(name='الفرع الرئيسي', code='MAIN', address='الدقي')
-        self.maadi = Branch.objects.create(name='فرع المعادي', code='MAADI', address='المعادي')
+        # one branch without the branches' module: «المعادي» is then the main branch itself
+        two = on('multi_branch')
+        self.maadi = Branch.objects.create(name='فرع المعادي', code='MAADI', address='المعادي') if two else self.main
         self.wh_main = Warehouse.objects.create(branch=self.main, name='مخزن الفرع الرئيسي', code='WH-MAIN')
-        self.wh_maadi = Warehouse.objects.create(branch=self.maadi, name='مخزن المعادي', code='WH-MAADI')
-        self.dmg_main = Warehouse.objects.create(branch=self.main, name='توالف الفرع الرئيسي', code='DMG-MAIN',
-                                                 is_damaged=True)
-        Branch.objects.filter(pk=self.main.pk).update(damaged_warehouse=self.dmg_main)
+        self.wh_maadi = Warehouse.objects.create(branch=self.maadi, code='WH-MAADI',
+                                                 name='مخزن المعادي' if two else 'مخزن المحل')
+        if on('damaged'):
+            self.dmg_main = Warehouse.objects.create(branch=self.main, name='توالف الفرع الرئيسي', code='DMG-MAIN',
+                                                     is_damaged=True)
+            Branch.objects.filter(pk=self.main.pk).update(damaged_warehouse=self.dmg_main)
         day = self.start
         self.box_main = Treasury.objects.create(name='خزنة الفرع الرئيسي', branch=self.main,
                                                 opening_balance=D('20000'), opening_balance_date=day)
-        self.box_maadi = Treasury.objects.create(name='خزنة المعادي', branch=self.maadi,
+        self.box_maadi = Treasury.objects.create(name='خزنة المعادي' if two else 'خزنة الكاشير', branch=self.maadi,
                                                  opening_balance=D('10000'), opening_balance_date=day)
         self.bank = BankAccount.objects.create(name='البنك الأهلي — حساب جاري', opening_balance=D('50000'),
                                                opening_balance_date=day)
@@ -155,8 +173,8 @@ class Demo:
         self.machine = POSMachine.objects.create(name='ماكينة فيزا الرئيسي', machine_type='BANK_VISA', branch=self.main)
         for b, box in ((self.main, self.box_main), (self.maadi, self.box_maadi)):
             Branch.objects.filter(pk=b.pk).update(default_pos_treasury=box)
-        self.count('فروع', 2)
-        self.count('مخازن', 3)
+        self.count('فروع', Branch.objects.count())
+        self.count('مخازن', Warehouse.objects.count())
         self.count('خزن وبنوك ومحافظ', 4)
 
     def people(self):
@@ -176,6 +194,7 @@ class Demo:
                 ('cashier2', 'CASHIER', self.maadi, 'كاشير', 'المعادي', ()),
                 ('rep1', 'SALES_REP', self.main, 'مندوب', 'المبيعات', ('invoicing.use_rep_app',)),
                 ('manager', 'MANAGER', self.main, 'مدير', 'الفرع', ('core.view_cost_figures',))]
+        plan = [row for row in plan if row[1] != 'SALES_REP' or on('sales_reps')]
         for name, role, branch, first, last, extra in plan:
             username = namespace_username(name)
             user, _ = User.objects.get_or_create(username=username)
@@ -191,10 +210,11 @@ class Demo:
                 app, codename = code.split('.')
                 user.user_permissions.add(Permission.objects.get(content_type__app_label=app, codename=codename))
             self.users[name] = user
-        rep_user = self.users['rep1']
-        self.rep = SalesRep.objects.create(employee=rep_user.employee_profile, source_warehouse=self.wh_main)
-        van.ensure_rep_setup(self.rep, create_van=True, create_treasury=True)
-        self.rep.refresh_from_db()
+        if on('sales_reps'):
+            rep_user = self.users['rep1']
+            self.rep = SalesRep.objects.create(employee=rep_user.employee_profile, source_warehouse=self.wh_main)
+            van.ensure_rep_setup(self.rep, create_van=True, create_treasury=True)
+            self.rep.refresh_from_db()
         demo = {namespace_username(n) for n, *_ in plan}
         for username, role in self.keep_users.items():
             if username in demo:
@@ -262,10 +282,12 @@ class Demo:
 
     def prices(self):
         from apps.tenant.pricing.models import CustomerSector, PriceList, PriceListItem
+        self.wholesale_sector = CustomerSector.objects.create(name='جملة')
+        if not on('pricelists'):
+            return
         # stopped: a general list in force would override the cards' and the branches' prices
         base = PriceList.objects.create(name='الأسعار الأساسية', code='BASE', list_type=PriceList.GENERAL,
                                         is_active=False)
-        self.wholesale_sector = CustomerSector.objects.create(name='جملة')
         wholesale = PriceList.objects.create(name='قايمة الجملة', code='WHOLESALE', list_type=PriceList.SECTOR,
                                              sector=self.wholesale_sector)
         for p in self.products:
@@ -298,14 +320,17 @@ class Demo:
                                     tax_id='556677889', default_deduct_tax=wht.get('W004'))
         self.small_supplier = mk(name='مورد الألبان المحلي', partner_type='SUPPLIER', is_taxable=False)
         route = [self.person, self.small_credit, self.wholesale_customer]
-        route_services.transfer_customers(route, self.rep)
-        for day, partner in enumerate(route):
-            partner.refresh_from_db()
-            route_services.add_stop(self.rep, partner, day)
+        if on('sales_reps'):
+            route_services.transfer_customers(route, self.rep)
+            for day, partner in enumerate(route):
+                partner.refresh_from_db()
+                route_services.add_stop(self.rep, partner, day)
         self.count('عملاء', 5)
         self.count('موردين', 3)
 
     def promotion(self):
+        if not on('promotions'):
+            return
         from apps.tenant.pricing import promotions as promos
         from apps.tenant.pricing.models import Promotion
         p = self.products[0]
@@ -359,19 +384,23 @@ class Movements:
             self.serial_purchase()
             self.purchase(d.goods_supplier, d.wh_main, d.main, lines=d.products[:8], qty=40)
             self.purchase(d.services_supplier, d.wh_main, d.main, lines=[], qty=0, service=True)
-            self.load_van()
+            if on('sales_reps'):
+                self.load_van()
         for n, day in enumerate(days[1:], start=1):
             with on_day(day):
                 self.office_sale(day, discount=n % 4 == 0)
-                self.pos_shift(d.users['cashier1'], d.main, d.wh_main, d.box_main)
-                if n % 2:
-                    self.pos_shift(d.users['cashier2'], d.maadi, d.wh_maadi, d.box_maadi)
-                self.rep_day()
+                if on('pos'):
+                    self.pos_shift(d.users['cashier1'], d.main, d.wh_main, d.box_main)
+                    if n % 2:
+                        self.pos_shift(d.users['cashier2'], d.maadi, d.wh_maadi, d.box_maadi)
+                if on('sales_reps'):
+                    self.rep_day()
                 if n % 3 == 0:
                     self.purchase(d.small_supplier, d.wh_maadi, d.maadi, lines=d.products[5:8], qty=20)
                 if n == 3:
                     self.vouchers(day)
-                    self.cheques(day)
+                    if on('cheques'):
+                        self.cheques(day)
                 if n == 4:
                     self.returns()
                     self.cancel_one()
@@ -382,11 +411,15 @@ class Movements:
                     self.stock_count(day)
                     self.damaged(day)
                 if n == 7:
-                    self.maintenance()
-                    self.rental(day)
+                    if on('maintenance'):
+                        self.maintenance()
+                    if on('rentals'):
+                        self.rental(day)
         with on_day(days[-1]):
-            self.payroll()
-            self.einvoices()
+            if on('hr_payroll'):
+                self.payroll()
+            if on('einvoicing'):
+                self.einvoices()
 
     # purchases ---------------------------------------------------------------------------------------------------
     def purchase(self, supplier, warehouse, branch, lines, qty, service=False):
@@ -646,10 +679,10 @@ class Movements:
             d.count('فواتير إلكترونية في المحاكاة')
 
 
-def setup_demo_data(with_transactions=False, keep_users=None, log=print):
-    d = Demo(log=log, keep_users=keep_users)
+def setup_demo_data(with_transactions=False, keep_users=None, log=print, activity=DEFAULT_DEMO):
+    d = Demo(log=log, keep_users=keep_users, activity=activity)
     with on_day(d.start):
-        for step in (d.foundations, d.company, d.branches, d.people, d.catalogue, d.prices, d.partners,
+        for step in (d.modules, d.foundations, d.company, d.branches, d.people, d.catalogue, d.prices, d.partners,
                      d.promotion, d.opening):
             log(f'… {step.__name__}')
             step()

@@ -71,7 +71,10 @@ def office_sale_warehouses(user):
 def office_sale_reps(user):
     """The active reps the user may put on an office invoice: of his branch scope only (like the routes screen)."""
     from apps.tenant.accounting.forms import _branch_scope
+    from apps.tenant.core.modules import module_enabled
     from .models import SalesRep
+    if not module_enabled('sales_reps'):
+        return SalesRep.objects.none()
     qs = SalesRep.objects.filter(is_active=True).select_related('employee__user', 'employee__branch')
     restricted, branch = _branch_scope(user)
     if restricted:
@@ -377,12 +380,16 @@ def save_office_sale(data, user, invoice=None):
         existing = find_by_idempotency_key(Invoice, key)
         if existing is not None:
             return existing
+    from apps.tenant.core.modules import require_module
     warehouse = _warehouse(user, data.get('warehouse_id'))
     partner = _partner(data.get('partner_id'), payment)
     date = _date(data.get('date'), 'التاريخ') or timezone.localdate()
     if is_date_locked(date):
         raise ValidationError(lock_error_message(date))
     rep = None
+    if data.get('sales_rep_id') and not (invoice is not None
+                                         and str(invoice.sales_rep_id) == str(data['sales_rep_id'])):
+        require_module('sales_reps')             # a draft keeps the rep it had
     if data.get('sales_rep_id'):
         rep = office_sale_reps(user).filter(pk=data['sales_rep_id']).first()
         if rep is None:
@@ -396,6 +403,7 @@ def save_office_sale(data, user, invoice=None):
     if invoice is None:
         quotation = None
         if data.get('quotation_id'):
+            require_module('quotations')
             quotation = office_sale_quotation(user, data['quotation_id'])
             if quotation is None:
                 raise ValidationError('عرض السعر مش موجود أو مش من فرعك.')

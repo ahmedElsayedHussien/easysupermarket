@@ -81,7 +81,7 @@
             <thead><tr><th>المستند</th><th>التاريخ</th><th>المبلغ</th><th>متسوّي</th><th>تحت الحساب</th></tr></thead>
             <tbody>
             {% for d in sources %}
-            <tr><td>{% if d.type == 'voucher' %}<a href="{% url 'accounting:voucher_detail' d.source.pk %}">{{ d.number }}</a>{% elif d.type == 'cheque' %}<a href="{% url 'accounting:cheque_detail' d.source.pk %}">{{ d.number }}</a>{% else %}<a href="{% url 'invoicing:invoice_detail' d.source.pk %}">{{ d.number }}</a>{% endif %}</td>
+            <tr><td>{% if d.type == 'voucher' %}<a href="{% url 'accounting:voucher_detail' d.source.pk %}">{{ d.number }}</a>{% elif d.type == 'cheque' and not modules_on.cheques %}{{ d.number }}{% elif d.type == 'cheque' %}<a href="{% url 'accounting:cheque_detail' d.source.pk %}">{{ d.number }}</a>{% else %}<a href="{% url 'invoicing:invoice_detail' d.source.pk %}">{{ d.number }}</a>{% endif %}</td>
                 <td>{{ d.date|date:"Y-m-d" }}</td><td>{{ d.total|floatformat:"2g" }}</td><td>{{ d.allocated|floatformat:"2g" }}</td><td><b>{{ d.unallocated|floatformat:"2g" }}</b></td></tr>
             {% endfor %}
             </tbody>

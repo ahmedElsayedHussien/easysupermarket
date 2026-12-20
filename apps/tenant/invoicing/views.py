@@ -450,7 +450,8 @@ def pos_shift_charge_cashier(request, pk):
 
 def _return_damaged_stores(invoice):
     """A purchase invoice's return may take the goods out of a damaged-goods warehouse of its branch."""
-    if invoice.invoice_type != Invoice.PURCHASE:
+    from apps.tenant.core.modules import module_enabled
+    if invoice.invoice_type != Invoice.PURCHASE or not module_enabled('damaged'):
         return []
     from apps.tenant.inventory.models import damaged_warehouses_of
     return list(damaged_warehouses_of(invoice.branch_id).exclude(pk=invoice.warehouse_id))
@@ -679,6 +680,9 @@ def purchase_invoice_view(request):
                 po_id = request.POST.get('po_id') or ''
                 linked_order = None
                 if po_id.isdigit() and invoice_type == Invoice.PURCHASE:
+                    from apps.tenant.core.modules import module_enabled
+                    if not module_enabled('purchase_orders'):
+                        raise ValueError('وحدة «أوامر الشراء» مش مفعّلة.')
                     from .models import PurchaseOrder
                     from .purchase_orders import check_order_link
                     linked_order = PurchaseOrder.objects.filter(pk=int(po_id)).first()
@@ -861,8 +865,9 @@ def purchase_invoice_view(request):
     if request.GET.get('type') == Invoice.RETURN_PURCHASE:
         # purchase return without an original invoice (e.g. opening-balance goods)
         context.update(posted_data={'invoice_type': Invoice.RETURN_PURCHASE}, title='مرتجع مشتريات')
+    from apps.tenant.core.modules import module_enabled
     po_id = request.GET.get('po') or ''
-    if po_id.isdigit():
+    if po_id.isdigit() and module_enabled('purchase_orders'):
         # receiving a purchase order: its remaining lines pre-filled
         from .models import PurchaseOrder
         from .purchase_orders import invoice_prefill
@@ -2185,6 +2190,9 @@ def process_invoice_return(request, invoice_id):
 
         damaged_items = [it for it in items if it.get('condition') == 'DAMAGED']
         if damaged_items:
+            from apps.tenant.core.modules import module_enabled
+            if not module_enabled('damaged'):
+                return JsonResponse({'status': 'error', 'message': 'وحدة «التالف والإعدام» مش مفعّلة — المرتجع سليم بس.'})
             if return_type != Invoice.RETURN_SALE:
                 return JsonResponse({'status': 'error', 'message': '«تالف» للمرتجع من فاتورة بيع بس.'})
             rep = original_invoice.sales_rep

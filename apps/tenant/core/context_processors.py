@@ -2,6 +2,7 @@ from django.db import connection
 from apps.tenant.core.models import Branch, SystemSetting
 from apps.tenant.core.access import BRANCH_UNASSIGNED_MESSAGE
 from apps.tenant.core.company import company_profile
+from apps.tenant.core.modules import modules_on
 from apps.tenant.core.nav import build_sidebar_nav
 
 
@@ -43,6 +44,8 @@ def global_context(request):
         # Organisation name / logo for printed documents (core.company)
         'company': company_profile(request, system_setting),
         'is_admin': is_admin,
+        # {% if modules_on.cheques %}: is the module switched on (core.modules)
+        'modules_on': modules_on,
         'db_engine_name': db_engine_name,
         # Non-admin account not linked to a branch: sees no branch data.
         'branch_unassigned': getattr(request, 'branch_unassigned', False),

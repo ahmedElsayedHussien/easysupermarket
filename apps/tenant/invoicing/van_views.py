@@ -228,6 +228,7 @@ def condition_changes(request):
 def handover_list(request):
     from apps.tenant.accounting.models import Treasury
     from apps.tenant.accounting.money_access import scoped_banks
+    from apps.tenant.core.modules import module_enabled
     reps = list(filter_by_branch(SalesRep.objects.select_related('employee__user', 'treasury__account'), request,
                                  'employee__branch')
                 .filter(is_active=True).exclude(treasury=None))
@@ -281,6 +282,6 @@ def handover_list(request):
             Q(pk__in=rep_treasuries) | Q(sales_reps__isnull=False)).distinct(),
         'banks': scoped_banks(request.user),
         'intermediaries': __import__('apps.tenant.accounting.models', fromlist=['IntermediaryCompany'])
-        .IntermediaryCompany.objects.filter(is_active=True),
+        .IntermediaryCompany.objects.filter(is_active=True) if module_enabled('intermediaries') else [],
         'can_add': request.user.has_perm('invoicing.add_repcashhandover'),
     })

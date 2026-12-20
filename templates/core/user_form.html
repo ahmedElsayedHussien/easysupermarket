@@ -93,6 +93,7 @@
                 <div class="perm-note" id="permAdminNote" hidden>ℹ️ <strong>مدير النظام</strong> عنده كل الصلاحيات تلقائياً — مش محتاج تختار حاجة.</div>
                 <p class="perm-help" id="permHelp">اختار الشاشات والعمليات المسموحة للمستخدم ده. زرار «تطبيق صلاحيات الدور» بيختار الصلاحيات المقترحة للدور (كاشير / أمين مخزن / محاسب / مدير فرع) وتقدر تعدل عليها بعد كده.</p>
 
+                {% if hidden_permissions %}<div class="perm-note">🔒 عنده {{ hidden_permissions }} صلاحية لوحدات مقفولة (مش ظاهرة هنا) — محفوظة زي ما هي، وبترجع لما الوحدة تتفتح.</div>{% endif %}
                 <div class="perm-grid">
                     {% for sec in permission_sections %}
                     <fieldset class="perm-sec">

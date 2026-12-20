@@ -255,7 +255,7 @@
                             {% for err in form.discount_reason_above_pct.errors %}<small class="text-danger d-block field-error">{{ err }}</small>{% endfor %}
                         </div>
 
-                        <div style="border-top:1px dashed var(--border-bright); margin:1rem 0 .8rem; padding-top:.8rem;"><strong>🚚 المناديب (البيع من الموبايل)</strong>
+                        {% if modules_on.sales_reps %}<div style="border-top:1px dashed var(--border-bright); margin:1rem 0 .8rem; padding-top:.8rem;"><strong>🚚 المناديب (البيع من الموبايل)</strong>
                             <small class="text-muted d-block">أقصى خصم للمندوب هو نفس «أقصى خصم» اللي فوق.</small></div>
                         <div class="form-check form-switch mb-3 custom-switch">
                             {{ form.rep_allow_price_edit }}
@@ -278,7 +278,7 @@
                             <label class="form-check-label ms-2" for="{{ form.rep_allow_cancel_invoice.id_for_label }}">{{ form.rep_allow_cancel_invoice.label }}</label>
                             {% if form.rep_allow_cancel_invoice.help_text %}<small class="text-muted d-block mt-1 ms-4">{{ form.rep_allow_cancel_invoice.help_text }}</small>{% endif %}
                         </div>
-                        <div class="form-check form-switch mb-3 custom-switch">
+                        <div class="form-check form-switch mb-3 custom-switch"{% if not form.einvoice_rep_shortage %} hidden{% endif %}>
                             {{ form.einvoice_rep_shortage }}
                             <label class="form-check-label ms-2" for="{{ form.einvoice_rep_shortage.id_for_label }}">{{ form.einvoice_rep_shortage.label }}</label>
                             {% if form.einvoice_rep_shortage.help_text %}<small class="text-muted d-block mt-1 ms-4">{{ form.einvoice_rep_shortage.help_text }}</small>{% endif %}
@@ -317,7 +317,7 @@
                             {% if form.rep_work_end_hour.help_text %}<small class="text-muted d-block mt-1">{{ form.rep_work_end_hour.help_text }}</small>{% endif %}
                             {% for err in form.rep_work_end_hour.errors %}<small class="text-danger d-block field-error">{{ err }}</small>{% endfor %}
                         </div>
-                        <div class="form-group mb-3" id="bonusLookback">
+                        {% endif %}<div class="form-group mb-3" id="bonusLookback">
                             <label class="form-label text-muted" for="{{ form.bonus_return_lookback_days.id_for_label }}">{{ form.bonus_return_lookback_days.label }}</label>
                             {{ form.bonus_return_lookback_days }}
                             {% if form.bonus_return_lookback_days.help_text %}<small class="text-muted d-block mt-1">{{ form.bonus_return_lookback_days.help_text }}</small>{% endif %}

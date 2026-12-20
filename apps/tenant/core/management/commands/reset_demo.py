@@ -1,6 +1,6 @@
 """Wipe one company's data and set up fresh demo data (development only):
 
-    python manage.py reset_demo --schema test [--with-transactions] [--yes]
+    python manage.py reset_demo --schema test [--activity supermarket] [--with-transactions] [--yes]
 
 Guards first: refused unless settings.DEBUG and settings.ALLOW_DEMO_RESET (.env, off by default), never on public,
 never on a company not marked as a demo (Tenant.is_demo), the schema typed back to confirm (unless --yes), and a
@@ -9,11 +9,14 @@ Then the company's schema is dropped and created again (migrate_schemas for that
 chart of accounts from post_migrate); the company (Tenant / Domain in public) and its subscription stay as they are.
 The users live in public: they stay, and are linked to the company again (the demo users with their roles, the
 others with the role they had). The data itself: apps.tenant.core.demo_data (through the application's services),
-then its checks — each failure shown — and a summary."""
+then its checks — each failure shown — and a summary. ``--activity`` (core.activity_presets) chooses the company's
+modules: only their data is made."""
 from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
+
+from apps.tenant.core.activity_presets import DEFAULT_DEMO, PRESETS
 
 
 class Command(BaseCommand):
@@ -21,6 +24,8 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument('--schema', required=True, help='the company schema to reset')
+        parser.add_argument('--activity', default=DEFAULT_DEMO, choices=list(PRESETS),
+                            help='the company activity: its modules, and data of those modules only')
         parser.add_argument('--with-transactions', action='store_true', help='three months of movements too')
         parser.add_argument('--yes', action='store_true', help='no confirmation prompt')
 
@@ -108,7 +113,8 @@ class Command(BaseCommand):
         from apps.tenant.core import demo_data
         with schema_context(schema):
             summary = demo_data.setup_demo_data(with_transactions=options['with_transactions'],
-                                                keep_users=linked, log=self.stdout.write)
+                                                keep_users=linked, log=self.stdout.write,
+                                                activity=options['activity'])
             checks = demo_data.run_checks()
         failed = [c for c in checks if not c['ok']]
         for c in checks:

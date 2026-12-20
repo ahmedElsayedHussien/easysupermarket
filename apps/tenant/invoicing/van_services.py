@@ -501,8 +501,10 @@ def _reason(reason):
 def mark_damaged(rep, product_id, qty, reason, user=None):
     """«سجّله تالف»: goods broken in the van move to the rep's «توالف العربية» right away (never sold again
     unless a supervisor approves bringing them back). A reason is required; shown in the rep's day."""
+    from apps.tenant.core.modules import require_module
     from apps.tenant.inventory.transfer_services import post_van_transfer as post_transfer
     from .models import VanConditionChange
+    require_module('damaged')
     product, q = _one_product_qty(product_id, qty)
     reason = _reason(reason)
     if not rep.van_warehouse_id or not rep.van_damaged_warehouse_id:
@@ -1026,6 +1028,9 @@ def rep_return(rep, user, rows, partner, refund='CREDIT', notes='', invoice=None
     cart = price_return(rep, rows, partner, parent)
     if any(l['product'].product_type == 'SERVICE' for l in cart['lines']):
         raise ValidationError('الخدمات مالهاش مرتجع.')
+    if any(l.get('condition') == 'DAMAGED' for l in cart['lines']):
+        from apps.tenant.core.modules import require_module
+        require_module('damaged')
     if any(l.get('condition') == 'DAMAGED' for l in cart['lines']) and not rep.van_damaged_warehouse_id:
         raise ValidationError('المندوب مالوش «توالف عربية» للمرتجع التالف — كلّم الإدارة تفتح شاشة المندوب وتحفظها.')
     if without_invoice:
@@ -1116,6 +1121,9 @@ def post_handover(rep, amount, user=None, treasury=None, bank_account=None, char
         raise ValidationError('المندوب مالوش خزنة.')
     if sum(x is not None for x in (treasury, bank_account, intermediary)) != 1:
         raise ValidationError('اختار خزنة أو بنك أو شركة وسيطة يستلم الفلوس.')
+    if intermediary is not None:
+        from apps.tenant.core.modules import require_module
+        require_module('intermediaries')
     if intermediary is not None and not (reference or '').strip():
         raise ValidationError('اكتب رقم عملية الشركة الوسيطة (من إيصال فوري / أمان) عشان المراجعة.')
     if treasury is not None and treasury.pk == rep.treasury_id:

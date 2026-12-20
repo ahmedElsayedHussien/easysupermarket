@@ -54,6 +54,71 @@ def _apply_session_timeout(request):
         session.set_expiry(seconds)
 
 
+class ModuleMiddleware:
+    """A screen of a module that is switched off (core.modules) does not open: a page → «الميزة دي مش مفعّلة», anything
+    else (AJAX, JSON, an API with its own token, a posted form of another program) → 403 JSON. Also opens the
+    per-request memory of the modules' state."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        from apps.tenant.core import modules
+        token = modules.begin_request()
+        try:
+            return self.get_response(request)
+        finally:
+            modules.end_request(token)
+
+    def process_view(self, request, view_func, view_args, view_kwargs):
+        if is_public_request(request):
+            return None
+        from apps.tenant.core import modules
+        match = request.resolver_match
+        closed = _closed_modules(match)
+        if not closed:
+            return None
+        user = getattr(request, 'user', None)
+        wants_page = _accepts_page(request)
+        if wants_page and not (user is not None and user.is_authenticated):
+            return None                                    # the view sends a visitor to the login page
+        names = ' / '.join(modules.MODULES[k].name for k in closed)
+        if wants_page:
+            from django.shortcuts import render
+            return render(request, 'core/module_off.html', {'title': 'الميزة دي مش مفعّلة', 'module_names': names},
+                          status=403)
+        from django.http import JsonResponse
+        message = f'«{names}» مش مفعّلة — فعّلها من الإعدادات ← النشاط والمميزات (للأدمن).'
+        return JsonResponse({'success': False, 'status': 'error', 'error': message, 'message': message,
+                             'module': closed[0]}, status=403)
+
+
+def _closed_modules(match):
+    """The modules (all off) that own the screen — () = it opens."""
+    from apps.tenant.core import modules
+    if match is None or not match.url_name:
+        return ()
+    if not modules.url_open(match.view_name):
+        return modules.owners('urls', match.view_name)
+    if match.namespace == 'advanced_reports':              # a ready report / a source of a switched-off module
+        kind, key = {'source': ('source', 'dataset'), 'options': ('source', 'dataset'),
+                     'preset': ('preset', 'key')}.get(match.url_name, (None, None))
+        if kind:
+            report = f'{kind}:{match.kwargs.get(key)}'
+            if not modules.is_open('reports', report):
+                return modules.owners('reports', report)
+    return ()
+
+
+def _accepts_page(request):
+    """A browser's own page or form (not a script's call): it can show an HTML answer."""
+    if request.headers.get('x-requested-with') == 'XMLHttpRequest' or '/api/' in (request.path or ''):
+        return False
+    if (request.content_type or '') == 'application/json':
+        return False
+    return 'text/html' in request.headers.get('accept', '')
+
+
 class BranchMiddleware:
     """
     1. Tenant membership guard: auth_user is shared by all tenants, so a session

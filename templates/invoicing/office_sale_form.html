@@ -47,7 +47,7 @@
                 <select id="warehouse">{% for w in warehouses %}<option value="{{ w.id }}">{{ w.name }}</option>{% empty %}<option value="">مفيش مخازن بيع في فرعك</option>{% endfor %}</select>
             </label>
             <label>التاريخ<input type="date" id="date"></label>
-            <label>المندوب (اختياري)
+            <label{% if not modules_on.sales_reps %} hidden{% endif %}>المندوب (اختياري)
                 <select id="rep"><option value="">— من غير مندوب —</option>{% for r in reps %}<option value="{{ r.id }}">{{ r.name }}</option>{% endfor %}</select>
             </label>
         </div>

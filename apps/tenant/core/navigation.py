@@ -3,6 +3,7 @@ templates/partials/sidebar.html draws it; base.html includes it.
 
 Each item shows only when its screen opens for the user (no link leads to «مالكش صلاحية»):
 - ``nav``: a key of core.nav.NAV_ITEMS — the old rules (the «show in the sidebar» setting, admin-only items);
+- its module is on (core.modules);
 - and ``perm``: the screen's own permission, or ``check``: its own access function; an admin opens every screen.
 A section with no item shown is not drawn. The section holding the current page is always open; the others keep
 the state the user left them in (the browser's localStorage).
@@ -12,6 +13,8 @@ only when no more precise item matches)."""
 from dataclasses import dataclass, field
 
 from django.urls import reverse
+
+from .modules import url_open
 
 
 @dataclass(frozen=True)
@@ -171,6 +174,8 @@ def _visible(item, nav, user, is_admin):
     """The old rule (``nav``: the setting, admin-only items) AND the screen's own access: the link shows only when
     the screen opens for the user — an admin opens every screen (custom_permission_required)."""
     if item.nav and not nav.get(f'item_{item.nav}'):
+        return False
+    if not url_open(item.url):                        # its module is switched off (core.modules)
         return False
     if item.admin and not is_admin:
         return False

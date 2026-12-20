@@ -34,7 +34,7 @@
         <div style="display:flex; flex-wrap:wrap; gap:.5rem; align-items:center;">
             <h1>🗂️ {{ name }}</h1>
             <span style="margin-inline-start:auto; display:flex; gap:.4rem;">
-                <a class="ef-btn ghost" href="{% url 'hr:attendance_report' %}?employee={{ emp.id }}">📅 الحضور</a>
+                {% if modules_on.attendance %}<a class="ef-btn ghost" href="{% url 'hr:attendance_report' %}?employee={{ emp.id }}">📅 الحضور</a>{% endif %}
                 <a class="ef-btn ghost" href="{% url 'hr:employee_list' %}">↩ الموظفين</a>
             </span>
         </div>
