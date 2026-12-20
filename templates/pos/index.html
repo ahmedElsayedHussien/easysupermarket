@@ -643,6 +643,9 @@
         </div>
     </div>
 
+    <!-- The company's logo and name (settings) above the summary of a sale; read by POS.showReceiptModal -->
+    <template id="posCompanyBrand">{% if company.logo_url %}<img src="{{ company.logo_url }}" alt="" style="height:45px;margin-bottom:4px;border-radius:6px;object-fit:contain;">{% endif %}<div style="font-size:1.1rem;font-weight:800;color:#1e293b;">{{ company.name }}</div></template>
+
     <!-- Receipt Modal -->
     <div class="modal" id="receiptModal" style="display:none">
         <div class="modal-content receipt-modal">

@@ -2336,16 +2336,19 @@ const POS = {
                     this.toggleReturnMode(false);
                 }
 
-                this.showReceiptModal(data, totals, cashReceived);
-                // auto_print_receipt: open the receipt document, which prints itself once on load.
-                if (this.autoPrintReceipt && data.invoice_id) {
-                    this.printReceipt(data.invoice_id);
-                }
+                this.lastInvoiceId = data.invoice_id;
+                // auto_print_receipt: the receipt document prints itself once on load, and a message with the
+                // change is enough. The summary screen is for no automatic printing, or a blocked print window.
+                const printing = this.autoPrintReceipt && data.invoice_id && this.printReceipt(data.invoice_id);
+                if (!printing) this.showReceiptModal(data, totals, cashReceived);
                 this.saleInFlight = false;          // let the tab of this sale close
                 this.closeTab(null, saleSessionId);
                 this.checkConsecutiveCustomerWarning(false);
                 this.updateGridStockDisplay();
-                this.showNotification(`تم حفظ الفاتورة: ${data.invoice_number}`, 'success');
+                const change = this.changeDue(data, totals, cashReceived);
+                const changeText = printing && change > 0 ? ` — الباقي للعميل ${this.formatCurrency(change)} ج.م` : '';
+                this.showNotification(`تم حفظ الفاتورة: ${data.invoice_number}${changeText}`, 'success',
+                                      changeText ? 10000 : 3000);
                 this.refreshShiftStats();
             } else {
                 throw new Error(data.error || 'فشل في إتمام البيع');
@@ -2446,17 +2449,26 @@ const POS = {
     // ============================================================
     // RECEIPT MODAL
     // ============================================================
+    // The cash actually due (after pos_cash_rounding), and the customer's change out of what he handed over.
+    cashDue(data, totals) {
+        return (data.paid_cash !== undefined && data.paid_cash !== null)
+            ? (parseFloat(data.paid_cash) || 0)
+            : (totals?.total || 0);
+    },
+
+    changeDue(data, totals, cashReceived) {
+        return cashReceived ? Math.max(0, cashReceived - this.cashDue(data, totals)) : 0;
+    },
+
     showReceiptModal(data, totals, cashReceived) {
         const modal = document.getElementById('receiptModal');
         const content = document.getElementById('receiptContent');
         if (!modal || !content) return;
 
-        // Change is computed against the cash actually due (after pos_cash_rounding).
         const roundingAmount = parseFloat(data.rounding_amount) || 0;
-        const cashDue = (data.paid_cash !== undefined && data.paid_cash !== null)
-            ? (parseFloat(data.paid_cash) || 0)
-            : (totals?.total || 0);
-        const change = cashReceived ? Math.max(0, cashReceived - cashDue) : 0;
+        const cashDue = this.cashDue(data, totals);
+        const change = this.changeDue(data, totals, cashReceived);
+        const brand = document.getElementById('posCompanyBrand');      // the company's logo and name (settings)
         const itemsHtml = (data.items || this.cart).map(item => `
             <div class="receipt-item">
                 <span>${item.name || item.product_name}</span>
@@ -2465,8 +2477,7 @@ const POS = {
 
         content.innerHTML = `
             <div class="receipt-header" style="text-align:center;margin-bottom:0.75rem;">
-                <img src="/static/img/logo.png" alt="مسار" style="height:45px;margin-bottom:4px;border-radius:6px;object-fit:contain;">
-                <div style="font-size:1.1rem;font-weight:800;color:#1e293b;">مسار Masar</div>
+                ${brand ? brand.innerHTML : ''}
                 <div style="font-size:0.75rem;color:#64748b;">${data.branch_name || ''}</div>
                 <div style="font-size:0.72rem;color:#94a3b8;">${new Date().toLocaleString('en-US')}</div>
             </div>
@@ -2495,9 +2506,6 @@ const POS = {
             <div style="text-align:center;margin-top:1rem;font-size:0.7rem;color:#94a3b8;">
                 شكراً لتسوقكم معنا • Thank you for shopping
             </div>`;
-
-        // Store last invoice data for modal buttons
-        this.lastInvoiceId = data.invoice_id;
 
         // Sync paper size selector UI with saved preference
         this.updateReceiptPaperSizeUI();
@@ -2901,6 +2909,7 @@ const POS = {
         const win = window.open(`/invoicing/receipt/${invoiceId}/?size=${paperSize}`, 'receipt', `width=${winWidth},height=${winHeight},scrollbars=yes`);
         if (win) {
             win.focus();
+            return true;
         } else {
             this.showNotification('⚠️ المتصفح منع نافذة الطباعة — اسمح بالنوافذ المنبثقة لهذا الموقع', 'warning');
         }
@@ -2952,7 +2961,7 @@ const POS = {
     // ============================================================
     // NOTIFICATIONS (TOASTS)
     // ============================================================
-    showNotification(msg, type = 'info') {
+    showNotification(msg, type = 'info', duration = 3000) {
         let container = document.getElementById('posToastContainer');
         if (!container) {
             container = document.createElement('div');
@@ -2966,13 +2975,12 @@ const POS = {
         toast.textContent = msg;
         container.appendChild(toast);
 
-        // Auto remove after 3 seconds
         setTimeout(() => {
             toast.style.transition = 'all 0.3s ease';
             toast.style.opacity = '0';
             toast.style.transform = 'translateY(-10px)';
             setTimeout(() => toast.remove(), 300);
-        }, 3000);
+        }, duration);
     },
 
     // ============================================================
