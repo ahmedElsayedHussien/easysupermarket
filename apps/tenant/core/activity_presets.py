@@ -17,20 +17,24 @@ class Activity:
 CUSTOM = 'custom'
 DEFAULT_DEMO = 'supermarket'
 
-_COMMON = ('cheques', 'custody', 'einvoicing', 'hr_payroll', 'attendance')
-
 ACTIVITIES = (
-    Activity('supermarket', 'سوبر ماركت / بقالة', '🛒', 'كاشير وورديات، أوامر شراء، وتالف ومنتهي صلاحية.',
-             _COMMON + ('pos', 'pricelists', 'purchase_orders', 'damaged', 'multi_branch')),
-    Activity('retail', 'محل تجزئة', '🛍️', 'بيع من المحل بالكاشير، وعروض أسعار للعملاء.',
-             _COMMON + ('pos', 'quotations', 'purchase_orders', 'multi_branch')),
-    Activity('wholesale', 'جملة وتوزيع', '🚚', 'مناديب وعربيات، أسعار جملة، وعروض وتحصيل.',
-             _COMMON + ('quotations', 'pricelists', 'promotions', 'sales_reps', 'intermediaries', 'purchase_orders',
-                        'damaged', 'bank_reconciliation', 'multi_branch')),
-    Activity('service_center', 'مركز صيانة', '🔧', 'تذاكر صيانة وقطع غيار وعمولات فنيين، وبيع من المحل.',
-             _COMMON + ('maintenance', 'pos', 'quotations', 'purchase_orders')),
-    Activity('rental', 'تأجير معدات', '🚜', 'معدات وعقود إيجار، وأصول وإهلاكها.',
-             _COMMON + ('rentals', 'quotations', 'fixed_assets_loans')),
+    Activity('supermarket', 'سوبر ماركت / بقالة', '🛒',
+             'كاشير وورديات، قوايم أسعار، أوامر شراء، تالف، شركات وسيطة (فوري وأمان)، وموظفين وحضور وفروع.',
+             ('pos', 'pricelists', 'purchase_orders', 'damaged', 'intermediaries', 'hr_payroll', 'attendance',
+              'multi_branch')),
+    Activity('retail', 'محل تجزئة', '🛍️', 'بيع من المحل بالكاشير، عروض أسعار للعملاء، أوامر شراء، وفروع.',
+             ('pos', 'quotations', 'purchase_orders', 'multi_branch')),
+    Activity('wholesale', 'جملة وتوزيع', '🚚',
+             'مناديب وعربيات، أسعار جملة وعروض، شيكات وعهد وتسوية بنكية، فاتورة إلكترونية، تالف، وموظفين وفروع.',
+             ('sales_reps', 'cheques', 'custody', 'einvoicing', 'quotations', 'pricelists', 'promotions',
+              'purchase_orders', 'damaged', 'bank_reconciliation', 'hr_payroll', 'attendance', 'multi_branch')),
+    Activity('service_center', 'مركز صيانة', '🔧',
+             'تذاكر صيانة وقطع غيار وعمولات فنيين، بيع من المحل، أوامر شراء، فاتورة إلكترونية، وموظفين وحضور.',
+             ('maintenance', 'pos', 'quotations', 'purchase_orders', 'einvoicing', 'hr_payroll', 'attendance')),
+    Activity('rental', 'تأجير معدات', '🚜',
+             'معدات وعقود إيجار وصيانتها، أصول وقروض، شيكات وتسوية بنكية، عروض أسعار، وفاتورة إلكترونية.',
+             ('rentals', 'maintenance', 'cheques', 'einvoicing', 'quotations', 'fixed_assets_loans',
+              'bank_reconciliation')),
     Activity(CUSTOM, 'مخصص', '🧩', 'كل الوحدات مفتوحة، واقفل اللي مش محتاجه.', OPTIONAL_KEYS),
 )
 

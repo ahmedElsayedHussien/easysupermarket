@@ -95,8 +95,7 @@ class DemoDataTests(TestCase):
         summary = self.made('supermarket')
         self.assertEqual(company_state().activity, 'supermarket')
         self.assertGreater(summary['counts']['ورديات'], 0)
-        self.assertGreater(Cheque.objects.count(), 0)
-        for model in (SalesRep, MaintenanceTicket, Promotion, Rental):
+        for model in (Cheque, SalesRep, MaintenanceTicket, Promotion, Rental):
             self.assertFalse(model.objects.exists(), model)
         self.assertNotIn('rep1', summary['users'])
 
