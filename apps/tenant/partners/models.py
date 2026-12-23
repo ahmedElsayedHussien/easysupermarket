@@ -621,6 +621,8 @@ class LegacyInvoice(models.Model):
     kind = models.CharField(max_length=20, choices=KIND_CHOICES, verbose_name='النوع')
     number = models.CharField(max_length=60, verbose_name='رقم الفاتورة')
     date = models.DateField(verbose_name='التاريخ')
+    due_date = models.DateField(null=True, blank=True, verbose_name='تاريخ الاستحقاق',
+                                help_text='فاضي = من مدة سداد العميل / المورد')
     partner = models.ForeignKey(Partner, on_delete=models.PROTECT, null=True, blank=True,
                                 related_name='legacy_invoices', verbose_name='العميل / المورد')
     partner_name = models.CharField(max_length=300, blank=True, default='', verbose_name='الاسم في الملف')
@@ -640,6 +642,14 @@ class LegacyInvoice(models.Model):
     @property
     def remaining(self):
         return self.total - self.paid
+
+    def due(self):
+        """Its due date, else the partner's payment term from its date (as a new invoice would get)."""
+        if self.due_date:
+            return self.due_date
+        from .terms import compute_due_date
+        p = self.partner
+        return compute_due_date(self.date, p.payment_terms_days, p.payment_terms_basis) if p else self.date
 
 
 class LegacyInvoiceLine(models.Model):

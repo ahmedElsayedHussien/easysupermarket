@@ -174,10 +174,10 @@ class LegacyImportTests(TestCase):
         save(DataImport.SUPPLIERS, [['شركة النور', '', '', '', '', '', '', 5000, '']])
         totals_before = (JournalItem.objects.count(), net('3999'))
         plan, imp = save(DataImport.INVOICES, [
-            ['بيع', 'S-1', '2026-01-05', 'محمد أحمد', 3420, 420, ''],
-            ['مرتجع مبيعات', 'R-1', '07/01/2026', 'محمد أحمد', 100, 0, ''],
-            ['شراء', 1001, datetime.datetime(2026, 1, 7), 'شركة النور', 15000, 10000, 'باقي'],
-            ['بيع', 'S-2', '2026-01-08', '', 50, 50, ''],
+            ['بيع', 'S-1', '2026-01-05', 'محمد أحمد', '', 3420, 420, ''],
+            ['مرتجع مبيعات', 'R-1', '07/01/2026', 'محمد أحمد', '', 100, 0, ''],
+            ['شراء', 1001, datetime.datetime(2026, 1, 7), 'شركة النور', '2026-02-01', 15000, 10000, 'باقي'],
+            ['بيع', 'S-2', '2026-01-08', '', '', 50, 50, ''],
         ], lines=[['بيع', 'S-1', 'أرز', 20, 36, ''], ['بيع', 'S-1', 'سكر', 100, 27, 2700],
                   ['شراء', '1001', 'زيت', 10, 1500, '']])
         self.assertTrue(plan['ok'], plan['rows'])
@@ -187,11 +187,13 @@ class LegacyImportTests(TestCase):
                          (LegacyInvoice.SALE, 'محمد أحمد', D('3420'), D('3000'), 2))
         self.assertEqual(s1.lines.get(product_name='أرز').total, D('720'))
         self.assertEqual(LegacyInvoice.objects.get(number='1001').kind, LegacyInvoice.PURCHASE)
+        self.assertEqual(LegacyInvoice.objects.get(number='1001').due(), datetime.date(2026, 2, 1))
+        self.assertEqual(s1.due(), datetime.date(2026, 2, 4))          # the customer's 30 days
         self.assertEqual(LegacyInvoice.objects.get(number='R-1').date, datetime.date(2026, 1, 7))
         self.assertEqual((JournalItem.objects.count(), net('3999')), totals_before)
         self.assertEqual(Partner.objects.get(name='محمد أحمد').customer_balance, D('3000'))
         # a second time: what is there already is left
-        plan, again = save(DataImport.INVOICES, [['بيع', 'S-1', '2026-01-05', 'محمد أحمد', 3420, 420, '']])
+        plan, again = save(DataImport.INVOICES, [['بيع', 'S-1', '2026-01-05', 'محمد أحمد', '', 3420, 420, '']])
         self.assertEqual(plan['rows'][0]['action'], svc.SKIP)
         # the customers can't be undone under the archive; the archive can
         cust_imp = DataImport.objects.get(kind=DataImport.CUSTOMERS)
@@ -203,12 +205,13 @@ class LegacyImportTests(TestCase):
         assertInventoryMatchesLedger(self)
 
     def test_invoice_rows_with_unknown_partners_or_lines_are_refused(self):
-        plan, imp = save(DataImport.INVOICES, [['بيع', 'S-9', '2026-01-05', 'حد مش موجود', 10, 0, ''],
-                                               ['تحويل', 'X-1', 'امبارح', '', '', 0, '']],
+        plan, imp = save(DataImport.INVOICES, [['بيع', 'S-9', '2026-01-05', 'حد مش موجود', '', 10, 0, ''],
+                                               ['تحويل', 'X-1', 'امبارح', '', '', '', 0, ''],
+                                               ['بيع', 'S-8', '2026-01-05', '', '2026-01-01', 10, 0, '']],
                          lines=[['بيع', 'S-404', 'أرز', 1, 1, '']])
         self.assertIsNone(imp)
         errors = ' '.join(e for r in plan['rows'] for e in r['errors'])
-        for text in ('مش موجود كعميل', 'مش مفهوم', 'التاريخ', 'الإجمالي فاضي'):
+        for text in ('مش موجود كعميل', 'مش مفهوم', 'التاريخ', 'الإجمالي فاضي', 'الاستحقاق قبل'):
             self.assertIn(text, errors)
         self.assertIn('S-404', plan['line_errors'][0]['errors'][0])
 
@@ -248,7 +251,7 @@ class LegacyImportScreenTests(TestCase):
 
     def test_archive_screens(self):
         save(DataImport.CUSTOMERS, [['عميل أرشيف', '', '', '', '', '', '', '', '', '']])
-        _, imp = save(DataImport.INVOICES, [['بيع', 'S-77', '2026-01-05', 'عميل أرشيف', 500, 100, '']],
+        _, imp = save(DataImport.INVOICES, [['بيع', 'S-77', '2026-01-05', 'عميل أرشيف', '', 500, 100, '']],
                       lines=[['بيع', 'S-77', 'أرز', 10, 50, '']])
         inv = LegacyInvoice.objects.get()
         r = self.client.get(reverse('partners:legacy_invoice_list') + f'?partner={inv.partner_id}')
@@ -265,3 +268,68 @@ class LegacyImportScreenTests(TestCase):
         self.assertEqual(self.client.get(reverse('partners:data_import')).status_code, 302)
         add_perms(user, 'partners.import_legacy_data')
         self.assertEqual(self.client.get(reverse('partners:data_import')).status_code, 200)
+
+
+class LegacyAgingTests(TestCase):
+    """The old invoices still owed are in «أعمار الديون»: the opening balance laid on them newest first, the unsettled
+    receipts paying them oldest first; the balance never changes."""
+    @classmethod
+    def setUpTestData(cls):
+        cls.w = build_world()
+
+    def aging_of(self, name, kind='SALE', as_of=datetime.date(2026, 3, 1)):
+        from apps.tenant.accounting.allocation_services import aging
+        return next(r for r in aging(Partner.objects.filter(name=name), kind, as_of=as_of))
+
+    def test_the_opening_balance_is_laid_on_the_newest_old_invoices(self):
+        save(DataImport.CUSTOMERS, [['عميل قديم', '', '', '', '', '', '', 30, 3000, '']], day=datetime.date(2026, 1, 1))
+        _, imp = save(DataImport.INVOICES, [
+            ['بيع', 'A-1', '2025-10-01', 'عميل قديم', '', 2000, 0, ''],                 # older: half of it paid
+            ['بيع', 'A-2', '2025-12-01', 'عميل قديم', '2025-12-31', 1800, 300, ''],
+            ['بيع', 'A-0', '2025-08-01', 'عميل قديم', '', 900, 900, ''],                # paid: not there
+            ['مرتجع بيع', 'A-3', '2025-12-05', 'عميل قديم', '', 100, 0, ''],
+        ])
+        r = self.aging_of('عميل قديم')
+        rows = {x['number']: x for x in r['rows']}
+        self.assertEqual(list(rows), ['A-1', 'A-2'])
+        self.assertEqual((rows['A-2']['outstanding'], rows['A-1']['outstanding']), (D('1500'), D('1500')))
+        self.assertEqual(rows['A-2']['days_overdue'], 60)                              # due 31/12 -> 1/3
+        self.assertEqual(rows['A-1']['due'], datetime.date(2025, 10, 31))             # his 30 days
+        self.assertEqual(r['buckets'], [D('0'), D('1500'), D('0'), D('1500')])
+        self.assertEqual((r['open_total'], r['not_on_invoices'], r['on_account'], r['balance']),
+                         (D('3000'), D('0'), D('0'), D('3000')))
+        # a receipt settled on no invoice pays the oldest first
+        from apps.tenant.invoicing.tests.test_rep_credit_limit import receipt
+        receipt(self.w, Partner.objects.get(name='عميل قديم'), 2000)
+        r = self.aging_of('عميل قديم', as_of=None)
+        self.assertEqual([(x['number'], x['outstanding']) for x in r['rows']], [('A-2', D('1000'))])
+        self.assertEqual((r['open_total'], r['on_account'], r['balance'], r['net']),
+                         (D('1000'), D('0'), D('1000'), D('1000')))
+        # the archive undone: back to «رصيد مش على فواتير»
+        svc.undo_import(imp)
+        r = self.aging_of('عميل قديم', as_of=None)
+        self.assertEqual((r['rows'], r['not_on_invoices'], r['on_account']), ([], D('3000'), D('2000')))
+        assertInventoryMatchesLedger(self)
+
+    def test_more_on_the_old_invoices_than_the_balance_and_a_supplier(self):
+        save(DataImport.SUPPLIERS, [['مورد قديم', '', '', '', '', '', 0, 5000, '']])
+        save(DataImport.INVOICES, [['شراء', 'P-1', '2025-11-01', 'مورد قديم', '', 4000, 0, ''],
+                                   ['شراء', 'P-2', '2025-12-20', 'مورد قديم', '', 1000, 0, '']])
+        r = self.aging_of('مورد قديم', 'PURCHASE')
+        self.assertEqual([(x['number'], x['outstanding']) for x in r['rows']], [('P-1', D('4000')), ('P-2', D('1000'))])
+        self.assertEqual((r['open_total'], r['not_on_invoices']), (D('5000'), D('0')))
+        # a balance bigger than the old invoices: the rest stays «مش على فواتير»
+        save(DataImport.CUSTOMERS, [['عميل رصيده أكبر', '', '', '', '', '', '', '', 1000, '']])
+        save(DataImport.INVOICES, [['بيع', 'C-1', '2025-12-01', 'عميل رصيده أكبر', '', 400, 0, '']])
+        r = self.aging_of('عميل رصيده أكبر')
+        self.assertEqual((r['open_total'], r['not_on_invoices'], r['balance']), (D('400'), D('600'), D('1000')))
+
+    def test_the_aging_screen_shows_them(self):
+        save(DataImport.CUSTOMERS, [['عميل الشاشة', '', '', '', '', '', '', '', 700, '']])
+        save(DataImport.INVOICES, [['بيع', 'OLD-5', '2025-12-01', 'عميل الشاشة', '', 700, 0, '']])
+        p = Partner.objects.get(name='عميل الشاشة')
+        login(self.client, self.w.admin)
+        r = self.client.get(reverse('partners:aging_report') + f'?partner={p.pk}')
+        self.assertContains(r, 'OLD-5')
+        self.assertContains(r, 'البرنامج القديم')
+        self.assertContains(r, reverse('partners:legacy_invoice_detail', args=[LegacyInvoice.objects.get().pk]))

@@ -48,8 +48,9 @@
             <thead><tr><th>الفاتورة</th><th>التاريخ</th><th>الاستحقاق</th><th>الآجل</th><th>مرتجع</th><th>مسدّد (تسويات)</th><th>المتبقي</th><th>متأخرة</th></tr></thead>
             <tbody>
                 {% for r in detail.rows %}
-                <tr><td><a href="{% url 'invoicing:invoice_detail' r.invoice.id %}">{{ r.invoice.invoice_number }}</a></td>
-                    <td>{{ r.invoice.date|date:"Y-m-d" }}</td><td>{{ r.due|date:"Y-m-d" }}</td>
+                <tr><td>{% if r.legacy %}<a href="{% url 'partners:legacy_invoice_detail' r.legacy.id %}">{{ r.number }}</a> <span class="sub" style="display:inline;">البرنامج القديم</span>
+                        {% else %}<a href="{% url 'invoicing:invoice_detail' r.invoice.id %}">{{ r.invoice.invoice_number }}</a>{% endif %}</td>
+                    <td>{% if r.legacy %}{{ r.date|date:"Y-m-d" }}{% else %}{{ r.invoice.date|date:"Y-m-d" }}{% endif %}</td><td>{{ r.due|date:"Y-m-d" }}</td>
                     <td>{{ r.credit|floatformat:"2g" }}</td><td>{{ r.returned|floatformat:"2g" }}</td>
                     <td>{{ r.allocated|floatformat:"2g" }}</td>
                     <td><strong>{{ r.outstanding|floatformat:"2g" }}</strong></td>

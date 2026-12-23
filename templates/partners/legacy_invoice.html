@@ -31,6 +31,7 @@
         <h1>🗄️ {{ title }}</h1>
         <div class="lg-grid">
             <div><span>التاريخ</span><b>{{ inv.date|date:'Y-m-d' }}</b></div>
+            {% if inv.kind == 'SALE' or inv.kind == 'PURCHASE' %}<div><span>الاستحقاق</span><b>{{ inv.due|date:'Y-m-d' }}</b></div>{% endif %}
             <div><span>العميل / المورد</span><b>{% if inv.partner %}{{ inv.partner.name }}{% else %}{{ inv.partner_name|default:'نقدي' }}{% endif %}</b></div>
             <div><span>الإجمالي</span><b class="num">{{ inv.total|money }}</b></div>
             <div><span>المدفوع</span><b class="num">{{ inv.paid|money }}</b></div>

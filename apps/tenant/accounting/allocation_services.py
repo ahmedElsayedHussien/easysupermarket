@@ -655,9 +655,70 @@ def assert_credit_floor(invoice, new_credit, partner_changed=False):
 AGE_BUCKETS = [(0, 30, '0-30 يوم'), (31, 60, '31-60 يوم'), (61, 90, '61-90 يوم'), (91, None, 'أكتر من 90')]
 
 
+def add_legacy_rows(data, kind, as_of=None):
+    """The old program's invoices still owed (partners.LegacyInvoice, moved in with the opening balance) as rows of
+    ``data`` (open_invoices' result), in place. They have no allocation of their own, so:
+
+    * what the partner owes beyond its open invoices (``not_on_invoices``: the opening balance, net of anything booked
+      on it since) is laid on them, the newest first — an older one is taken as paid first;
+    * what was paid and never settled on an invoice (``on_account``) then pays them, the oldest first.
+
+    The balance is unchanged (open_total + legacy − on_account + not_on_invoices); a row carries ``legacy`` (the
+    LegacyInvoice) and ``invoice`` None."""
+    from apps.tenant.partners.models import LegacyInvoice
+    if not data:
+        return data
+    qs = (LegacyInvoice.objects.filter(partner_id__in=list(data), kind=kind, data_import__reverted_at__isnull=True,
+                                       total__gt=F('paid'))
+          .select_related('partner').order_by('date', 'id'))
+    if as_of is not None:
+        qs = qs.filter(date__lte=as_of)
+    by_partner = {}
+    for inv in qs:
+        by_partner.setdefault(inv.partner_id, []).append(inv)
+    today = as_of or timezone.localdate()
+    for pid, invoices in by_partner.items():
+        d = data[pid]
+        left = d['not_on_invoices']
+        pieces = []
+        for inv in reversed(invoices):                        # the newest first
+            if left <= 0:
+                break
+            take = min(money(inv.remaining), left)
+            pieces.append([inv, take])
+            left -= take
+        if not pieces:
+            continue
+        pieces.reverse()
+        pay = min(d['on_account'], sum((t for _, t in pieces), ZERO))
+        paid_on_them = pay
+        for piece in pieces:                                  # the oldest paid first
+            used = min(piece[1], pay)
+            piece[1] -= used
+            pay -= used
+        rows = []
+        for inv, outstanding in pieces:
+            if outstanding <= 0:
+                continue
+            due = inv.due()
+            status = status_of(inv.total, outstanding)
+            rows.append({'invoice': None, 'legacy': inv, 'number': inv.number, 'date': inv.date,
+                         'credit': inv.total, 'returned': ZERO, 'allocated': inv.total - outstanding,
+                         'paid': inv.total - outstanding, 'outstanding': outstanding, 'due': due,
+                         'days_overdue': max((today - due).days, 0), 'status': status,
+                         'status_label': STATUS_LABELS[status]})
+        d['rows'] = sorted(d['rows'] + rows, key=lambda r: (r['invoice'].date if r['invoice'] else r['date'],
+                                                             r['invoice'] is not None))
+        d['open_total'] += sum((r['outstanding'] for r in rows), ZERO)
+        d['on_account'] -= paid_on_them
+        d['not_on_invoices'] = left
+    return data
+
+
 def aging(partners, kind, as_of=None):
-    """Per partner: open total split into age buckets (by days past the due date), with «تحت الحساب»."""
-    data = open_invoices(partners, kind, as_of=as_of)
+    """Per partner: open total split into age buckets (by days past the due date), with «تحت الحساب» — the old
+    program's invoices still owed included (add_legacy_rows)."""
+    data = add_legacy_rows(open_invoices(partners, kind, as_of=as_of), kind, as_of=as_of)
     result = []
     for pid, d in data.items():
         if d['open_total'] <= 0 and d['not_on_invoices'] == 0 and d['on_account'] <= 0:

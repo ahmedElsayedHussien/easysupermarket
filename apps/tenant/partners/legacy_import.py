@@ -7,7 +7,7 @@ can be undone.
   Dr/Cr against 3999 — the same as a card typed by hand);
 * expense types: expense accounts under a group of the chart of accounts (5200 by default);
 * the year's invoices: a read-only archive (LegacyInvoice) — no stock, no entry, no balance: what was left on
-  them is in the partner's opening balance.
+  them is in the partner's opening balance, and the aging report shows it on them (allocation_services.aging).
 
 Products are moved by the products import (inventory.product_bulk_import), which also books their opening stock.
 A file with a wrong row is not saved at all: the user fixes the sheet and uploads it again.
@@ -74,6 +74,7 @@ INVOICE_COLUMNS = [
     ('number', 'رقم الفاتورة *', True, 'رقمها في البرنامج القديم.'),
     ('date', 'التاريخ *', True, 'تاريخ إكسيل، أو 2026-01-31، أو 31/01/2026.'),
     ('partner', 'العميل / المورد', False, 'زي ما اسمه في البرنامج بالظبط (انقل العملاء والموردين الأول) — فاضي = نقدي.'),
+    ('due_date', 'تاريخ الاستحقاق', False, 'فاضي = من مدة سداد العميل / المورد — بيحدد الفاتورة متأخرة قد إيه في أعمار الديون.'),
     ('total', 'الإجمالي *', True, 'صافي الفاتورة.'),
     ('paid', 'المدفوع', False, 'اللي اتدفع منها — فاضي = 0.'),
     ('notes', 'ملاحظات', False, ''),
@@ -109,8 +110,8 @@ EXAMPLES = {
     DataImport.SUPPLIERS: [['شركة النور للأغذية', '0221112223', '01005556667', 'العبور', '987654321', 'نعم', 45, 30000, ''],
                            ['مخازن الحرمين', '', '01223334445', 'المنصورة', '', 'لا', 0, -1500, '']],
     DataImport.EXPENSE_TYPES: [['إيجار المحل', ''], ['نقل وشحن', '5300']],
-    DataImport.INVOICES: [['بيع', 'S-1001', '2026-01-05', 'محمد أحمد للتجارة', 3420, 3420, ''],
-                          ['شراء', 'P-220', '2026-01-07', 'شركة النور للأغذية', 15000, 10000, 'باقي 5000']],
+    DataImport.INVOICES: [['بيع', 'S-1001', '2026-01-05', 'محمد أحمد للتجارة', '', 3420, 3420, ''],
+                          ['شراء', 'P-220', '2026-01-07', 'شركة النور للأغذية', '2026-02-20', 15000, 10000, 'باقي 5000']],
 }
 LINE_EXAMPLES = [['بيع', 'S-1001', 'أرز 1 كجم', 20, 36, 720], ['بيع', 'S-1001', 'سكر 1 كجم', 100, 27, 2700]]
 
@@ -436,6 +437,11 @@ def plan_invoices(rows, lines):
         if not r['number']:
             errors.append('رقم الفاتورة فاضي.')
         r['date'] = _date(rec.get('date'), errors)
+        r['due_date'] = None
+        if rec.get('due_date') is not None and norm(rec.get('due_date')):
+            r['due_date'] = _date(rec.get('due_date'), errors)
+            if r['due_date'] and r['date'] and r['due_date'] < r['date']:
+                errors.append('تاريخ الاستحقاق قبل تاريخ الفاتورة.')
         r['partner_name'] = norm(rec.get('partner'))[:300]
         r['partner'] = None
         if r['partner_name'] and r['kind']:
@@ -590,7 +596,8 @@ def _save_expense_types(plan):
 def _save_invoices(plan, imp):
     rows = [r for r in plan['rows'] if r['action'] == NEW]
     invoices = LegacyInvoice.objects.bulk_create([
-        LegacyInvoice(data_import=imp, kind=r['kind'], number=r['number'], date=r['date'], partner=r['partner'],
+        LegacyInvoice(data_import=imp, kind=r['kind'], number=r['number'], date=r['date'], due_date=r['due_date'],
+                      partner=r['partner'],
                       partner_name=r['partner_name'], total=r['total'], paid=r['paid'], notes=r['notes_text'])
         for r in rows], batch_size=1000)
     LegacyInvoiceLine.objects.bulk_create([
