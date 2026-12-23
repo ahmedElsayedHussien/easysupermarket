@@ -18,7 +18,8 @@
         }
         * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
         html, body { margin: 0; background: var(--bg); color: var(--ink); font-family: "Segoe UI", Tahoma, "Noto Sans Arabic", sans-serif; }
-        body { padding-bottom: calc(74px + env(safe-area-inset-bottom)); }
+        /* --nav-h: the bottom bar's real height (set by the script below), so nothing hides under it */
+        body { padding-bottom: calc(var(--nav-h, calc(66px + env(safe-area-inset-bottom))) + 8px); }
         .top { position: sticky; top: 0; z-index: 10; background: var(--accent); color: var(--accent-ink); padding: .7rem 1rem; display: flex; align-items: center; gap: .6rem; }
         .top h1 { font-size: 1.05rem; margin: 0; font-weight: 800; flex: 1; }
         .top .back { color: var(--accent-ink); text-decoration: none; font-weight: 800; font-size: .9rem; background: rgba(0,0,0,.18); border-radius: 10px; padding: .4rem .75rem; white-space: nowrap; }
@@ -56,7 +57,7 @@
         .msg { border-radius: 12px; padding: .7rem .9rem; font-weight: 700; font-size: .9rem; }
         .msg.success { background: rgba(18,146,79,.12); color: var(--ok); }
         .msg.error { background: rgba(214,40,57,.12); color: var(--bad); }
-        nav.bottom { position: fixed; bottom: 0; inset-inline: 0; background: var(--card); border-top: 1px solid var(--line); display: grid; grid-template-columns: repeat(5, 1fr); padding-bottom: env(safe-area-inset-bottom); z-index: 20; }
+        nav.bottom { position: fixed; bottom: 0; inset-inline: 0; background: var(--card); border-top: 1px solid var(--line); display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding-bottom: env(safe-area-inset-bottom); z-index: 20; }
         nav.bottom a { text-decoration: none; color: var(--muted); text-align: center; padding: .45rem 0 .5rem; font-size: .72rem; font-weight: 700; }
         nav.bottom a span { display: block; font-size: 1.35rem; }
         nav.bottom a.on { color: var(--accent); }
@@ -126,6 +127,15 @@
         <a href="{% url 'invoicing:rep_app_loading' %}" class="{% if tab == 'orders' %}on{% endif %}"><span>📋</span>الطلبات</a>
     </nav>
     <script>
+    // the bottom bar's real height in --nav-h (it grows with the safe area and the font size of the phone)
+    (function () {
+        var nav = document.querySelector('nav.bottom');
+        if (!nav) return;
+        function size() { document.documentElement.style.setProperty('--nav-h', nav.offsetHeight + 'px'); }
+        size();
+        window.addEventListener('resize', size);
+        window.addEventListener('load', size);
+    })();
     function csrf() { return document.querySelector('meta[name="csrf-token"]').content; }
     function money(v) { return (Math.round(parseFloat(v || 0) * 100) / 100).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}); }
     function esc(t) { var d = document.createElement('div'); d.textContent = t == null ? '' : String(t); return d.innerHTML; }

@@ -23,7 +23,7 @@
     .results { max-height: 280px; overflow: auto; -webkit-overflow-scrolling: touch; }
     .chips { display: flex; gap: .35rem; overflow-x: auto; padding: .5rem 0 .2rem; scrollbar-width: none; }
     .chips::-webkit-scrollbar { display: none; }
-    .chips button { flex: 0 0 auto; min-height: 36px; padding: 0 .8rem; border-radius: 999px; border: 1px solid var(--line); background: var(--chip); color: var(--ink); font-weight: 700; font-family: inherit; font-size: .8rem; }
+    .chips button { flex: 0 0 auto; min-height: 40px; padding: 0 .8rem; border-radius: 999px; border: 1px solid var(--line); background: var(--chip); color: var(--ink); font-weight: 700; font-family: inherit; font-size: .8rem; }
     .chips button.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
     .plist { max-height: 46vh; overflow: auto; -webkit-overflow-scrolling: touch; margin-top: .3rem; }
     .prod { display: flex; align-items: center; gap: .6rem; padding: .6rem 0; border-bottom: 1px solid var(--line); }
@@ -45,19 +45,19 @@
     .line .money { margin-inline-start: auto; text-align: left; }
     .line .money b { display: block; font-size: 1.02rem; }
     .line .sub { display: flex; gap: .5rem; align-items: center; margin-top: .4rem; font-size: .8rem; color: var(--muted); }
-    .line .sub input { width: 78px; min-height: 38px; padding: .3rem; text-align: center; }
+    .line .sub input { width: 78px; min-height: 42px; padding: .3rem; text-align: center; }
     .x { background: none; border: 0; color: var(--bad); font-size: 1.25rem; min-width: 44px; min-height: 44px; margin: -.5rem -.5rem 0 0; }
     .warn-line { color: var(--bad); font-size: .78rem; font-weight: 700; margin-top: .3rem; }
     .sumrow { display: flex; justify-content: space-between; padding: .3rem 0; font-size: .9rem; }
     .sumrow.total { font-size: 1.15rem; font-weight: 900; border-top: 1px dashed var(--line); margin-top: .3rem; padding-top: .55rem; }
-    .bar { position: sticky; bottom: calc(66px + env(safe-area-inset-bottom)); z-index: 15; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: .65rem .75rem; box-shadow: 0 -6px 22px rgba(0,0,0,.1); }
+    .bar { position: sticky; bottom: var(--nav-h, calc(66px + env(safe-area-inset-bottom))); z-index: 15; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: .65rem .75rem; box-shadow: 0 -6px 22px rgba(0,0,0,.1); }
     .bar .row { gap: .6rem; }
     .bar .big { font-size: 1.45rem; font-weight: 900; line-height: 1.1; }
     .bar .save { width: auto; padding: 0 1.3rem; min-height: 54px; font-size: 1.02rem; }
     body.is-return .bar .save { background: var(--bad); }
     body.is-return .bar { border-color: var(--bad); }
     .dt { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-    .dt button { min-width: 40px; min-height: 38px; border: 0; background: var(--chip); color: var(--muted); font-weight: 900; font-family: inherit; }
+    .dt button { min-width: 44px; min-height: 42px; border: 0; background: var(--chip); color: var(--muted); font-weight: 900; font-family: inherit; }
     .dt button.on { background: var(--ink); color: var(--bg); }
     .pricebox { display: flex; gap: .4rem; align-items: center; margin-top: .45rem; font-size: .8rem; color: var(--muted); }
     .pricebox input { width: 110px; min-height: 40px; padding: .3rem .5rem; text-align: center; font-weight: 800; }
@@ -96,7 +96,7 @@
         <label for="custQ">👤 العميل <span class="muted" id="custHint">(سيبه فاضي للبيع النقدي)</span></label>
         <input id="custQ" type="search" placeholder="ابحث باسم العميل أو موبايله…" autocomplete="off" enterkeyhint="search">
         <div id="custResults" class="results list"></div>
-        <a class="muted" href="{% url 'invoicing:rep_app_customers' %}#new" style="display:inline-block; margin-top:.4rem;">➕ عميل جديد</a>
+        <a class="muted" href="{% url 'invoicing:rep_app_customers' %}#new" style="display:inline-flex; align-items:center; min-height:44px; margin-top:.2rem;">➕ عميل جديد</a>
     </div>
 </div>
 
