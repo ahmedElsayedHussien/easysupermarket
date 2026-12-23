@@ -53,6 +53,7 @@
         {% if modules_on.sales_reps %}<button class="dash-tab" onclick="location.href='{% url 'core:rep_credit_limits' %}'">🚚 حدود آجل المناديب</button>{% endif %}
         {% if modules_on.einvoicing %}<button class="dash-tab" onclick="location.href='{% url 'einvoicing:invoice_approval_list' %}'">📤 إرسال للضرائب</button>{% endif %}
         <button class="dash-tab" onclick="location.href='{% url 'core:system_settings' %}'">⚙️ إعدادات النظام</button>
+        <button class="dash-tab" onclick="location.href='{% url 'partners:data_import' %}'">📦 نقل البيانات</button>
         {% if modules_on.einvoicing %}<button class="dash-tab" onclick="location.href='{% url 'einvoicing:tax_settings' %}'">🧾 إعدادات الضرائب</button>{% endif %}
         <button class="dash-tab active">📈 لوحة المدير</button>
     </div>

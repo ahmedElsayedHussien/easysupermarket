@@ -505,6 +505,7 @@ def partner_ledger(request, pk):
         'title': f'كشف حساب: {partner.name}',
         'company_name': company_name,
         'print_all': print_all,
+        'legacy_invoices_count': partner.legacy_invoices.filter(data_import__reverted_at__isnull=True).count(),
     }
     return render(request, 'partners/ledger.html', context)
 

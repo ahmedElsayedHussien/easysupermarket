@@ -1,0 +1,204 @@
+{% extends "base.html" %}
+{% load i18n user_tags %}
+
+{% block title %}{{ title }}{% endblock %}
+
+{% block extra_css %}
+<style>
+.di { max-width: 1200px; margin: 0 auto; display: flex; flex-direction: column; gap: 1rem; }
+.di-panel { background: var(--bg-card); border: 1px solid var(--border-default); border-radius: 12px; padding: 1rem 1.1rem; }
+.di-panel h1 { font-size: 1.3rem; font-weight: 800; color: var(--text-primary); margin: 0; }
+.di-panel h2 { font-size: 1.05rem; font-weight: 800; color: var(--text-primary); margin: 0 0 .6rem; }
+.di-help { color: var(--text-muted); font-size: .86rem; margin: .35rem 0 0; line-height: 1.7; }
+.di-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: .8rem; }
+.di-card { background: var(--bg-secondary); border: 1px solid var(--border-default); border-radius: 10px; padding: .85rem; display: flex; flex-direction: column; gap: .5rem; }
+.di-card h3 { font-size: .98rem; font-weight: 800; color: var(--text-primary); margin: 0; }
+.di-card p { color: var(--text-muted); font-size: .8rem; margin: 0; line-height: 1.6; flex: 1; }
+.di-card label { font-size: .76rem; font-weight: 700; color: var(--text-muted); }
+.di input[type=date], .di input[type=file] { width: 100%; background: var(--bg-input); border: 1px solid var(--border-bright);
+    color: var(--text-primary); border-radius: 6px; padding: .35rem .45rem; font-size: .84rem; }
+.di-btn { display: inline-flex; align-items: center; justify-content: center; gap: .3rem; min-height: 38px; padding: .4rem .85rem; border-radius: 8px;
+    border: 1px solid var(--border-bright); background: var(--bg-card); color: var(--text-primary); font-weight: 700; font-size: .84rem; cursor: pointer; text-decoration: none; }
+.di-btn.primary { background: var(--neon-orange); border-color: var(--neon-orange); color: #fff; }
+.di-step { display: inline-flex; width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--neon-orange); color: #fff; font-weight: 800; align-items: center; justify-content: center; font-size: .8rem; margin-left: .35rem; }
+.di-table-wrap { overflow-x: auto; }
+.di-table { width: 100%; border-collapse: collapse; font-size: .83rem; }
+.di-table th { text-align: right; color: var(--text-muted); font-weight: 700; font-size: .76rem; padding: .45rem .4rem; border-bottom: 1px solid var(--border-bright); white-space: nowrap; }
+.di-table td { padding: .4rem; border-bottom: 1px solid var(--border-default); color: var(--text-primary); vertical-align: top; }
+.chips { display: flex; flex-wrap: wrap; gap: .4rem; }
+.chip { font-size: .8rem; font-weight: 700; padding: .2rem .65rem; border-radius: 999px; background: var(--bg-secondary); color: var(--text-muted); }
+.chip b { color: var(--text-primary); }
+.act { font-size: .72rem; font-weight: 800; padding: .1rem .5rem; border-radius: 999px; white-space: nowrap; }
+.act-new { background: rgba(46,213,115,.15); color: var(--neon-green); }
+.act-update { background: rgba(56,189,248,.15); color: var(--neon-blue); }
+.act-skip { background: rgba(148,163,184,.18); color: var(--text-muted); }
+.act-error { background: rgba(255,71,87,.15); color: var(--neon-red); }
+.err { color: var(--neon-red); font-size: .78rem; font-weight: 700; display: block; }
+.note { color: var(--neon-gold); font-size: .76rem; font-weight: 600; display: block; }
+.di-warn { background: rgba(251,191,36,.12); border: 1px solid rgba(251,191,36,.4); color: var(--neon-gold); border-radius: 8px; padding: .55rem .8rem; font-size: .85rem; font-weight: 600; }
+.di-bad { background: rgba(255,71,87,.1); border: 1px solid rgba(255,71,87,.45); color: var(--neon-red); border-radius: 8px; padding: .55rem .8rem; font-size: .86rem; font-weight: 700; }
+.muted { color: var(--text-muted); font-size: .78rem; }
+.num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="di">
+    <div class="di-panel">
+        <h1>📦 {{ title }}</h1>
+        <p class="di-help">
+            نزّل قالب كل نوع، انسخ فيه البيانات من البرنامج القديم، وارفعه: هتشوف كل صف هيحصل فيه إيه قبل ما يتحفظ أي حاجة.
+            الأرصدة بتدخل كأرصدة افتتاحية في يوم بداية الشغل على البرنامج، وفواتير السنة بتدخل أرشيف للعرض بس
+            (مش بتحرّك مخزون ولا قيود). أي نقل تقدر تتراجع عنه من الجدول اللي تحت طول ما محصلش عليه شغل.
+        </p>
+        <p class="di-help"><b>الترتيب:</b> الأصناف ← العملاء ← الموردين ← أنواع المصروفات ← أرشيف الفواتير (الأرشيف محتاج العملاء والموردين يكونوا اتنقلوا).</p>
+    </div>
+
+    {% if plan %}
+    <form method="post" class="di-panel">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="confirm">
+        <input type="hidden" name="kind" value="{{ kind }}">
+        <input type="hidden" name="token" value="{{ token }}">
+        <input type="hidden" name="file_name" value="{{ file_name }}">
+        {% if opening_date %}<input type="hidden" name="opening_date" value="{{ opening_date|date:'Y-m-d' }}">{% endif %}
+        <h2>المعاينة: {{ kind_title }} — {{ file_name }}</h2>
+        <div class="chips">
+            <span class="chip">🆕 جديد <b>{{ plan.counts.new }}</b></span>
+            {% if plan.counts.update %}<span class="chip">🔄 هيتحدّث <b>{{ plan.counts.update }}</b></span>{% endif %}
+            {% if plan.counts.skip %}<span class="chip">⏭ موجود قبل كده <b>{{ plan.counts.skip }}</b></span>{% endif %}
+            {% if plan.counts.error %}<span class="chip" style="color:var(--neon-red);">✖ غلط <b style="color:var(--neon-red);">{{ plan.counts.error }}</b></span>{% endif %}
+            {% if opening_date %}<span class="chip">📅 تاريخ الأرصدة <b>{{ opening_date|date:'Y-m-d' }}</b></span>{% endif %}
+            {% if plan.opening_debit %}<span class="chip">مدين (عليهم) <b class="num">{{ plan.opening_debit|money }}</b></span>{% endif %}
+            {% if plan.opening_credit %}<span class="chip">دائن (ليهم) <b class="num">{{ plan.opening_credit|money }}</b></span>{% endif %}
+            {% if plan.lines_count %}<span class="chip">سطور أصناف <b>{{ plan.lines_count }}</b></span>{% endif %}
+        </div>
+
+        {% if not plan.ok %}
+        <div class="di-bad" style="margin-top:.7rem;">
+            في {{ plan.counts.error|add:plan.counts.line_errors }} صف غلط (الأحمر تحت) — مفيش حاجة هتتحفظ. صلّحهم في الملف وارفعه تاني.
+        </div>
+        {% elif plan.counts.new or plan.counts.update %}
+        <div class="di-warn" style="margin-top:.7rem;">
+            {% if kind == 'CUSTOMERS' or kind == 'SUPPLIERS' %}كل {% if kind == 'CUSTOMERS' %}عميل{% else %}مورد{% endif %} جديد ليه رصيد هيتعمل له قيد رصيد افتتاحي بتاريخ {{ opening_date|date:'Y-m-d' }} (قصاد «أرصدة افتتاحية»).
+            {% elif kind == 'INVOICES' %}الفواتير دي للعرض بس في الأرشيف وكشف العميل — مش هتغيّر أي رصيد ولا مخزون.
+            {% else %}كل نوع جديد هيتعمل له حساب مصروف في شجرة الحسابات.{% endif %}
+        </div>
+        {% endif %}
+
+        {% if plan.line_errors %}
+        <div class="di-table-wrap" style="margin-top:.7rem;">
+            <table class="di-table">
+                <thead><tr><th>صف في شيت «الأصناف»</th><th>المشكلة</th></tr></thead>
+                <tbody>{% for e in plan.line_errors|slice:":100" %}<tr><td>{{ e.row }}</td><td>{% for m in e.errors %}<span class="err">{{ m }}</span>{% endfor %}</td></tr>{% endfor %}</tbody>
+            </table>
+        </div>
+        {% endif %}
+
+        <div class="di-table-wrap" style="margin-top:.8rem;">
+            <table class="di-table">
+                <thead><tr>
+                    <th>الصف</th>
+                    {% if kind == 'INVOICES' %}<th>النوع</th><th>الرقم</th><th>التاريخ</th><th>العميل / المورد</th><th>الإجمالي</th><th>المدفوع</th><th>أصناف</th>
+                    {% elif kind == 'EXPENSE_TYPES' %}<th>نوع المصروف</th><th>تحت مجموعة</th>
+                    {% else %}<th>الاسم</th><th>التليفون / الموبايل</th><th>الرقم الضريبي</th><th>مدة السداد</th><th>الرصيد الافتتاحي</th>{% endif %}
+                    <th>الحالة</th>
+                </tr></thead>
+                <tbody>
+                {% for r in plan.shown %}
+                <tr>
+                    <td>{{ r.row }}</td>
+                    {% if kind == 'INVOICES' %}
+                    <td>{{ r.kind_label }}</td><td>{{ r.number }}</td><td>{{ r.date|date:'Y-m-d' }}</td>
+                    <td>{{ r.partner_name|default:'نقدي' }}</td>
+                    <td class="num">{{ r.total|money }}</td><td class="num">{{ r.paid|money }}</td><td>{{ r.lines|length }}</td>
+                    {% elif kind == 'EXPENSE_TYPES' %}
+                    <td>{{ r.name }}</td><td>{% if r.group %}{{ r.group.code }} - {{ r.group.name }}{% endif %}</td>
+                    {% else %}
+                    <td>{{ r.name }}</td><td>{{ r.phone }} {{ r.mobile }}</td><td>{{ r.tax_id }}</td><td>{{ r.terms }}</td>
+                    <td class="num">{% if r.opening %}{{ r.opening|money }} <span class="muted">({{ r.side_label }})</span>{% else %}—{% endif %}</td>
+                    {% endif %}
+                    <td><span class="act act-{{ r.action }}">{{ r.action_label }}</span>
+                        {% for e in r.errors %}<span class="err">{{ e }}</span>{% endfor %}
+                        {% for n in r.notes %}<span class="note">{{ n }}</span>{% endfor %}</td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+            {% if plan.hidden %}<p class="muted">و{{ plan.hidden }} صف كمان مش معروضين (كلهم سليمين).</p>{% endif %}
+        </div>
+        <div style="margin-top:.9rem; display:flex; gap:.6rem; flex-wrap:wrap;">
+            {% if plan.ok %}{% if plan.counts.new or plan.counts.update %}
+            <button class="di-btn primary" onclick="this.disabled=true; this.form.submit();">💾 انقل {{ plan.counts.new|add:plan.counts.update }} صف</button>
+            {% endif %}{% endif %}
+            <a class="di-btn" href="{% url 'partners:data_import' %}">إلغاء</a>
+        </div>
+    </form>
+    {% endif %}
+
+    <div class="di-panel">
+        <h2>القوالب</h2>
+        <div class="di-cards">
+            <div class="di-card">
+                <h3><span class="di-step">1</span>الأصناف ورصيد المخزن</h3>
+                <p>الاسم، الباركود، سعر البيع والتكلفة، والكمية في كل مخزن — الكمية بتدخل رصيد أول المدة بقيمتها.</p>
+                <a class="di-btn" href="{% url 'inventory:product_template_download' %}">⬇️ قالب الأصناف</a>
+                <a class="di-btn primary" href="{% url 'inventory:product_bulk_import' %}">⬆️ شاشة نقل الأصناف</a>
+            </div>
+            {% for k, label in kinds %}
+            <form method="post" enctype="multipart/form-data" class="di-card">
+                {% csrf_token %}
+                <input type="hidden" name="kind" value="{{ k }}">
+                <input type="hidden" name="action" value="upload">
+                <h3><span class="di-step">{{ forloop.counter|add:1 }}</span>{{ label }}</h3>
+                <p>{% if k == 'CUSTOMERS' %}بياناتهم وحد الائتمان ومدة السداد، ورصيد كل عميل يوم البداية (عليه / ليه).
+                   {% elif k == 'SUPPLIERS' %}بياناتهم ومدة السداد، ورصيد كل مورد يوم البداية (ليه / عليه).
+                   {% elif k == 'EXPENSE_TYPES' %}أنواع المصروفات اللي عندك (إيجار، كهرباء، نقل…) — كل نوع بيبقى حساب مصروف تختاره في شاشة المصروفات.
+                   {% else %}فواتير البيع والشراء والمرتجعات بتاعة السنة (وأصنافها لو عايز) — أرشيف تشوفه من كشف العميل.{% endif %}</p>
+                <a class="di-btn" href="{% url 'partners:data_import_template' k %}">⬇️ قالب {{ label }}</a>
+                {% if k == 'CUSTOMERS' or k == 'SUPPLIERS' %}
+                <label>تاريخ الأرصدة الافتتاحية (يوم بداية الشغل)</label>
+                <input type="date" name="opening_date" value="{{ today|date:'Y-m-d' }}" required>
+                {% endif %}
+                <label>الملف بعد ما تملاه</label>
+                <input type="file" name="file" accept=".xlsx,.xlsm" required>
+                <button class="di-btn primary">معاينة ←</button>
+            </form>
+            {% endfor %}
+        </div>
+    </div>
+
+    <div class="di-panel">
+        <h2>عمليات النقل اللي فاتت</h2>
+        {% if imports %}
+        <div class="di-table-wrap">
+        <table class="di-table">
+            <thead><tr><th>النوع</th><th>الملف</th><th>جديد</th><th>اتكمّل</th><th>متساب</th><th>تاريخ الأرصدة</th><th>بواسطة</th><th>الوقت</th><th></th></tr></thead>
+            <tbody>
+            {% for imp in imports %}
+            <tr>
+                <td>{{ imp.get_kind_display }}</td>
+                <td>{{ imp.file_name }}</td>
+                <td>{{ imp.created_count }}</td>
+                <td>{{ imp.updated_count }}</td>
+                <td>{{ imp.skipped_count }}</td>
+                <td>{{ imp.opening_date|date:'Y-m-d'|default:'—' }}</td>
+                <td>{{ imp.created_by|display_name }}</td>
+                <td>{{ imp.created_at|date:'Y-m-d H:i' }}</td>
+                <td>
+                    {% if imp.reverted_at %}<span class="muted">اتلغى {{ imp.reverted_at|date:'Y-m-d' }}</span>
+                    {% else %}
+                    <form method="post" action="{% url 'partners:data_import_undo' imp.pk %}" onsubmit="return confirm('تتراجع عن النقل ده؟ اللي اتضاف هيتمسح (وقيود الأرصدة الافتتاحية هتتعكس)، واللي اتكمّل هيرجع زي ما كان.');">
+                        {% csrf_token %}<button class="di-btn">↩ تراجع</button>
+                    </form>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        </div>
+        {% else %}<p class="muted">لسه مفيش عمليات نقل.</p>{% endif %}
+    </div>
+</div>
+{% endblock %}

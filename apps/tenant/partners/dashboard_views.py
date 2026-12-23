@@ -194,5 +194,12 @@ def partners_dashboard(request):
         'new_customers_month': Partner.objects.filter(
             partner_type__in=[Partner.CUSTOMER, Partner.BOTH], created_at__date__gte=month_start).count()
         if hasattr(Partner, 'created_at') else None,
+        'has_legacy_invoices': _has_legacy_invoices(),
     }
     return render(request, 'partners/dashboard.html', context)
+
+
+def _has_legacy_invoices(partner=None):
+    from .models import LegacyInvoice
+    qs = LegacyInvoice.objects.filter(data_import__reverted_at__isnull=True)
+    return (qs.filter(partner=partner) if partner is not None else qs).exists()

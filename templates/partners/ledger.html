@@ -100,6 +100,7 @@
             📊 تصدير Excel احترافي
         </a>
         <a href="{% url 'partners:partner_invoices_statement' partner.id %}" class="btn btn-secondary" style="font-weight:700;">🧾 كشف الفواتير</a>
+        {% if legacy_invoices_count %}<a href="{% url 'partners:legacy_invoice_list' %}?partner={{ partner.id }}" class="btn btn-secondary" style="font-weight:700;">🗄️ فواتيره في البرنامج القديم ({{ legacy_invoices_count }})</a>{% endif %}
         <button onclick="window.print()" class="btn btn-secondary" style="font-weight:700;">
             🖨️ طباعة
         </button>

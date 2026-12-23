@@ -93,6 +93,8 @@ SECTIONS = [
         ('partners.add_partner', 'إضافة عميل / مورد'),
         ('partners.change_partner', 'تعديل بيانات عميل / مورد'),
         ('partners.suspend_partner', 'إيقاف عميل عن البيع / مورد عن الشراء وإلغاء الإيقاف (بسبب، وبيتسجل)'),
+        ('partners.import_legacy_data', 'نقل البيانات من برنامج تاني: العملاء والموردين بأرصدتهم الافتتاحية، أنواع '
+                                        'المصروفات، وأرشيف الفواتير القديمة (من إكسيل، والتراجع عنه)'),
         ('pricing.view_customersector', 'عرض قطاعات العملاء'),
         ('pricing.add_customersector', 'إضافة قطاع عملاء'),
         ('pricing.change_customersector', 'تعديل قطاع عملاء'),
@@ -295,7 +297,7 @@ _ACCOUNTANT = ([p for p in ALL_PERMS if p.startswith('accounting.') and '.delete
 _SALES_REP = ['invoicing.use_rep_app', 'partners.add_partner']
 _ADMIN_ONLY = {'core.view_systemsetting', 'core.view_auditlog', 'accounting.add_fiscalyearclose',
                'accounting.change_accountmapping', 'accounting.reopen_periodclose', 'core.add_branch', 'core.change_branch', 'core.delete_branch',
-               'einvoicing.change_taxintegrationsettings'}
+               'einvoicing.change_taxintegrationsettings', 'partners.import_legacy_data'}
 _MANAGER = [p for p in ALL_PERMS if p not in _ADMIN_ONLY and p not in _NO_DEFAULT]
 
 ROLE_DEFAULTS = {

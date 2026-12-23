@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% load user_tags %}
+
+{% block title %}{{ title }}{% endblock %}
+
+{% block extra_css %}
+<style>
+.lg { max-width: 1200px; margin: 0 auto; display: flex; flex-direction: column; gap: 1rem; }
+.lg-panel { background: var(--bg-card); border: 1px solid var(--border-default); border-radius: 12px; padding: 1rem 1.1rem; }
+.lg-panel h1 { font-size: 1.25rem; font-weight: 800; color: var(--text-primary); margin: 0; }
+.lg-help { color: var(--text-muted); font-size: .84rem; margin: .35rem 0 0; }
+.lg-filters { display: flex; flex-wrap: wrap; gap: .6rem; align-items: flex-end; }
+.lg-filters label { display: block; font-size: .76rem; font-weight: 700; color: var(--text-muted); margin-bottom: .2rem; }
+.lg-filters input, .lg-filters select { background: var(--bg-input); border: 1px solid var(--border-bright); color: var(--text-primary);
+    border-radius: 6px; padding: .35rem .45rem; font-size: .85rem; min-height: 36px; }
+.lg-btn { display: inline-flex; align-items: center; min-height: 36px; padding: .35rem .85rem; border-radius: 8px; border: 1px solid var(--border-bright);
+    background: var(--bg-secondary); color: var(--text-primary); font-weight: 700; font-size: .84rem; cursor: pointer; text-decoration: none; }
+.lg-btn.primary { background: var(--neon-orange); border-color: var(--neon-orange); color: #fff; }
+.chips { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .7rem; }
+.chip { font-size: .8rem; font-weight: 700; padding: .2rem .65rem; border-radius: 999px; background: var(--bg-secondary); color: var(--text-muted); }
+.chip b { color: var(--text-primary); }
+.lg-wrap { overflow-x: auto; }
+.lg-table { width: 100%; border-collapse: collapse; font-size: .84rem; }
+.lg-table th { text-align: right; color: var(--text-muted); font-weight: 700; font-size: .76rem; padding: .45rem .4rem; border-bottom: 1px solid var(--border-bright); white-space: nowrap; }
+.lg-table td { padding: .42rem .4rem; border-bottom: 1px solid var(--border-default); color: var(--text-primary); }
+.lg-table a { color: var(--neon-blue); font-weight: 700; text-decoration: none; }
+.num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.muted { color: var(--text-muted); font-size: .78rem; }
+.pager { display: flex; gap: .4rem; align-items: center; margin-top: .8rem; flex-wrap: wrap; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="lg">
+    <div class="lg-panel">
+        <h1>🗄️ {{ title }}{% if partner %} — {{ partner.name }}{% endif %}</h1>
+        <p class="lg-help">فواتير اتنقلت من البرنامج القديم للعرض بس: مش داخلة في أي رصيد ولا مخزون ولا تقرير — رصيد كل عميل / مورد يوم البداية في رصيده الافتتاحي.</p>
+        <form method="get" class="lg-filters" style="margin-top:.8rem;">
+            {% if partner %}<input type="hidden" name="partner" value="{{ partner.id }}">{% endif %}
+            <div><label>بحث (رقم / اسم)</label><input type="search" name="q" value="{{ q }}"></div>
+            <div><label>النوع</label>
+                <select name="kind"><option value="">الكل</option>{% for k, l in kinds %}<option value="{{ k }}" {% if k == kind %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+            <div><label>من</label><input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
+            <div><label>إلى</label><input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
+            <button class="lg-btn primary">عرض</button>
+            {% if partner %}<a class="lg-btn" href="{% url 'partners:partner_ledger' partner.id %}">📒 كشف حسابه</a>{% endif %}
+        </form>
+        <div class="chips">
+            <span class="chip">عدد الفواتير <b>{{ totals.n }}</b></span>
+            <span class="chip">الإجمالي <b class="num">{{ totals.total|money }}</b></span>
+            <span class="chip">المدفوع <b class="num">{{ totals.paid|money }}</b></span>
+        </div>
+    </div>
+
+    <div class="lg-panel lg-wrap">
+        <table class="lg-table">
+            <thead><tr><th>التاريخ</th><th>النوع</th><th>الرقم</th><th>العميل / المورد</th><th>الإجمالي</th><th>المدفوع</th><th>الباقي</th><th>أصناف</th><th>ملاحظات</th></tr></thead>
+            <tbody>
+            {% for inv in page %}
+            <tr>
+                <td class="num">{{ inv.date|date:'Y-m-d' }}</td>
+                <td>{{ inv.get_kind_display }}</td>
+                <td><a href="{% url 'partners:legacy_invoice_detail' inv.pk %}">{{ inv.number }}</a></td>
+                <td>{% if inv.partner %}<a href="?partner={{ inv.partner_id }}">{{ inv.partner.name }}</a>{% else %}{{ inv.partner_name|default:'نقدي' }}{% endif %}</td>
+                <td class="num">{{ inv.total|money }}</td>
+                <td class="num">{{ inv.paid|money }}</td>
+                <td class="num">{{ inv.remaining|money }}</td>
+                <td>{{ inv.lines_count|default:'—' }}</td>
+                <td class="muted">{{ inv.notes }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="9" class="muted">مفيش فواتير.</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        {% if page.paginator.num_pages > 1 %}
+        <div class="pager">
+            {% if page.has_previous %}<a class="lg-btn" href="?{{ query }}&page={{ page.previous_page_number }}">→ السابق</a>{% endif %}
+            <span class="muted">صفحة {{ page.number }} من {{ page.paginator.num_pages }}</span>
+            {% if page.has_next %}<a class="lg-btn" href="?{{ query }}&page={{ page.next_page_number }}">التالي ←</a>{% endif %}
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

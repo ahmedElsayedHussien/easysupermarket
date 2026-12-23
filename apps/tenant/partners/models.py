@@ -164,7 +164,8 @@ class Partner(models.Model):
         verbose_name_plural = 'الشركاء'
         ordering = ['name']
         permissions = [('change_opening_balance', 'تعديل الرصيد الافتتاحي للعميل / المورد بعد إنشائه'),
-                       ('suspend_partner', 'إيقاف عميل / مورد عن البيع والشراء وإلغاء الإيقاف')]
+                       ('suspend_partner', 'إيقاف عميل / مورد عن البيع والشراء وإلغاء الإيقاف'),
+                       ('import_legacy_data', 'نقل البيانات من برنامج تاني (إكسيل)')]
 
     def __str__(self):
         return f'{self.name} [{self.get_partner_type_display()}]'
@@ -574,3 +575,81 @@ def adjust_partner_opening_balance(partner, amount, side, date, user, reason):
 def is_generic_cash_partner(partner):
     """No real customer / supplier: none, or the flagged walk-in one."""
     return partner is None or bool(getattr(partner, 'is_cash_customer', False))
+
+
+# ---------------------------------------------------------------------------
+# «نقل البيانات من برنامج تاني» (partners.legacy_import): Excel sheets -> customers / suppliers with their opening
+# balances, expense types (accounts), and the old program's invoices as a read-only archive.
+# ---------------------------------------------------------------------------
+class DataImport(models.Model):
+    """One sheet moved in. ``changes`` keeps how to take it back: [{"model": "partner" | "account" | "legacy",
+    "id": …, "created": true} | {"model": "partner", "id": …, "created": false, "before": {field: old value}}]."""
+    CUSTOMERS, SUPPLIERS, EXPENSE_TYPES, INVOICES = 'CUSTOMERS', 'SUPPLIERS', 'EXPENSE_TYPES', 'INVOICES'
+    KIND_CHOICES = [(CUSTOMERS, 'العملاء'), (SUPPLIERS, 'الموردين'), (EXPENSE_TYPES, 'أنواع المصروفات'),
+                    (INVOICES, 'أرشيف الفواتير')]
+    kind = models.CharField(max_length=20, choices=KIND_CHOICES, verbose_name='النوع')
+    file_name = models.CharField(max_length=255, verbose_name='الملف')
+    file_hash = models.CharField(max_length=64, db_index=True, verbose_name='بصمة الملف (sha256)')
+    opening_date = models.DateField(null=True, blank=True, verbose_name='تاريخ الأرصدة الافتتاحية')
+    created_count = models.PositiveIntegerField(default=0, verbose_name='جديد')
+    updated_count = models.PositiveIntegerField(default=0, verbose_name='اتحدّث')
+    skipped_count = models.PositiveIntegerField(default=0, verbose_name='متساب')
+    changes = models.JSONField(default=list, blank=True)
+    created_by = models.ForeignKey('auth.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+                                   verbose_name='بواسطة')
+    created_at = models.DateTimeField(auto_now_add=True)
+    reverted_at = models.DateTimeField(null=True, blank=True, verbose_name='اتلغى في')
+    reverted_by = models.ForeignKey('auth.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+                                    verbose_name='لغاه')
+
+    class Meta:
+        verbose_name = 'نقل بيانات'
+        verbose_name_plural = 'عمليات نقل البيانات'
+        ordering = ['-created_at', '-id']
+
+    def __str__(self):
+        return f'{self.get_kind_display()} - {self.file_name}'
+
+
+class LegacyInvoice(models.Model):
+    """An invoice of the old program, kept to look at only: it moves no stock, books no entry and is not in
+    any balance (the partner's opening balance carries what was left on it)."""
+    SALE, PURCHASE, RETURN_SALE, RETURN_PURCHASE = 'SALE', 'PURCHASE', 'RETURN_SALE', 'RETURN_PURCHASE'
+    KIND_CHOICES = [(SALE, 'بيع'), (PURCHASE, 'شراء'), (RETURN_SALE, 'مرتجع بيع'), (RETURN_PURCHASE, 'مرتجع شراء')]
+    data_import = models.ForeignKey(DataImport, on_delete=models.CASCADE, related_name='legacy_invoices',
+                                    verbose_name='النقل')
+    kind = models.CharField(max_length=20, choices=KIND_CHOICES, verbose_name='النوع')
+    number = models.CharField(max_length=60, verbose_name='رقم الفاتورة')
+    date = models.DateField(verbose_name='التاريخ')
+    partner = models.ForeignKey(Partner, on_delete=models.PROTECT, null=True, blank=True,
+                                related_name='legacy_invoices', verbose_name='العميل / المورد')
+    partner_name = models.CharField(max_length=300, blank=True, default='', verbose_name='الاسم في الملف')
+    total = models.DecimalField(max_digits=18, decimal_places=2, default=0, verbose_name='الإجمالي')
+    paid = models.DecimalField(max_digits=18, decimal_places=2, default=0, verbose_name='المدفوع')
+    notes = models.CharField(max_length=500, blank=True, default='', verbose_name='ملاحظات')
+
+    class Meta:
+        verbose_name = 'فاتورة من البرنامج القديم'
+        verbose_name_plural = 'أرشيف فواتير البرنامج القديم'
+        ordering = ['-date', '-id']
+        indexes = [models.Index(fields=['partner', 'date'])]
+
+    def __str__(self):
+        return f'{self.get_kind_display()} {self.number}'
+
+    @property
+    def remaining(self):
+        return self.total - self.paid
+
+
+class LegacyInvoiceLine(models.Model):
+    invoice = models.ForeignKey(LegacyInvoice, on_delete=models.CASCADE, related_name='lines', verbose_name='الفاتورة')
+    product_name = models.CharField(max_length=300, verbose_name='الصنف')
+    quantity = models.DecimalField(max_digits=18, decimal_places=4, default=0, verbose_name='الكمية')
+    price = models.DecimalField(max_digits=18, decimal_places=4, default=0, verbose_name='السعر')
+    total = models.DecimalField(max_digits=18, decimal_places=2, default=0, verbose_name='الإجمالي')
+
+    class Meta:
+        verbose_name = 'صنف في فاتورة قديمة'
+        verbose_name_plural = 'أصناف الفواتير القديمة'
+        ordering = ['id']
