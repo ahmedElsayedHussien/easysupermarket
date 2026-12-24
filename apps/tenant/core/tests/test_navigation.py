@@ -24,8 +24,10 @@ OLD_LINKS = {
     'rentals:rental_reports',
     'accounting:eservice_dashboard',              # was the plain path /accounting/eservice/dashboard/
 }
-ORDER = ['الرئيسية', 'المبيعات', 'العملاء والموردين', 'الخزينة والتحصيل', 'المندوبين', 'المخزون', 'المشتريات',
-         'الفاتورة الإلكترونية', 'التقارير', 'الصيانة', 'تأجير المعدات', 'شؤون الموظفين', 'المحاسبة',
+# the way the work flows: home → selling → buying → stock → the partners → cash → books → reports → side lines →
+# staff → administration (the module docstring)
+ORDER = ['الرئيسية', 'المبيعات', 'المندوبين', 'المشتريات', 'المخزون', 'العملاء والموردين', 'الخزينة والتحصيل',
+         'المحاسبة', 'الفاتورة الإلكترونية', 'التقارير', 'الصيانة', 'تأجير المعدات', 'شؤون الموظفين',
          'الإدارة والإعدادات']
 
 
@@ -90,6 +92,55 @@ class NavigationTests(TestCase):
         self.assertContains(page, 'nav-group-toggle')
         self.assertContains(page, 'الخزينة والتحصيل')
         self.assertContains(page, reverse('accounting:cheque_list'))
+
+
+class SidebarDesignTests(TestCase):
+    """The sidebar as designed: every section with an icon of its own, no two links of a section alike, the «new
+    document» links as «+» rows, the current page's link lit once (for the eye and the screen reader), its section
+    open and the others closed, and the search box on top."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.w = build_world()
+
+    def test_icons_tell_the_sections_and_the_links_apart(self):
+        icons = [s.icon for s in navigation.SECTIONS]
+        self.assertEqual(len(icons), len(set(icons)), icons)
+        for section in navigation.SECTIONS:
+            plain = [i.icon for i in section.items if not i.action]
+            self.assertEqual(len(plain), len(set(plain)), (section.title, plain))
+            for item in section.items:
+                self.assertEqual(item.action, item.icon == navigation.NEW, item.label)
+        self.assertEqual([i.label for s in navigation.SECTIONS for i in s.items if i.action],
+                         ['فاتورة مبيعات جديدة', 'فاتورة مشتريات جديدة', 'سند قبض جديد', 'سند صرف جديد'])
+
+    def aside(self, url):
+        html = self.client.get(url).content.decode()
+        return html[html.index('<aside'):html.index('</aside>')]
+
+    def test_the_current_link_is_lit_once_its_section_open_and_the_others_closed(self):
+        login(self.client, self.w.admin)
+        aside = self.aside(reverse('accounting:treasury_list'))
+        self.assertEqual(aside.count('aria-current="page"'), 1)
+        lit = aside[aside.index('aria-current="page"') - 300:aside.index('aria-current="page"')]
+        self.assertIn(f'href="{reverse("accounting:treasury_list")}"', lit)
+        self.assertIn('class="nav-link active"', lit)
+        self.assertIn('data-section="money"', aside)
+        money = aside[aside.index('data-section="money"') - 60:aside.index('data-section="money"')]
+        self.assertIn('nav-group is-current', money)
+        self.assertNotIn('is-closed', money)
+        sales = aside[aside.index('data-section="sales"') - 60:aside.index('data-section="sales"')]
+        self.assertIn('nav-group is-closed', sales)
+        self.assertEqual(aside.count('aria-expanded="true"'), 1)
+
+    def test_the_search_box_and_the_new_document_rows(self):
+        login(self.client, self.w.admin)
+        aside = self.aside(reverse('core:main_screen'))
+        self.assertIn('id="sidebarSearch"', aside)
+        self.assertEqual(aside.count('nav-link-action'), 4)
+        self.assertIn(f'href="{reverse("accounting:receipt_create")}" class="nav-link nav-link-action"', aside)
+        for icon in ('🏠', '🛍️', '🚚', '🛒', '📦', '🤝', '💵', '📒', '📡', '📊', '🔧', '🚜', '👔', '⚙️'):   # every section
+            self.assertIn(f'<span class="nav-group-icon theme-keep-colors" aria-hidden="true">{icon}</span>', aside)
 
 
 class ScreenPermissionTests(TestCase):

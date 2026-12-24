@@ -41,11 +41,12 @@
         }
         .sidebar-version {
             font-family: var(--font-english);
-            font-size: 0.6rem;
+            font-size: 0.62rem;
             color: var(--text-muted);
             letter-spacing: 1px;
             padding: 0.25rem 1rem;
-            margin-top: auto;
+            text-align: center;
+            opacity: 0.75;
         }
     </style>
     {% include 'partials/theme_head.html' %}
@@ -215,6 +216,8 @@
             </div>
 
         </aside>
+        {# the phone: tapping outside the open sidebar closes it #}
+        <div class="sidebar-backdrop" onclick="toggleSidebar()"></div>
 
         <!-- ============================================================
              MAIN CONTENT AREA
@@ -247,7 +250,7 @@
 <!-- ============================================================
      JAVASCRIPT
      ============================================================ -->
-<script src="{% static 'js/dashboard.js' %}?v=2.5"></script>
+<script src="{% static 'js/dashboard.js' %}?v=2.6"></script>
 
 <script>
     // User Menu Toggle

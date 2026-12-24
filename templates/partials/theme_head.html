@@ -6,6 +6,9 @@
       if (localStorage.getItem('masar_theme') === 'light') {
         document.documentElement.setAttribute('data-theme', 'light');
       }
+      if (localStorage.getItem('masar.sidebar.hidden') === '1') {   // the sidebar the user slid away (toggleSidebar)
+        document.documentElement.classList.add('sidebar-hidden');
+      }
     } catch (e) { /* storage blocked: stay dark */ }
     window.toggleTheme = function () {
       var root = document.documentElement;

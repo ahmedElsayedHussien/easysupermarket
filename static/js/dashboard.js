@@ -342,19 +342,18 @@ document.addEventListener('DOMContentLoaded', function() {
 // ============================================================
 // SIDEBAR TOGGLE
 // ============================================================
+// The phone: the sidebar slides in over the page. The desktop: it slides away and the page takes its place —
+// remembered (partials/theme_head.html puts the class back before the page paints).
 function toggleSidebar() {
     const sidebar = document.querySelector('.sidebar');
-    const mainContent = document.querySelector('.main-content');
     if (!sidebar) return;
 
     if (window.innerWidth <= 768) {
         sidebar.classList.toggle('mobile-open');
-    } else {
-        sidebar.classList.toggle('collapsed');
-        if (mainContent) {
-            mainContent.classList.toggle('sidebar-collapsed');
-        }
+        return;
     }
+    const hidden = document.documentElement.classList.toggle('sidebar-hidden');
+    try { localStorage.setItem('masar.sidebar.hidden', hidden ? '1' : ''); } catch (e) { /* private window */ }
 }
 
 // Expose globally
@@ -396,18 +395,7 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 });
 
-// ============================================================
-// ACTIVE NAV LINK HIGHLIGHTING
-// ============================================================
-document.addEventListener('DOMContentLoaded', function() {
-    const currentPath = window.location.pathname;
-    document.querySelectorAll('.nav-link').forEach(link => {
-        const href = link.getAttribute('href');
-        if (href && currentPath.startsWith(href) && href !== '/') {
-            link.classList.add('active');
-        }
-    });
-});
+// (the current page's sidebar link is lit by the server — core.navigation.sidebar — one link, the precise one)
 
 // ============================================================
 // ADMIN DASHBOARD: RECENT TRANSACTIONS FEED

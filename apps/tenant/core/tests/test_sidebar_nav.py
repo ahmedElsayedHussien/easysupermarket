@@ -70,7 +70,7 @@ class SidebarNavTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         html = resp.content.decode()
         html = html[html.index('<aside'):html.index('</aside>')]
-        self.assertIn('🚚 المندوبين', html)                       # the reps' section stays with its links
+        self.assertIn('<span class="nav-group-title">المندوبين</span>', html)   # the reps' section stays with its links
         self.assertIn(reverse('invoicing:rep_list'), html)
         self.assertNotIn(f'href="{reverse("invoicing:quotation_list")}"', html)
 
