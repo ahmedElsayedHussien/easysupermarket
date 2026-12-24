@@ -105,7 +105,7 @@ def attendance_dashboard(request):
         employee = request.user.employee_profile
     except Employee.DoesNotExist:
         messages.error(request, 'حسابك غير مرتبط بملف موظف.')
-        return redirect('dashboard:index')
+        return redirect('core:main_screen')
 
     today = timezone.localdate()
     # Prefer an open attendance (e.g. overnight shift started yesterday) so check-out stays available

@@ -76,6 +76,13 @@ class AttendanceTests(TestCase):
         cls.w.branch.save()
         cls.worker = make_user('worker2', role='CASHIER', branch=cls.w.branch)
 
+    def test_a_user_without_an_employee_card_is_sent_home_not_crashed(self):
+        # a fresh install: the admin has no employee card yet — the page used to raise NoReverseMatch
+        nobody = make_user('no_card', employee=False, is_superuser=True, is_staff=True)   # a platform admin: no card
+        login(self.client, nobody)
+        r = self.client.get(reverse('hr:attendance_dashboard'))
+        self.assertRedirects(r, reverse('core:main_screen'), fetch_redirect_response=False)
+
     def test_check_in_uses_local_date(self):
         # 23:30 UTC on 10 March = 01:30 on 11 March in Africa/Cairo (UTC+2)
         fake_now = datetime.datetime(2026, 3, 10, 23, 30, tzinfo=datetime.timezone.utc)
