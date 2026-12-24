@@ -107,6 +107,20 @@ class MaintenanceLifecycleTests(TestCase):
                                       quantity=D('1'), selling_price=D('1'))
         self.assertEqual(self.w.product.get_stock(self.w.warehouse), D('8'))
 
+    def test_a_delivery_after_midnight_is_booked_on_the_local_day(self):
+        """00:30 in Cairo is 22:30 UTC of the day before: the delivery entry goes by the local calendar — the same
+        day as the ticket's document (it used to take UTC's day, so a delivery between 12 and 2 at night landed on
+        yesterday, out of the day's statements)."""
+        from unittest import mock
+        from django.utils import timezone
+        small_hours = timezone.localtime().replace(hour=0, minute=30, second=0, microsecond=0)
+        with mock.patch('django.utils.timezone.now', return_value=small_hours):
+            self.ticket.deliver(self.w.admin, treasury=self.w.treasury)
+        self.ticket.refresh_from_db()
+        self.assertNotEqual(self.ticket.delivered_at.date(), small_hours.date())      # UTC's day: the day before
+        self.assertEqual(self.ticket.journal_entry.date, small_hours.date())
+        self.assertEqual(self.ticket.service_invoice.date, small_hours.date())
+
     def test_cancel_returns_parts_and_blocks_delivery(self):
         with self.assertRaises(ValueError):
             self.ticket.cancel(self.w.admin, '')                       # a reason is required

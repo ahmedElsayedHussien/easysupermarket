@@ -354,7 +354,7 @@ class MaintenanceTicket(models.Model):
             if locked.journal_entry_id:
                 rev = reverse_journal_entry(locked.journal_entry, reason=f'إلغاء تسليم صيانة #{self.pk}: {reason}',
                                             user=user)
-            delivered_day = locked.delivered_at.date() if locked.delivered_at else None
+            delivered_day = timezone.localdate(locked.delivered_at) if locked.delivered_at else None
             type(self).objects.filter(pk=self.pk).update(
                 status=self.STATUS_DONE, delivered_at=None, delivered_by=None, journal_entry=None,
                 paid_amount=Decimal('0'), remaining_amount=Decimal('0'), pos_session=None,

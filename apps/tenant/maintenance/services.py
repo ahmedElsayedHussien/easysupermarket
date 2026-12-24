@@ -11,6 +11,8 @@ Posts a compound journal entry on delivery:
 """
 from decimal import Decimal
 
+from django.utils import timezone
+
 from django.core.exceptions import ValidationError
 from apps.tenant.services.journal_service import _get_system_account
 from apps.tenant.accounting.models import JournalEntry, JournalItem
@@ -123,7 +125,7 @@ def post_maintenance_journal(ticket, user) -> JournalEntry:
     with stock_operation(product=legacy.product if legacy else None, warehouse=legacy.warehouse if legacy else None,
                          reference=f'صيانة-#{ticket.id}'):
         return post_entry(
-            date=ticket.delivered_at.date(), reference=f'صيانة-#{ticket.id}',
+            date=timezone.localdate(ticket.delivered_at), reference=f'صيانة-#{ticket.id}',   # the local day, not UTC's
             description=f'تسليم تذكرة صيانة #{ticket.id} — {ticket.device_model} '
                         f'({ticket.get_payment_method_display()})',
             lines=lines, user=user, source=ticket)
