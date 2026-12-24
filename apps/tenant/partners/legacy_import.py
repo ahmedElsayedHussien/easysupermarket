@@ -22,6 +22,8 @@ from django.db import transaction
 from django.db.models import ProtectedError
 from django.utils import timezone
 
+from apps.tenant.core.money import money
+
 from .models import DataImport, LegacyInvoice, LegacyInvoiceLine, Partner
 from .terms import PAYMENT_TERMS_CHOICES, clean_payment_terms
 
@@ -321,7 +323,7 @@ def plan_partners(kind, rows, opening_date):
         except ValidationError as e:
             errors.append(e.messages[0])
             r['terms'] = 30
-        opening = _number(rec.get('opening'), 'الرصيد الافتتاحي', errors).quantize(Decimal('0.01'))
+        opening = money(_number(rec.get('opening'), 'الرصيد الافتتاحي', errors))
         r['opening'] = opening
         if opening:
             owes_us = (opening > 0) == customer
@@ -350,7 +352,7 @@ def plan_partners(kind, rows, opening_date):
 
 
 def _signed_opening(p, customer):
-    amount = Decimal(str(p.opening_balance or 0)).quantize(Decimal('0.01'))
+    amount = money(Decimal(str(p.opening_balance or 0)))
     debit = p.opening_balance_type == Partner.OPENING_DEBIT
     return amount if debit == customer else -amount
 
@@ -454,8 +456,8 @@ def plan_invoices(rows, lines):
                               'انقل العملاء والموردين الأول، أو صحّح الاسم.')
         if rec.get('total') is None or norm(rec.get('total')) == '':
             errors.append('الإجمالي فاضي.')
-        r['total'] = _number(rec.get('total'), 'الإجمالي', errors).quantize(Decimal('0.01'))
-        r['paid'] = _number(rec.get('paid'), 'المدفوع', errors).quantize(Decimal('0.01'))
+        r['total'] = money(_number(rec.get('total'), 'الإجمالي', errors))
+        r['paid'] = money(_number(rec.get('paid'), 'المدفوع', errors))
         if r['total'] < 0 or r['paid'] < 0:
             errors.append('الإجمالي والمدفوع مينفعش يكونوا بالسالب.')
         elif r['paid'] > r['total']:
@@ -492,7 +494,7 @@ def plan_invoices(rows, lines):
         if errors:
             line_errors.append({'row': rec['row'], 'errors': errors})
             continue
-        total = (qty * price if total is None else total).quantize(Decimal('0.01'))
+        total = money(qty * price if total is None else total)
         inv['lines'].append({'product_name': product, 'quantity': qty, 'price': price, 'total': total})
     return out, line_errors
 

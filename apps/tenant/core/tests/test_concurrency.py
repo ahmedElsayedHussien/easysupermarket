@@ -36,7 +36,17 @@ class TestEnvironmentAndDeployCheckTests(TestCase):
         self.assertEqual(test_pg.TEST_RUNNER, 'apps.public.tenants.test_runner.TenantAwareTestRunner')
 
     def test_production_settings_security_flags_and_deploy_check(self):
+        # the production settings follow .env (DB_ENGINE, the https flags): read them as a hosted PostgreSQL
+        # deployment would, whatever this machine's .env says, then put the module back
+        import importlib
+        import os
+        from unittest import mock
         import config.settings.production as prod
+        hosted = {'DB_ENGINE': 'postgresql', 'DB_PASSWORD': 'x', 'SECURE_SSL_REDIRECT': 'True',
+                  'SESSION_COOKIE_SECURE': 'True', 'CSRF_COOKIE_SECURE': 'True', 'SECURE_HSTS_SECONDS': '31536000'}
+        self.addCleanup(importlib.reload, prod)
+        with mock.patch.dict(os.environ, hosted):
+            importlib.reload(prod)
 
         self.assertFalse(prod.DEBUG)
         self.assertEqual(prod.DATABASES['default']['ENGINE'], 'django_tenants.postgresql_backend')
