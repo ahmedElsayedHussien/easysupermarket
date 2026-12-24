@@ -9,6 +9,7 @@ import hashlib
 import os
 import re
 import tempfile
+import time
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -37,6 +38,25 @@ def _folder():
     return path
 
 
+def _prune(folder, max_age=24 * 3600):
+    """Files left from uploads that were never confirmed."""
+    cutoff = time.time() - max_age
+    for name in os.listdir(folder):
+        path = os.path.join(folder, name)
+        try:
+            if TOKEN_RE.match(name) and os.path.getmtime(path) < cutoff:
+                os.remove(path)
+        except OSError:
+            pass
+
+
+def _discard(token):
+    try:
+        os.remove(os.path.join(_folder(), token))
+    except OSError:
+        pass
+
+
 def _store(upload):
     if not (upload.name or '').lower().endswith(('.xlsx', '.xlsm')):
         raise svc.ImportFileError('ارفع ملف إكسيل ‎.xlsx (القالب بعد ما تملاه).')
@@ -44,6 +64,7 @@ def _store(upload):
     if len(data) > MAX_UPLOAD:
         raise svc.ImportFileError('الملف أكبر من 30 ميجا — قسّمه على كذا ملف.')
     token = f'{hashlib.sha256(data).hexdigest()}.xlsx'
+    _prune(_folder())
     with open(os.path.join(_folder(), token), 'wb') as fh:
         fh.write(data)
     return token, data
@@ -92,6 +113,9 @@ def data_import(request):
     if partners and opening_date is None:
         messages.error(request, 'اكتب تاريخ الأرصدة الافتتاحية (يوم بداية الشغل على البرنامج).')
         return redirect('partners:data_import')
+    if partners and opening_date > timezone.localdate():
+        messages.error(request, 'تاريخ الأرصدة الافتتاحية مينفعش يكون في المستقبل.')
+        return redirect('partners:data_import')
     try:
         if request.POST.get('action') == 'confirm':
             token = request.POST.get('token', '')
@@ -101,6 +125,7 @@ def data_import(request):
                 messages.error(request, 'في صفوف غلط — صلّحها في الملف وارفعه تاني.')
             else:
                 imp = svc.save_plan(plan, request.POST.get('file_name', ''), token[:64], user=request.user)
+                _discard(token)
                 messages.success(request, f'اتنقل {imp.get_kind_display()}: {imp.created_count} جديد'
                                  + (f'، {imp.updated_count} اتكمّلت بياناته' if imp.updated_count else '')
                                  + (f'، {imp.skipped_count} موجود قبل كده' if imp.skipped_count else '') + '.')
@@ -110,7 +135,8 @@ def data_import(request):
                         messages.info(request, f'ومعاهم {total} سطر أصناف.')
                 return redirect('partners:data_import')
             return _page(request, plan=_view(plan), kind=kind, kind_title=svc.KINDS[kind]['title'], token=token,
-                         file_name=request.POST.get('file_name', ''), opening_date=opening_date)
+                         file_name=request.POST.get('file_name', ''), opening_date=opening_date,
+                         same_file=_same_file(token))
         upload = request.FILES.get('file')
         if not upload:
             raise svc.ImportFileError('اختار الملف.')
@@ -123,7 +149,12 @@ def data_import(request):
         messages.error(request, ' '.join(e.messages))
         return redirect('partners:data_import')
     return _page(request, plan=_view(plan), kind=kind, kind_title=svc.KINDS[kind]['title'], token=token,
-                 file_name=upload.name, opening_date=opening_date)
+                 file_name=upload.name, opening_date=opening_date, same_file=_same_file(token))
+
+
+def _same_file(token):
+    """The import this very file (same sha256) was saved as before, still standing."""
+    return DataImport.objects.filter(file_hash=token[:64], reverted_at__isnull=True).first()
 
 
 def _view(plan):

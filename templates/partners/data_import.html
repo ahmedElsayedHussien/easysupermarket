@@ -74,6 +74,9 @@
             {% if plan.lines_count %}<span class="chip">سطور أصناف <b>{{ plan.lines_count }}</b></span>{% endif %}
         </div>
 
+        {% if same_file %}
+        <div class="di-warn" style="margin-top:.7rem;">⚠ الملف ده نفسه اتنقل قبل كده ({{ same_file.get_kind_display }} — {{ same_file.created_at|date:'Y-m-d H:i' }}، {{ same_file.created_count }} جديد). اللي موجود مش هيتكرر، بس اتأكد إنك مش بترفع الملف الغلط.</div>
+        {% endif %}
         {% if not plan.ok %}
         <div class="di-bad" style="margin-top:.7rem;">
             في {{ plan.counts.error|add:plan.counts.line_errors }} صف غلط (الأحمر تحت) — مفيش حاجة هتتحفظ. صلّحهم في الملف وارفعه تاني.

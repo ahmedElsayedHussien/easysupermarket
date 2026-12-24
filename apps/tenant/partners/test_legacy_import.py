@@ -204,6 +204,26 @@ class LegacyImportTests(TestCase):
         svc.undo_import(cust_imp)
         assertInventoryMatchesLedger(self)
 
+    def test_excel_numbers_keep_their_zeros_and_the_template_types_them_as_text(self):
+        # Excel hands a phone typed as a number over as a float: no «.0», and the template keeps the column as text
+        plan, imp = save(DataImport.CUSTOMERS, [['عميل رقمي', 1001234567.0, 1112223334.0, '', 123456789.0, '', '', 30.0, 100.0, '']])
+        self.assertTrue(plan['ok'], plan['rows'][0]['errors'])
+        p = Partner.objects.get(name='عميل رقمي')
+        self.assertEqual((p.phone, p.mobile, p.tax_id, p.payment_terms_days), ('1001234567', '1112223334', '123456789', 30))
+        wb = svc.build_template(DataImport.CUSTOMERS)
+        ws = wb.worksheets[0]
+        phone_col = [c[0] for c in svc.columns_of(DataImport.CUSTOMERS)].index('phone') + 1
+        self.assertEqual(ws.cell(row=2, column=phone_col).number_format, '@')
+        self.assertEqual(ws.cell(row=2, column=1).number_format, 'General')
+        self.assertEqual(svc.build_template(DataImport.INVOICES)[svc.LINES_SHEET].cell(row=2, column=2).number_format, '@')
+
+    def test_an_archived_invoice_is_known_whatever_its_case_and_a_cash_one_with_a_rest_is_flagged(self):
+        save(DataImport.INVOICES, [['بيع', 'ab-1', '2026-01-05', '', '', 100, 100, '']])
+        plan, imp = save(DataImport.INVOICES, [['بيع', 'AB-1', '2026-01-05', '', '', 100, 100, ''],
+                                               ['بيع', 'AB-2', '2026-01-05', '', '', 100, 40, '']])
+        self.assertEqual([r['action'] for r in plan['rows']], [svc.SKIP, svc.NEW])
+        self.assertIn('فاتورة نقدي عليها باقي', ' '.join(plan['rows'][1]['notes']))
+
     def test_invoice_rows_with_unknown_partners_or_lines_are_refused(self):
         plan, imp = save(DataImport.INVOICES, [['بيع', 'S-9', '2026-01-05', 'حد مش موجود', '', 10, 0, ''],
                                                ['تحويل', 'X-1', 'امبارح', '', '', '', 0, ''],
@@ -246,8 +266,24 @@ class LegacyImportScreenTests(TestCase):
         ledger = self.client.get(reverse('partners:partner_ledger', args=[p.pk]))
         self.assertEqual(ledger.status_code, 200)
         imp = DataImport.objects.get()
+        import os
+        from apps.tenant.partners import legacy_views
+        self.assertFalse(os.path.exists(os.path.join(legacy_views._folder(), token)))     # discarded once saved
+        # the same file again: told so
+        r = self.client.post(url, {'kind': 'CUSTOMERS', 'action': 'upload', 'opening_date': '2026-01-01',
+                                   'file': SimpleUploadedFile('c.xlsx', data)})
+        self.assertContains(r, 'الملف ده نفسه اتنقل قبل كده')
         self.client.post(reverse('partners:data_import_undo', args=[imp.pk]))
         self.assertFalse(Partner.objects.filter(name='عميل الشاشة').exists())
+
+    def test_a_future_opening_date_is_refused(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        data = workbook(DataImport.CUSTOMERS, [['عميل بكرة', '', '', '', '', '', '', '', 10, '']])
+        r = self.client.post(reverse('partners:data_import'), {'kind': 'CUSTOMERS', 'action': 'upload',
+                                                                'opening_date': '2099-01-01',
+                                                                'file': SimpleUploadedFile('c.xlsx', data)}, follow=True)
+        self.assertContains(r, 'في المستقبل')
+        self.assertFalse(DataImport.objects.exists())
 
     def test_archive_screens(self):
         save(DataImport.CUSTOMERS, [['عميل أرشيف', '', '', '', '', '', '', '', '', '']])

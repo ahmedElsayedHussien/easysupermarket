@@ -90,6 +90,9 @@ LINE_COLUMNS = [
     ('total', 'الإجمالي', False, 'فاضي = الكمية × السعر.'),
 ]
 INVOICES_SHEET, LINES_SHEET = 'الفواتير', 'الأصناف'
+# columns typed as text in the template, so Excel keeps a leading zero (phones) and never turns a number into 1.0E+9
+TEXT_KEYS = ('phone', 'mobile', 'tax_id', 'number')
+TEXT_ROWS = 2000
 
 KINDS = {
     DataImport.CUSTOMERS: {'title': 'العملاء', 'file': 'نقل-العملاء.xlsx', 'sheet': 'العملاء'},
@@ -133,6 +136,10 @@ def build_template(kind):
             cell.font, cell.fill = head_font, head_fill
             cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
             ws.column_dimensions[cell.column_letter].width = max(14, len(c[1]) + 6)
+            if c[0] in TEXT_KEYS:
+                ws.column_dimensions[cell.column_letter].number_format = '@'
+                for row in range(2, TEXT_ROWS + 2):
+                    ws.cell(row=row, column=i).number_format = '@'
         ws.freeze_panes = 'A2'
 
     spec = KINDS[kind]
@@ -174,6 +181,9 @@ def build_template(kind):
 # Reading a filled template
 # ---------------------------------------------------------------------------
 def norm(text):
+    """The cell as clean text: a whole number Excel stored as a float (1001234567.0) is its integer."""
+    if isinstance(text, float) and text.is_integer():
+        text = int(text)
     return ' '.join(str(text or '').replace('\u200f', '').replace('\u200e', '').replace('\xa0', ' ').split())
 
 
@@ -427,8 +437,8 @@ def _number_text(value):
 
 def plan_invoices(rows, lines):
     existing = _partners_by_name()
-    archived = set(LegacyInvoice.objects.filter(data_import__reverted_at__isnull=True)
-                   .values_list('kind', 'number'))
+    archived = {(k, _key(n)) for k, n in LegacyInvoice.objects.filter(data_import__reverted_at__isnull=True)
+                .values_list('kind', 'number')}
     seen, out, by_key = {}, [], {}
     for rec in rows:
         r = _row(rec, lines=[])
@@ -462,6 +472,8 @@ def plan_invoices(rows, lines):
             errors.append('الإجمالي والمدفوع مينفعش يكونوا بالسالب.')
         elif r['paid'] > r['total']:
             notes.append('المدفوع أكبر من الإجمالي')
+        elif r['paid'] < r['total'] and not r['partner_name'] and r['kind']:
+            notes.append('فاتورة نقدي عليها باقي — مش على عميل / مورد فمش هتظهر في أعمار الديون')
         r['notes_text'] = norm(rec.get('notes'))[:500]
         key = (r['kind'], _key(r['number']))
         if r['kind'] and r['number']:
@@ -470,7 +482,7 @@ def plan_invoices(rows, lines):
             else:
                 seen[key] = rec['row']
                 by_key[key] = r
-            if (r['kind'], r['number']) in archived and not errors:
+            if key in archived and not errors:
                 r['action'] = SKIP
                 notes.append('موجودة في الأرشيف من نقل قبل كده')
         if errors:
