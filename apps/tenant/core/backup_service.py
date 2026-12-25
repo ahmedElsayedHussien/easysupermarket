@@ -184,6 +184,9 @@ def _pg_env():
     pwd = connection.settings_dict.get('PASSWORD', '')
     if pwd:
         env['PGPASSWORD'] = str(pwd)
+    sslmode = (connection.settings_dict.get('OPTIONS') or {}).get('sslmode')
+    if sslmode:
+        env['PGSSLMODE'] = str(sslmode)
     return env
 
 

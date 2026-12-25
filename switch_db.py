@@ -34,6 +34,7 @@ def get_env_dict():
         'DB_PASSWORD': c('DB_PASSWORD', default='thesordd12').strip(),
         'DB_HOST': c('DB_HOST', default='localhost').strip(),
         'DB_PORT': c('DB_PORT', default='5432').strip(),
+        'DB_SSLMODE': c('DB_SSLMODE', default='').strip(),
     }
 
 def update_env_file(key, value):
@@ -112,6 +113,10 @@ def switch_to_postgresql():
     user = env['DB_USER']
     pwd = env['DB_PASSWORD']
     dbname = env['DB_NAME']
+    sslmode = env.get('DB_SSLMODE') or ('require' if 'supabase.' in host.lower() else '')
+    connect_kwargs = {'dbname': 'postgres', 'user': user, 'password': pwd, 'host': host, 'port': port, 'connect_timeout': 5}
+    if sslmode:
+        connect_kwargs['sslmode'] = sslmode
 
     print(f"  [1/6] Testing connection to PostgreSQL server [{host}:{port}]...")
     if not test_tcp_port(host, port):
@@ -129,7 +134,8 @@ def switch_to_postgresql():
     conn = None
     while True:
         try:
-            conn = psycopg2.connect(dbname='postgres', user=user, password=pwd, host=host, port=port, connect_timeout=5)
+            connect_kwargs['password'] = pwd
+            conn = psycopg2.connect(**connect_kwargs)
             print("        Authentication SUCCESSFUL!")
             break
         except psycopg2.OperationalError as e:
@@ -245,7 +251,11 @@ def run_diagnostics():
         print(f"  - Port {port}:                  OPEN (Server is active)")
         try:
             import psycopg2
-            conn = psycopg2.connect(dbname='postgres', user=user, password=pwd, host=host, port=port, connect_timeout=4)
+            diag_sslmode = env.get('DB_SSLMODE') or ('require' if 'supabase.' in host.lower() else '')
+            diag_kwargs = {'dbname': 'postgres', 'user': user, 'password': pwd, 'host': host, 'port': port, 'connect_timeout': 4}
+            if diag_sslmode:
+                diag_kwargs['sslmode'] = diag_sslmode
+            conn = psycopg2.connect(**diag_kwargs)
             print(f"  - User [{user}]:             Authentication SUCCESS")
             cur = conn.cursor()
             cur.execute("SELECT datname FROM pg_database WHERE datname NOT LIKE 'template%';")

@@ -31,17 +31,24 @@ DB_ENGINE = config('DB_ENGINE', default='sqlite').strip().lower()
 
 if is_postgres(DB_ENGINE):
     # PostgreSQL with django-tenants (Multi-Tenant)
+    _db_host = config('DB_HOST', default='localhost').strip()
+    _is_supabase = 'supabase.' in _db_host.lower()
+    _db_sslmode = config('DB_SSLMODE', default=('require' if _is_supabase else '')).strip()
+    _db_options = {'connect_timeout': 10}
+    if _db_sslmode:
+        _db_options['sslmode'] = _db_sslmode
+
     DATABASES = {
         'default': {
             'ENGINE': 'django_tenants.postgresql_backend',
             'NAME': config('DB_NAME', default='easysupermarket').strip(),
             'USER': config('DB_USER', default='postgres').strip(),
             'PASSWORD': config('DB_PASSWORD').strip(),
-            'HOST': config('DB_HOST', default='localhost').strip(),
+            'HOST': _db_host,
             'PORT': config('DB_PORT', default='5432').strip(),
-            'OPTIONS': {
-                'connect_timeout': 10,
-            },
+            'CONN_MAX_AGE': config('DB_CONN_MAX_AGE', default=0, cast=int),
+            'CONN_HEALTH_CHECKS': True,
+            'OPTIONS': _db_options,
         }
     }
 else:

@@ -18,7 +18,7 @@ from .sqlite import is_postgres, sqlite_settings
 
 DEBUG = False
 
-_IS_MGMT_CHECK = len(sys.argv) >= 2 and sys.argv[1] in ('check', 'test')
+_IS_MGMT_CHECK = len(sys.argv) >= 2 and sys.argv[1] in ('check', 'test', 'collectstatic')
 
 _raw_secret = config('SECRET_KEY', default='').strip()
 if not _raw_secret:
@@ -35,6 +35,12 @@ ALLOWED_HOSTS = [
     for host in config('ALLOWED_HOSTS', default='localhost,127.0.0.1').split(',')
     if host.strip()
 ]
+for _platform_host in (
+    config('KOYEB_PUBLIC_DOMAIN', default='').strip(),
+    config('RENDER_EXTERNAL_HOSTNAME', default='').strip(),
+):
+    if _platform_host and _platform_host not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(_platform_host)
 
 DB_ENGINE = config('DB_ENGINE', default='postgresql').strip().lower()
 
@@ -43,18 +49,24 @@ if is_postgres(DB_ENGINE):
     if not _raw_db_password and not _IS_MGMT_CHECK:
         raise ImproperlyConfigured('DB_PASSWORD must be set in the environment for production.')
 
+    _db_host = config('DB_HOST', default='localhost').strip()
+    _is_supabase = 'supabase.' in _db_host.lower()
+    _db_sslmode = config('DB_SSLMODE', default=('require' if _is_supabase else '')).strip()
+    _db_options = {'connect_timeout': 10}
+    if _db_sslmode:
+        _db_options['sslmode'] = _db_sslmode
+
     DATABASES = {
         'default': {
             'ENGINE': 'django_tenants.postgresql_backend',
             'NAME': config('DB_NAME', default='easysupermarket').strip(),
             'USER': config('DB_USER', default='postgres').strip(),
             'PASSWORD': _raw_db_password,
-            'HOST': config('DB_HOST', default='localhost').strip(),
+            'HOST': _db_host,
             'PORT': config('DB_PORT', default='5432').strip(),
-            'CONN_MAX_AGE': config('DB_CONN_MAX_AGE', default=60, cast=int),
-            'OPTIONS': {
-                'connect_timeout': 10,
-            },
+            'CONN_MAX_AGE': config('DB_CONN_MAX_AGE', default=(0 if _is_supabase else 60), cast=int),
+            'CONN_HEALTH_CHECKS': True,
+            'OPTIONS': _db_options,
         }
     }
 else:
@@ -66,6 +78,19 @@ CORS_ALLOWED_ORIGINS = [
     for origin in config('CORS_ALLOWED_ORIGINS', default='').split(',')
     if origin.strip()
 ]
+
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip()
+    for origin in config('CSRF_TRUSTED_ORIGINS', default='').split(',')
+    if origin.strip()
+]
+for _platform_host in (
+    config('KOYEB_PUBLIC_DOMAIN', default='').strip(),
+    config('RENDER_EXTERNAL_HOSTNAME', default='').strip(),
+):
+    _https_origin = f'https://{_platform_host}' if _platform_host else ''
+    if _https_origin and _https_origin not in CSRF_TRUSTED_ORIGINS:
+        CSRF_TRUSTED_ORIGINS.append(_https_origin)
 
 # HTTPS: on by default; a local LAN install over plain HTTP turns these off in .env (setup_database.bat writes them)
 SECURE_SSL_REDIRECT = config('SECURE_SSL_REDIRECT', default=True, cast=bool)
